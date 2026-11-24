@@ -1,0 +1,8 @@
+worktree: session-cbf31453 (agent-ops/session-cbf31453)
+session: cbf31453-c0b3-4faf-b1c5-61891080b933
+agent-ops task task-422e1884-29e3-4d13-986a-606e284bdf0c: QA planner output over 64 KiB is reported as not answered
+criteria:
+- planner-large-output: A QA planner answer envelope just under 1 MiB (1 MiB - 1 KiB, far above the old 64 KiB default) is parsed and saved as a plan instead of failing with QA_PLAN_NOT_RUN '(none)'.
+- planner-over-limit: A QA planner answer larger than 1 MiB still fails closed with QA_PLAN_NOT_RUN and no plan is saved.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/677baa920a71d4bca3045fdaa76908564bf8519b5f78eed57239c4ff350b4c14-4c3ea1d73baa430de5eba858c5680d892e8c5c8e.json
+receipt-sha256: 5da2b331a1d802083c6a012af4a639d4e3b67007e2a171bb670bebaee62eba50
