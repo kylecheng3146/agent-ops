@@ -1,0 +1,11 @@
+worktree: session-b8fade6b (agent-ops/session-b8fade6b)
+session: b8fade6b-6a14-43ac-87d5-f40c8c48dbbd
+agent-ops task task-57d587eb-c00b-4836-bc6c-023d6303ae27: Shard the startup acceptance test so npm test runs in parallel
+intent: Add opt-in AGENT_OPS_ACCEPTANCE_SHARD=i/n selection to tests/run/startup.acceptance.mjs (default behavior unchanged), make tests/run/startup.test.ts run 8 shards concurrently with a coverage assertion (union unique, 180 total), and give the followup scripted reviewer a 10 s timeout on every platform so its real clone survives parallel load. No product code changes. Replaces archived task-71d1d574, whose 5-minute target was not reachable (measured 317-352 s).
+criteria:
+- startup-shards-parallel: tests/run/startup.test.ts runs tests/run/startup.acceptance.mjs as 8 concurrent child processes, each with AGENT_OPS_ACCEPTANCE_SHARD=i/8, and every shard reports completed with no non-PASS result.
+- startup-shard-coverage: The startup test asserts the union of checkIds across the 8 shards has no duplicates and has exactly 180 entries, so every startup check runs exactly once.
+- startup-runner-unsharded-unchanged: Without AGENT_OPS_ACCEPTANCE_SHARD the runner selects the same checks as before (AGENT_OPS_ACCEPTANCE_CHECKS=run-goal-ignore yields exactly that one result); with AGENT_OPS_ACCEPTANCE_CHECKS=run-goal-ignore plus a shard, the shard filter applies after the check filter (shard 0/2 returns that one check, shard 1/2 returns zero results and still reports completed); malformed shard values 8/8, abc, 0/0 and -1/8 exit nonzero without running checks; all asserted in node-test.
+- suite-wall-time: A full npm test run on this macOS machine finishes in at most 360 seconds wall time (baseline 739 s), judged from the recorded verify duration of the node-test command.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/c4a1415d4da9c1a9289b2145b91b2f5c5f2678d9e111ca931d7b1eec20c3d01d-0cc5589a0891fb3ef65b54a2b344afdd73160ea1.json
+receipt-sha256: b54a90ef1dfe6f7201644f5dd5638c7d09b953777f7615a6c3d449f742a76946
