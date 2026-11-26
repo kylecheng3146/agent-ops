@@ -1,0 +1,10 @@
+worktree: session-74800e0d (agent-ops/session-74800e0d)
+session: 74800e0d-8666-4100-b791-0e72187e9cad
+agent-ops task task-9d3738ef-3ca8-4edb-9d29-39ec6eacec8f: QA checkId 分隔符正規化與 task state 上限 16 MiB（1.4.4）
+intent: binding 的 checkIds/redCheckIds 在 QA plan（normalizePlanAnswer）與 task create/revise 入口依 :: 切段 trim 後重組；planner prompt 寫明格式；DEFAULT_MAX_BYTES 改 16 MiB 並在錯誤訊息顯示大小；bump 1.4.4、CHANGELOG、build、本機安裝、npm publish。不做 revisions 瘦身、不修 malformed-output。
+criteria:
+- check-id-canonical: Bindings whose checkIds/redCheckIds use spaced separators (a :: b :: c) are stored as a::b::c for both QA plans and task criteria, so they match adapter-reported ids; canonical ids are unchanged
+- state-limit-16mib: Task state up to 16 MiB loads and saves; above it TASK_STATE_TOO_LARGE reports the actual size and the limit
+- release-1-4-4: package.json version, package-lock.json root version and packages[""].version are 1.4.4; README.md version text (if any) is 1.4.4; CHANGELOG has a 1.4.4 entry describing both fixes. Build, local install and npm publish run after finish and are not part of this review
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/3da1da438f562b84e0e5c730d1b11efee6a39364613610261b1f6a35734480ab-719289c31573bc9b47420b35215e3741f4f15d74.json
+receipt-sha256: 87811c9507bb70588050c09db97b578fe6eda9f5c6f53340fa29ad59131b836d
