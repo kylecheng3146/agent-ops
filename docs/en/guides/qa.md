@@ -154,6 +154,9 @@ window; the private records stay.
   automatic continuation; older immutable plans and history remain. Resolve
   the authority before an explicit new `qa plan` or `qa run`. An empty planner
   turn without a native refusal is `QA_PLAN_NOT_RUN`, not invalid plan data.
+  A Claude author that finishes successfully after a refused tool call is not
+  a denial: its output is imported and inspected as usual, and the refused
+  tools are recorded as an observation on each case it authored.
 - **Blocked**: required environment observed missing (`environment:<name>`;
   unknown does not block), a native
   denial or provider limit, or the same semantic failure twice in a row without
