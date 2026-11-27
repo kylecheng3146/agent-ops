@@ -1,0 +1,12 @@
+worktree: session-87e8a4bc (agent-ops/session-87e8a4bc)
+session: 87e8a4bc-405a-474b-b3fd-ba6679155e3a
+agent-ops task task-3d796690-900a-4638-8017-0fbfc0f25a56: fix(qa): provisioned deps no longer block planning; new checks in new files; per-criterion replay isolation
+intent: A: planner DATA.runners include setup/build; prompt states runner-provisioned git-ignored paths are unknown never missing; controller downgrades required missing environment to unknown when a cited path is git-ignored in the planning clone and a bound runner declares setup/build. B: prompt requires checks QA adds to be bound only to new material files. C: acceptance replay judges exit-code consistency once per group over reported requested checks and aggregates each criterion over its own check ids. Out of scope: baseline TypeError classification, author regeneration on rerun, relaxing author no-edit rule, npm publish.
+criteria:
+- provisioned-env-not-blocking: QA 規劃提示與規劃資料告知 runner setup/build 提供、在規劃 clone 中被 gitignore 的路徑（如 node_modules）一律 unknown、不得 missing；規劃者仍回報 missing 時，僅在引用路徑被 gitignore 且綁定 runner 宣告 setup/build 時控制端改記 unknown；其他 required missing（無 setup/build 或非 ignore 路徑）仍擋下 QA
+- new-checks-in-new-files: QA 規劃提示要求 QA 新增的檢查只綁到新 material 檔，既有檔只能綁已存在的檢查
+- replay-per-criterion-isolation: acceptance replay 同 material 群組中，某條件綁了 runner 未輸出的檢查，只有該條件 UNKNOWN，其他條件依自身檢查判定 PASS/FAIL
+- author-denial-recovered: Claude QA 作者 session 成功完成（completed、is_error 非 true）但結果帶 permission_denials 時不再判 QA_NATIVE_DENIED；照常匯入並把被拒工具記為各案例觀察；未完成或錯誤且帶 denials 仍判 denied
+- pin-bare-provisioned-name: QA finding：規劃者以裸目錄名稱（如 node_modules，無路徑）回報 required missing 時，runner 宣告 setup/build 且該名稱為 gitignore 目錄，控制端仍降級為 unknown、QA 不被擋
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/875f4160e85d8fa3a92235fa34394bc3214575df27e9bacd4147a52297114597-791e40a579e9144f11dc2fe67febf0b23d7bf067.json
+receipt-sha256: 1242c2968a4a51b2fb98c95fd2a62f2136cfd6b1c5d9891c89da9c00e3982732
