@@ -267,7 +267,7 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
       tasks: options.tasks.map(t => ({id: t.id, title: t.title, intent: t.intent ?? null, criteria: t.criteria, surface: t.surface ?? null})),
       dependencyTaskIds: options.dependencyTaskIds ?? [], surfaceIds: options.surfaceIds ?? null,
       runners: options.runners.map(r => ({id: r.id, adapter: r.adapter, command: r.command, args: r.args, cwd: r.cwd,
-        setup: r.setup ?? [], build: r.build ?? []})),
+        ...(r.setup?.length ? {setup: r.setup} : {}), ...(r.build?.length ? {build: r.build} : {})})),
       history: await qaHistory(options.store, held, options.version),
       ...(options.baselineCommit === undefined ? {} : {baselineCommit: options.baselineCommit}),
       advisory: options.advisory === null ? {unavailable: "No criteria advisory was available; plan from the requirements alone."}
