@@ -19,6 +19,14 @@ All notable changes to the project are documented here.
   check, so one criterion binding a check the runner never emitted
   (`missing-check`) made every criterion in the group `UNKNOWN`. The runner's
   exit code is still reconciled once per execution.
+- A Claude QA author that finishes successfully is no longer stopped as
+  `QA_NATIVE_DENIED` because one of its tool calls was refused along the way.
+  Claude lists every denial of the session in its final result, and the model
+  carries on past them, so a single refused Bash call made QA permanently
+  blocked although the author completed and wrote a valid response. Only an
+  unfinished or errored turn that carries denials now stops automation; a
+  completed one is imported and inspected as usual, and the refused tools are
+  recorded as an observation on each case it authored.
 
 ## [1.4.4] - 2026-11-26
 

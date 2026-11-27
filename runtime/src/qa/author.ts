@@ -86,6 +86,14 @@ async function readResponse(checkout: string): Promise<unknown> {
   catch (cause) {throw new AgentOpsError("QA_RESPONSE_INVALID", "The QA author response is not JSON.", {cause, recoveryPaths: [checkout]});}
 }
 
+/** Tool names a claude event reports as permission-denied; empty for other hosts. */
+export function deniedToolNames(event: NativeGoalEvent): string[] {
+  const payload = event.payload !== null && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : {};
+  if (event.host !== "claude" || !Array.isArray(payload.permission_denials)) return [];
+  return payload.permission_denials.map((d: unknown) => d !== null && typeof d === "object" && typeof (d as {tool_name?: unknown}).tool_name === "string"
+    ? (d as {tool_name: string}).tool_name : "unknown");
+}
+
 /** What one native event means to the QA controller. Model prose is never consulted. */
 export type QaHostSignal = "observe" | "stale" | "provider-limit" | "denied" | "completed" | "failed" | "closed";
 /**
@@ -97,7 +105,10 @@ export function classifyQaHostEvent(event: NativeGoalEvent, resumedAt: string | 
   if (resumedAt !== null && Date.parse(event.at) < Date.parse(resumedAt)) return "stale";
   const payload = event.payload !== null && typeof event.payload === "object" && !Array.isArray(event.payload) ? event.payload : {};
   const review = payload.review !== null && typeof payload.review === "object" && !Array.isArray(payload.review) ? payload.review : {};
-  if ((event.host === "claude" && Array.isArray(payload.permission_denials) && payload.permission_denials.length > 0) ||
+  // A successful claude result lists every denial of the session; the model went on past them, so only an
+  // unfinished turn that carries denials stops automation. The controller still inspects and executes the output.
+  const finished = event.type === "completed" && payload.is_error !== true;
+  if ((event.host === "claude" && !finished && deniedToolNames(event).length > 0) ||
     (event.host === "codex" && event.transportMethod === "item/autoApprovalReview/completed" && review.status === "denied")) return "denied";
   if (event.nativeStatus === "usageLimited" || nativeProviderLimit(event.payload) !== null) return "provider-limit";
   return event.type === "completed" ? "completed" : event.type === "error" ? "failed" : event.type === "closed" ? "closed" : "observe";
@@ -164,6 +175,7 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
     if (!activation.accepted || (d.resumedAt !== null && activation.nativeStatus !== "active"))
       throw new AgentOpsError("QA_AUTHOR_NOT_ACTIVE", "The QA host did not acknowledge its active goal.", recovery);
     let outcome: "completed" | "failed" | "closed" = "closed";
+    let denied: string[] = [];
     for await (const event of host.observe(handle, options.signal === undefined ? {} : {signal: options.signal})) {
       const signal = classifyQaHostEvent(event, d.resumedAt);
       if (signal === "stale") continue;
@@ -176,7 +188,7 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         resetAt = signal === "provider-limit" ? nativeProviderLimit(event.payload)?.resetAt ?? null : null;
         break;
       }
-      if (signal === "completed") {outcome = "completed"; break;}
+      if (signal === "completed") {outcome = "completed"; denied = deniedToolNames(event); break;}
       if (signal === "failed") {outcome = "failed"; break;}
       if (signal === "closed") break;
     }
@@ -194,7 +206,12 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         : new QaProviderLimitError(`The QA provider limit was reached on ${session.host}${resetAt === null ? " with an unknown reset" : ` until ${resetAt}`}; the paused session can resume.`, resetAt, recovery);
     }
     if (outcome !== "completed") throw new AgentOpsError("QA_AUTHOR_FAILED", `The QA author ${outcome} before completing; nothing is imported.`, recovery);
-    const response = parseQaAuthorResponse(await readResponse(checkout));
+    const parsed = parseQaAuthorResponse(await readResponse(checkout));
+    // Denials the session recovered from stay visible to reviewers as data on every case it authored.
+    const note = `The QA author session completed after ${denied.length} native permission denial(s) (${[...new Set(denied)].join(", ")}); ` +
+      "the denied actions did not run, and only the controller's executions count.";
+    const response = denied.length === 0 ? parsed : {...parsed, observations: [...parsed.observations,
+      ...[...new Set(parsed.materials.flatMap(m => m.caseIds))].map(caseId => ({caseId, notes: [note]}))]};
     if (response.generation !== held.generation || response.plan !== options.plan.digest)
       throw new AgentOpsError("QA_STALE_WRITER", "The QA response belongs to another generation or plan.", recovery);
     const inspected = await inspectQaMaterials(checkout, options.version.candidateCommit, response);

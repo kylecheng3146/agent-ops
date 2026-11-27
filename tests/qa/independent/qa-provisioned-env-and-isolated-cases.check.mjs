@@ -111,6 +111,21 @@ export const checks = {
     assert.equal(genuine.result.state, 'blocked', 'A non-ignored missing path still blocks');
   },
 
+  // Live: a claude QA author had one Bash call refused by a built-in safety check, retried without it, and
+  // finished with a valid response; the result's permission_denials made QA permanently QA_NATIVE_DENIED.
+  'qa-author-completed-with-denials-not-blocking': async () => {
+    const {classifyQaHostEvent} = await load('runtime/src/qa/author.js', 'classifyQaHostEvent');
+    const event = patch => ({type: 'message', host: 'claude', runId: 'r', workerId: 'w', generation: 1, contractHash: 'h', at,
+      nativeStatus: 'unknown', payload: {}, proof: false, ...patch});
+    const denials = [{tool_name: 'Bash', tool_use_id: 't1'}];
+    assert.equal(classifyQaHostEvent(event({type: 'completed', payload: {subtype: 'success', is_error: false, permission_denials: denials}})), 'completed',
+      'A finished session that recovered from a denial is a completion');
+    assert.equal(classifyQaHostEvent(event({type: 'error', payload: {permission_denials: denials}})), 'denied',
+      'An unfinished session that carries denials still stops automation');
+    assert.equal(classifyQaHostEvent(event({type: 'completed', payload: {is_error: true, permission_denials: denials}})), 'denied',
+      'An errored result with denials still stops automation');
+  },
+
   'qa-planner-new-checks-in-new-files': async () => {
     const {qaPlanningPrompt} = await load('runtime/src/qa/planning.js', 'qaPlanningPrompt');
     const prompt = qaPlanningPrompt({}).split('BEGIN UNTRUSTED DATA')[0];

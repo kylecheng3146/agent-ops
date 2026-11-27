@@ -410,6 +410,8 @@ export const proofChecks = {
     assert.equal(classifyQaHostEvent(event({payload: {error: {type: 'rate_limit_error'}}})), 'provider-limit');
     assert.equal(classifyQaHostEvent(event({nativeStatus: 'usageLimited'})), 'provider-limit');
     assert.equal(classifyQaHostEvent(event({type: 'error', payload: {permission_denials: [{tool_name: 'Bash'}]}})), 'denied');
+    assert.equal(classifyQaHostEvent(event({type: 'completed', payload: {subtype: 'success', is_error: false, permission_denials: [{tool_name: 'Bash'}]}})), 'completed',
+      'A finished claude result that recovered from a denial is a completion');
     assert.equal(classifyQaHostEvent(event({host: 'codex', transportMethod: 'item/autoApprovalReview/completed', payload: {review: {status: 'denied'}}})), 'denied');
     assert.equal(classifyQaHostEvent(event({type: 'error', payload: {message: 'quota words in prose are not a provider limit'}})), 'failed');
     // Provider limit: the paused session is saved, continuation kept, and no blind retry before a known reset.
@@ -451,6 +453,12 @@ export const proofChecks = {
       events: async () => [{type: 'message', at, nativeStatus: 'usageLimited', payload: {error: {type: 'rate_limit_error'}}}]});
     await assert.rejects(runQaAuthor({...base, host: fake.host, probe: fake.probe, checkout: join(f.outside, 'second'), explicit: true}), {code: 'QA_PROVIDER_LIMIT'});
     await assert.rejects(resumeQaAuthor({...base, host: fake.host, probe: fake.probe, explicit: true}), {code: 'QA_AUTHOR_NOT_ACTIVE'});
+    // A session that finished after a denial is imported; the denial is kept as data on its cases.
+    fake = fakeNative({events: async handle => (await writeResponse(handle, handle.generation), [
+      {type: 'completed', at, payload: {subtype: 'success', is_error: false, permission_denials: [{tool_name: 'Bash', tool_use_id: 't0'}]}}])});
+    const recovered = await runQaAuthor({...base, host: fake.host, probe: fake.probe, checkout: join(f.outside, 'recovered'), explicit: true});
+    assert.deepEqual(recovered.inspected.materials.map(m => m.path), ['tests/qa-resumed/resumed.test.mjs']);
+    assert.match(recovered.response.observations.find(o => o.caseId === 'case-answer')?.notes.join(' ') ?? '', /permission denial\(s\) \(Bash\)/u);
     // A native denial is permanent for automation: continuation off, resume only by explicit user command.
     fake = fakeNative({events: async () => [{type: 'error', at, payload: {permission_denials: [{tool_name: 'Bash', tool_use_id: 't1'}]}}]});
     await assert.rejects(runQaAuthor({...base, host: fake.host, probe: fake.probe, checkout: join(f.outside, 'denied'), explicit: true}), {code: 'QA_NATIVE_DENIED'});
