@@ -101,6 +101,11 @@ export const checks = {
     const guidance = prompt.split('BEGIN UNTRUSTED DATA')[0];
     assert.match(guidance, /setup[^.]*build[^.]*(git-ignored|ignored)[^.]*unknown[^.]*never missing/iu,
       'The prompt says runner-provisioned git-ignored paths are unknown, never missing');
+    // QA finding: a planner may cite the bare directory name, which only a trailing-slash probe matches.
+    const named = {name: 'node_modules', required: true, status: 'missing', evidence: ['node_modules is absent']};
+    const byName = await planWith({runner: provisioned, environment: [named]});
+    assert.equal(byName.result.state, 'plan-ready', 'A bare git-ignored directory name the runner provisions never blocks');
+    assert.equal(byName.stored.environment.find(e => e.name === 'node_modules')?.status, 'unknown');
     // Without setup/build nothing provisions the path: an observed absence still blocks.
     const {setup: _setup, ...unprovisioned} = provisioned;
     const bare = await planWith({runner: unprovisioned, environment: [dependency]});

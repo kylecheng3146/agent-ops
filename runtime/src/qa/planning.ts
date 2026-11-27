@@ -188,9 +188,11 @@ async function provisioned(environment: QaEnvironment[], options: QaPlanningOpti
     execFile("git", ["check-ignore", "-q", "--no-index", "--", path], {cwd: repository}, error => done(error === null)));
   return Promise.all(environment.map(async e => {
     if (e.status !== "missing" || e.name.startsWith("runner:")) return e;
-    // ponytail: path-shaped tokens in name/evidence only; a planner that cites no path keeps its missing verdict.
-    const paths = [...`${e.name} ${e.evidence.join(" ")}`.matchAll(/[\w.@-]+(?:\/[\w.@-]+)+/gu)].map(m => m[0].replace(/\.+$/u, ""));
-    for (const path of paths) if (await ignored(path)) return {...e, status: "unknown" as const, evidence: [...e.evidence,
+    // Path or bare name ("node_modules"); a directory-only ignore rule matches the bare name only with a trailing slash.
+    // ponytail: probes each cited token, at most 64; a repository ignoring nearly everything would downgrade more than it should.
+    const tokens = [...new Set([...`${e.name} ${e.evidence.join(" ")}`.matchAll(/[\w.@-]+(?:\/[\w.@-]+)*/gu)]
+      .map(m => m[0].replace(/\.+$/u, "")).filter(Boolean))].slice(0, 64);
+    for (const path of tokens) if (await ignored(path) || await ignored(`${path}/`)) return {...e, status: "unknown" as const, evidence: [...e.evidence,
       `${path} is git-ignored; a bound runner's setup/build provides it in the disposable acceptance checkout, so execution proves it.`]};
     return e;
   }));
