@@ -161,6 +161,7 @@ export async function replayAcceptance(options: AcceptanceReplayOptions): Promis
         return result;
       };
       let aggregate: AcceptanceAggregate | undefined;
+      let consistent = false;
       let failure = "replay-unavailable";
       let output: SpawnResult | undefined;
       let run: AcceptanceRun | undefined;
@@ -214,10 +215,11 @@ export async function replayAcceptance(options: AcceptanceReplayOptions): Promis
         run = collected(group.runner, output, checkout, {executionId, phase,
           frameworkVersion: group.runner.adapter === "node" ? process.version : "dependency-lock:" + sha256(canonicalJson(dependencies))});
         aggregate = aggregateAcceptanceRun(run, requested);
-        // Process errors never become assertion red, even if stdout claims a result.
-        if (output.exitCode === null || output.status === "UNKNOWN" ||
-            (aggregate.status === "PASS" && output.exitCode !== 0) || (aggregate.status === "FAIL" && output.exitCode === 0))
-          aggregate = undefined;
+        // Process errors never become assertion red, even if stdout claims a result. The exit code is reconciled with the
+        // requested checks the runner reported, so a check one criterion binds but the runner never emits cannot void the others.
+        const failed = run.results.some(result => requested.includes(result.checkId) && result.status === "FAIL");
+        consistent = output.exitCode !== null && output.status !== "UNKNOWN" && (failed ? output.exitCode !== 0 : output.exitCode === 0);
+        if (!consistent && aggregate.status !== "UNKNOWN") aggregate = undefined;
         failure = aggregate?.failureClass ?? output.failureClass;
       } catch (error) {
         failure = error instanceof Error && /^[a-z-]+$/u.test(error.message) ? error.message : "replay-unavailable";
@@ -231,19 +233,22 @@ export async function replayAcceptance(options: AcceptanceReplayOptions): Promis
       for (const criterion of group.criteria) {
         const bindings = criterion.acceptance!.bindings.filter(b => b.runnerId === group.runner.id && canonicalJson(b.materials) === canonicalJson(group.binding.materials));
         const binding = {checkIds: [...new Set(bindings.flatMap(b => b.checkIds))], redCheckIds: [...new Set(bindings.flatMap(b => b.redCheckIds ?? []))]};
+        // Each criterion is judged on its own checks: another criterion's missing check leaves it decidable.
+        const own = consistent && run !== undefined ? aggregateAcceptanceRun(run, binding.checkIds) : undefined;
+        const ownFailure = own?.failureClass ?? failure;
         const checks = binding.checkIds.map(checkId => {
-          const check = aggregate?.results.find(result => result.checkId === checkId);
+          const check = own?.results.find(result => result.checkId === checkId);
           return {checkId, status: check?.status ?? "UNKNOWN" as const,
-            failureClass: check?.failureClass === "assertion-failed" ? "assertion" : check?.failureClass ?? failure};
+            failureClass: check?.failureClass === "assertion-failed" ? "assertion" : check?.failureClass ?? ownFailure};
         });
         const red = binding.redCheckIds ?? [];
-        const status = aggregate === undefined || aggregate.status === "UNKNOWN" ? "UNKNOWN" :
+        const status = own === undefined || own.status === "UNKNOWN" ? "UNKNOWN" :
           phase === "candidate" ? checks.every(c => c.status === "PASS") ? "PASS" : "FAIL" :
           red.every(id => checks.some(c => c.checkId === id && c.status === "FAIL" && c.failureClass === "assertion")) ? "PASS" : "FAIL";
         const evidence: VerificationEvidence = buildVerificationEvidence({taskId: options.task.id, criterionId: criterion.id,
           command: {id: group.runner.id, command: group.runner.command, args: argv, cwd: group.runner.cwd, required: true, evidence: {kind: "exit-code"}},
           scope: options.scope, startedAt, finishedAt, exitCode: output?.exitCode ?? null, testCount: checks.length,
-          status, failureClass: status === "PASS" ? "none" : phase === "baseline" && aggregate?.status === "PASS" ? "non-discriminating" : failure,
+          status, failureClass: status === "PASS" ? "none" : phase === "baseline" && own?.status === "PASS" ? "non-discriminating" : ownFailure,
           sourceFingerprint: options.sourceFingerprint, toolVersions: {node: process.version}, config: options.config,
           taskContractHash: executionContractHash(options.task), acceptance: {criterionContractHash: criterionContractHash(criterion),
             bindingHash: sha256(canonicalJson({runnerId: group.runner.id, materials: group.binding.materials})), phase, commit, pairedCommit: phase === "baseline" ? candidate : group.baseline, materialDigest, executionDigest, executionArtifact, checks}});

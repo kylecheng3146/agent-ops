@@ -4,6 +4,22 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- Independent QA no longer blocks on dependencies a runner installs itself.
+  The read-only planner clone has no `node_modules`, so a planner that read the
+  runner's `node_modules/vitest` path reported it `missing` and QA stopped with
+  an environment blocker. The planner now sees each runner's `setup`/`build`
+  steps and is told git-ignored paths they produce are unknown, never missing;
+  the controller also records a required `missing` entry as `unknown` when a
+  path it cites is git-ignored and a bound runner declares setup or build.
+- The QA planner is told that checks QA adds go in new material files only,
+  since the author may not edit existing files; an existing file is bound only
+  to checks already present in it.
+- Acceptance replay judges each criterion on its own check ids. Criteria that
+  share a runner and material ran as one group judged over every requested
+  check, so one criterion binding a check the runner never emitted
+  (`missing-check`) made every criterion in the group `UNKNOWN`. The runner's
+  exit code is still reconciled once per execution.
+
 ## [1.4.4] - 2026-11-26
 
 - Acceptance and QA bindings store check ids in the exact form adapters report.

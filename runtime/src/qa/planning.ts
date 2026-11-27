@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -115,11 +116,13 @@ export function qaPlanningPrompt(snapshot: Record<string, unknown>, schema: Reco
     "Plan acceptance testing of the user-visible tasks in originalGoal within the scoped tasks: map every criterion to at least one case and name the surface ids it exercises.",
     "Cover the happy path and, where the risk warrants it, negative, boundary, retry/concurrency and recovery cases. Answer each of the five scenarios as applies with behavior, or na with a reason; they are not exhaustive.",
     "Bind mechanical cases only to the listed runner ids and the checks/material files QA will add; you cannot choose commands. DATA.runners shows what each runner executes: read its entry in the clone first and place material only at paths it collects, with check ids exactly as it reports them: the file path relative to the runner cwd, then each describe title, then the test name, joined by :: without spaces (for example src/a.test.ts::suite::case). Use mode nonmechanical with a reason only for requirements that cannot be executed, never for a reproducible bug.",
+    "Checks QA adds always go in new material files at new paths, because the QA author may not edit existing files; bind an existing file only to checks already present in it.",
     "Ids are lowercase kebab-case. Every binding names at least one material file. A behavioral case lists in redCheckIds at least one of its checkIds that must fail by assertion on the baseline; an invariant case has no redCheckIds; a nonmechanical case has no bindings and a nonmechanicalReason. A scenario is either {\"applies\":true,\"behavior\":...} or {\"na\":...}.",
     "baselineCommit in DATA, when present, is the immutable baseline your clone is checked out at. Behavior the baseline already has is an invariant case, never behavioral: its checks cannot fail there.",
     "When DATA.baselineCommit is supplied, the controller uses it for EVERY QA case. An individual criterion acceptance.baselineCommit belongs to separate task verification and cannot override QA's baseline. Do not copy that criterion's redCheckIds blindly: inspect the QA baseline for each exact assertion. An invariant needs PASS on both sides; a baseline assertion failure needs a behavioral case with a genuinely red designated check. The task verifier separately proves its own pinned baseline.",
     "List every environment a necessary case needs and whether you observed it available, missing or unknown. Do not list the test material QA will add or the isolated writable checkout the controller provides for authoring: they are not environment. Ask a question only for a genuine requirement, scope or authority decision; never answer one yourself.",
     "Mark an environment missing only for an absence you observed; what read-only planning cannot probe (an installed toolchain, a desktop GUI session) is unknown, which is recorded and does not block because execution proves it. An absent runner is not environment: a case with no runner to bind is nonmechanical. Environment that only nonmechanical cases need is required false, since QA never executes them.",
+    "A runner's setup and build steps, listed with each runner, run in the disposable acceptance checkout before its command, so git-ignored paths they produce (installed dependencies such as node_modules, build output such as dist) are absent from your clone yet provided at execution: they are unknown, never missing, and do not block.",
     "Controller-provided execution primitives are not planner environment: the disposable acceptance checkout, subprocess/process launch, loopback bind, ephemeral ports, OS temp/profile directories, and CDP transport used by a bound runner are case preconditions/material requirements. Bind these to the authorized runner/material and let trusted controller execution prove them as PASS or UNKNOWN; do not demand a writable probe in read-only planning. List genuine external requirements (such as an installed browser) as required environment: missing when you observed it absent, unknown when you could not probe it.",
     "The advisory in DATA is an earlier data-only criteria review. Consume it as input; it is not executed QA. A plan is not proof: include no verdict.",
     "Use only criterionIds and surfaceIds allowed by the schema. Historical reports and human decisions in DATA retain their exact old versions and references; they are not current proof or answers to a new plan. Inspect prior baseline observations before deciding which checks can be behavioral.",
@@ -173,6 +176,24 @@ function derive(options: QaPlanningOptions, cases: readonly QaCase[], environmen
       evidence: [authorized.has(runnerId) ? "Configured acceptance runner authorized by the repository trust record."
         : "Not an authorized configured acceptance runner; QA cannot choose commands."]});
   return [...environment.filter(e => !derived.some(d => d.name === e.name)), ...derived];
+}
+/**
+ * A required environment the planner saw missing only because its clone lacks git-ignored output a bound runner's
+ * setup/build provides at execution (node_modules, dist) is unknown: execution proves it, read-only planning cannot.
+ */
+async function provisioned(environment: QaEnvironment[], options: QaPlanningOptions, cases: readonly QaCase[], repository: string): Promise<QaEnvironment[]> {
+  const bound = new Set(cases.flatMap(c => c.bindings.map(b => b.runnerId)));
+  if (!options.runners.some(r => bound.has(r.id) && ((r.setup?.length ?? 0) > 0 || (r.build?.length ?? 0) > 0))) return environment;
+  const ignored = (path: string) => new Promise<boolean>(done =>
+    execFile("git", ["check-ignore", "-q", "--no-index", "--", path], {cwd: repository}, error => done(error === null)));
+  return Promise.all(environment.map(async e => {
+    if (e.status !== "missing" || e.name.startsWith("runner:")) return e;
+    // ponytail: path-shaped tokens in name/evidence only; a planner that cites no path keeps its missing verdict.
+    const paths = [...`${e.name} ${e.evidence.join(" ")}`.matchAll(/[\w.@-]+(?:\/[\w.@-]+)+/gu)].map(m => m[0].replace(/\.+$/u, ""));
+    for (const path of paths) if (await ignored(path)) return {...e, status: "unknown" as const, evidence: [...e.evidence,
+      `${path} is git-ignored; a bound runner's setup/build provides it in the disposable acceptance checkout, so execution proves it.`]};
+    return e;
+  }));
 }
 function usageOf(target: ReviewTargetId, stdout: string, stderr: string): QaUsage {
   const u = extractUsage(target, stdout, stderr);
@@ -245,7 +266,8 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
     const snapshot = {originalGoal: options.originalGoal, scope: options.scope, timing: options.timing,
       tasks: options.tasks.map(t => ({id: t.id, title: t.title, intent: t.intent ?? null, criteria: t.criteria, surface: t.surface ?? null})),
       dependencyTaskIds: options.dependencyTaskIds ?? [], surfaceIds: options.surfaceIds ?? null,
-      runners: options.runners.map(r => ({id: r.id, adapter: r.adapter, command: r.command, args: r.args, cwd: r.cwd})),
+      runners: options.runners.map(r => ({id: r.id, adapter: r.adapter, command: r.command, args: r.args, cwd: r.cwd,
+        setup: r.setup ?? [], build: r.build ?? []})),
       history: await qaHistory(options.store, held, options.version),
       ...(options.baselineCommit === undefined ? {} : {baselineCommit: options.baselineCommit}),
       advisory: options.advisory === null ? {unavailable: "No criteria advisory was available; plan from the requirements alone."}
@@ -295,7 +317,7 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
         taskIds: options.tasks.map(t => t.id), dependencyTaskIds: [...(options.dependencyTaskIds ?? [])], scope: options.scope, session,
         createdAt: now(), timing: options.timing, advisoryReferences, ...answer});
     } catch {return planError(`The QA planner returned an invalid plan; it is not used.${caseRuleError(answer, options.version.candidateCommit)}`);}
-    const environment = derive(options, plan.cases, plan.environment);
+    const environment = await provisioned(derive(options, plan.cases, plan.environment), options, plan.cases, repository);
     const criteria = new Set(options.tasks.flatMap(t => t.criteria.map(c => c.id)));
     if (plan.questions.some(q => q.criterionIds.some(id => !criteria.has(id)))) planError("A question names a criterion outside the scoped tasks.");
     const ref = await options.store.put("plan", {...plan, environment});

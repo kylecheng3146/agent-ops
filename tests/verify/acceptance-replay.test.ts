@@ -11,6 +11,7 @@ import {FileEvidenceStore, calculateConfigHash} from "../../runtime/src/verify/e
 import {VerificationService} from "../../runtime/src/verify/service.js";
 import {NodeVerificationProcessRunner} from "../../runtime/src/verify/spawn.js";
 import {acceptanceCoverage} from "../../runtime/src/verify/acceptance-coverage.js";
+import {replayAcceptance} from "../../runtime/src/verify/acceptance-replay.js";
 import {taskContractHash} from "../../runtime/src/task/contract.js";
 
 async function fixture() {
@@ -70,6 +71,26 @@ test("real paired replay shares execution and proves behavioral and invariant cr
       criteria: record.task.criteria, reason: "Reassess the same contract against the original goal"});
     // Same criteria, same execution: the paired proof still stands (review is what the new contract needs).
     assert.deepEqual((await acceptanceCoverage(revised, f.config, report.sourceFingerprint, f.evidenceStore)).map(c => c.status), ["proven", "proven"]);
+  } finally {await rm(f.root, {recursive: true, force: true});}
+});
+
+test("a criterion binding a never-emitted check does not make criteria sharing its material UNKNOWN", async () => {
+  const f = await fixture();
+  try {
+    const task = {...f.record.task, criteria: [...f.record.task.criteria, {id: "ghost", description: "Never emitted", verifierIds: [],
+      acceptance: {mode: "invariant" as const, baselineCommit: f.baseline,
+        bindings: [{runnerId: "acceptance", materials: [{path: "tests/check.mjs", role: "test" as const}], checkIds: ["ghost"]}]}}]};
+    const gitRunner = {run: async (args: readonly string[]) => {
+      try {return {exitCode: 0, stdout: execFileSync("git", args, {cwd: f.root, stdio: ["ignore", "pipe", "pipe"]})};}
+      catch {return {exitCode: 1, stdout: Buffer.alloc(0)};}
+    }};
+    const rows = await replayAcceptance({root: f.root, task, config: f.config, gitRunner, processRunner: new NodeVerificationProcessRunner(),
+      evidenceStore: f.evidenceStore, sourceFingerprint: "f".repeat(64), trusted: true, scope: "project"});
+    const status = (id: string, phase: string) => rows.find(r => r.criterionId === id && r.phase === phase)?.status;
+    assert.equal(status("behavior", "candidate"), "PASS");
+    assert.equal(status("behavior", "baseline"), "PASS");
+    assert.equal(status("invariant", "candidate"), "PASS");
+    assert.equal(status("ghost", "candidate"), "UNKNOWN");
   } finally {await rm(f.root, {recursive: true, force: true});}
 });
 
