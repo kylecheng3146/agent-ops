@@ -486,4 +486,6 @@ init/update 預設 ON。`--qa off` 寫入 `"qa": {"enabled": false}`，之後更
 關閉專案 QA 不會移除已登記 task 的 gate。QA 以 `reviewRoles` 各角色明確登記的 target
 作為候選 host；正式 review 只使用 `independent-review`。QA 以受信任的
 `verification.acceptanceRunners` 執行案例；不新增 runner、
-相依套件或瀏覽器引擎。詳見[獨立 QA](qa.md)。
+相依套件或瀏覽器引擎。沒有設定 runner 時，新的交付不會登記（採用或先前已登記者回報
+`QA_RUNNER_REQUIRED`）；已設定但未受 trust 涵蓋的 runner 會讓 QA 在開啟任何工作階段前以
+`QA_RUNNER_UNTRUSTED` 停下。詳見[獨立 QA](qa.md)。

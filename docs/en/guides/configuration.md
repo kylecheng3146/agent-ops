@@ -558,4 +558,7 @@ into its contract, so turning the project off later never removes an enrolled
 task's gate. QA uses targets explicitly registered across `reviewRoles` as
 candidate hosts; formal reviews use only `independent-review`. QA uses the
 trusted `verification.acceptanceRunners` to execute cases; it adds no runner,
-dependency or browser engine. See [Independent QA](qa.md).
+dependency or browser engine. Without a configured runner new deliveries are not
+enrolled (`QA_RUNNER_REQUIRED` for adoption or an earlier enrollment), and
+configured runners that trust does not cover stop QA with `QA_RUNNER_UNTRUSTED`
+before any session. See [Independent QA](qa.md).
