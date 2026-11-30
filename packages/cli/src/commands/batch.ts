@@ -26,6 +26,8 @@ export interface BatchCommandOptions {
   readonly guard: () => Promise<boolean>;
   readonly isVerified: (taskId: string, base: string) => Promise<boolean>;
   readonly verify: (taskId: string, base: string, signal: AbortSignal) => Promise<"PASS" | "FAIL">;
+  /** Review's surface gate alone, run before any verify; a result stops that task in seconds. */
+  readonly precheck?: (taskId: string, base: string) => Promise<BatchReview | null>;
   readonly review: (taskId: string, base: string, signal: AbortSignal) => Promise<BatchReview>;
   readonly signal?: AbortSignal;
   readonly onProgress?: (line: string) => void;
@@ -134,7 +136,8 @@ export async function runBatchCommand(
       isVerified: (id) => options.isVerified(id, base(id)),
       verify: (id, signal) => options.verify(id, base(id), signal),
       review: (id, signal) => options.review(id, base(id), signal),
-      guard: options.guard
+      guard: options.guard,
+      ...(options.precheck === undefined ? {} : { precheck: (id: string) => options.precheck!(id, base(id)) })
     },
     {
       width,

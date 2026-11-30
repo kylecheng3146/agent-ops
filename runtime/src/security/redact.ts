@@ -42,7 +42,8 @@ const QUOTED_KEY_VALUE = new RegExp(
 const UNQUOTED_KEY_VALUE = new RegExp(
   [
     `(\\b${SENSITIVE_KEY}\\b[ \\t]*[:=][ \\t]*)`,
-    "([^\\s\"'&;,}]+)"
+    // A value never starts with ':': "token::requests" is a check-id separator, not "token: <secret>".
+    "([^\\s\"'&;,}:][^\\s\"'&;,}]*)"
   ].join(""),
   "gi"
 );

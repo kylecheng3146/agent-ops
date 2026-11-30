@@ -522,6 +522,10 @@ agent-ops batch --parent <task-id> --yes --base <ref> --parent-base <ref> --widt
 - Each task is verified and reviewed against its own base: `--base` for the
   subtasks and `--parent-base` for the parent, otherwise the base recorded by
   its last PASS review, otherwise the worktree base.
+- Before any verify, each task runs the surface gate review would run
+  (EVIDENCE-SURFACE-001), which takes seconds. A task it stops is neither
+  verified nor reviewed: it reports review `NOT_RUN` with the surface reason
+  and the gate's details on stderr, so fix the surface before a long verify.
 - A task that already has fresh PASS verification evidence skips verify. The
   rest are verified one at a time, and each task's review starts as soon as its
   own verify passes, so the next verify overlaps it. A task whose verify fails

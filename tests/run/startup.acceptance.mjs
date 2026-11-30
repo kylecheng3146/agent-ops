@@ -41,6 +41,8 @@ import {planLifecycleChecks} from '../qa/plan-lifecycle-checks.mjs';
 import {materialStoreChecks} from '../qa/material-store-checks.mjs';
 import {hostFailoverChecks} from '../qa/host-failover-checks.mjs';
 import {authorTurnEndChecks} from '../qa/author-turn-end-checks.mjs';
+import {redactionChecks} from '../security/redaction-checks.mjs';
+import {batchPrecheckChecks} from '../review/batch-precheck-checks.mjs';
 
 const build = resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist');
 const mod = path => import(pathToFileURL(join(build, path)).href);
@@ -174,7 +176,9 @@ const checks = {
   ...planLifecycleChecks,
   ...materialStoreChecks,
   ...hostFailoverChecks,
-  ...authorTurnEndChecks
+  ...authorTurnEndChecks,
+  ...redactionChecks,
+  ...batchPrecheckChecks
 };
 
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-startup';

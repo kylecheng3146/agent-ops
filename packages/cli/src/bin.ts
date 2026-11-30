@@ -81,6 +81,7 @@ import {
 import { runTaskCommand } from "./commands/task.js";
 import {
   hasFreshVerification,
+  surfacePrecheck,
   runReviewCommand,
   type ReviewCommandOptions
 } from "./commands/review.js";
@@ -97,6 +98,7 @@ import {
 import { probeReviewTargetDetailed } from "../../../runtime/src/review/probe.js";
 import { resolveReviewScope } from "../../../runtime/src/review/scope.js";
 import { runSurfaceGate, surfaceAdvisory } from "../../../runtime/src/surface/discovery.js";
+import { redactSecrets } from "../../../runtime/src/security/redact.js";
 import { resolveReviewRole } from "../../../runtime/src/review/roles.js";
 import { runTrustCommand } from "./commands/trust.js";
 import { failureDetailLines, runVerifyCommand } from "./commands/verify.js";
@@ -962,6 +964,13 @@ process.exitCode = await runCli(
                   for (const line of report.status === "PASS" ? [] : failureDetailLines(report))
                     process.stderr.write(`batch: ${taskId.slice(5, 13)}: ${line}\n`);
                   return report.status === "PASS" ? "PASS" : "FAIL";
+                },
+                precheck: async (taskId, base) => {
+                  const stop = await surfacePrecheck(await buildReviewOptions(taskArgs(taskId, base), controller.signal, preflight), taskId, base);
+                  if (stop === null) return null;
+                  for (const line of [`${stop.code}: ${stop.message}`, ...stop.details.slice(0, 20).map(detail => `- ${JSON.stringify(detail)}`)])
+                    process.stderr.write(`batch: ${taskId.slice(5, 13)}: ${redactSecrets(line)}\n`);
+                  return { status: "NOT_RUN", reason: stop.reason };
                 },
                 review: async (taskId, base, signal) => {
                   await zeroSpendQa(root, taskId, base);

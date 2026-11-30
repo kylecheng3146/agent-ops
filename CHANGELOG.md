@@ -4,6 +4,15 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- `agent-ops batch` runs each task's surface gate before verify. A task with an
+  unclassified or too broad surface now stops in seconds with review
+  `NOT_RUN` and the gate's details, instead of after a full verify.
+- Secret redaction no longer rewrites check ids such as
+  `spec.ts::revokes token::requests the URL`: a sensitive key followed by
+  `::` is a separator, not `token: <value>`. QA plans stored such ids as
+  `token:[REDACTED_VALUE]`, so the binding never matched its test; replan an
+  affected QA plan with `agent-ops qa plan --replan`.
+
 - A Claude QA author that ends its turn while its own background agents are
   still writing tests no longer fails with "The QA author left no bounded
   regular response file". A turn that ends without

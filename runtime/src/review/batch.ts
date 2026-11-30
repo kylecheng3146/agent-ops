@@ -43,6 +43,11 @@ export interface BatchDependencies {
   review(id: string, signal: AbortSignal): Promise<BatchReview>;
   /** False once HEAD or the working tree is no longer what the batch started on. */
   guard(): Promise<boolean>;
+  /**
+   * A gate review would hit anyway, checked in seconds before any verify (the surface gate): a result stops that
+   * task without verifying or reviewing it; null lets it run. A precheck that throws lets the task run.
+   */
+  precheck?(id: string): Promise<BatchReview | null>;
 }
 
 export interface BatchOptions {
@@ -168,10 +173,15 @@ export async function runBatch(
     }
   };
 
-  const fresh = await Promise.all(ids.map((id) => deps.isVerified(id).catch(() => false)));
+  const stopped = await Promise.all(ids.map((id) => deps.precheck?.(id).catch(() => null) ?? null));
+  const fresh = await Promise.all(ids.map((id, index) => stopped[index] !== null ? false : deps.isVerified(id).catch(() => false)));
   const stale: string[] = [];
   ids.forEach((id, index) => {
-    if (fresh[index] === true) {
+    const precheck = stopped[index];
+    if (precheck !== null && precheck !== undefined) {
+      slot(id).review = precheck;
+      progress(`${id}: stopped before verify (${precheck.reason ?? precheck.status})`);
+    } else if (fresh[index] === true) {
       slot(id).verify = "skipped";
       ready.push(id);
     } else {
