@@ -1,0 +1,9 @@
+worktree: session-5b4155ea (agent-ops/session-5b4155ea)
+session: 5b4155ea-310a-456a-86cc-629d9e241d86
+agent-ops task task-5570fc1c-91f2-411e-8e89-9a1f835eb52c: Widen the QA reminder recovery check's idle window
+intent: Change authorIdleMs from 50 to 1000 in qa-author-nudge-recovers only.
+criteria:
+- recovery-check-stable: qa-author-nudge-recovers uses a 1000 ms idle window and still asserts exactly one reminder and a passed QA; the startup suite passes (npm test)
+- test-only: Relative to the base only tests/qa/author-turn-end-checks.mjs changes, and only the recovery check's idle window; product code and the other turn-end checks are unchanged
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e9355a1805423de1553982dd5735cdf3ca12dbe904aa1bd406465173a8f6d279-9d5ad996ddcf2d6a4328b52aa9d79b65f7c5623f.json
+receipt-sha256: 0a8a024fd4f948d27265923834aa2a82182b3f392190a0f1aacca9008999d01e
