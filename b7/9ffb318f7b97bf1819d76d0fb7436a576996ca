@@ -1,0 +1,10 @@
+worktree: session-51920ee4 (agent-ops/session-51920ee4)
+session: 51920ee4-3a16-4a01-a240-6af4cdaf8e6c
+agent-ops task task-41ba45b8-7e64-45a2-b465-8e3cf03c7ba4: docs: label the run profile Experimental
+intent: Text-only: wizard run description, README run sections, EN/zh-TW configuration guide run paragraph, CHANGELOG Unreleased.
+criteria:
+- run-marked-experimental: The wizard run profile description, README (native goal run section and Automatic runs section) and the EN/zh-TW configuration guide run-profile paragraph label run Experimental, state that multi-task runs have not yet completed reliably, and point changes needing more than five criteria to subtasks plus agent-ops batch; EN and zh-TW agree
+- text-only-no-behavior-change: Relative to the base only wizard description text, README, the two configuration guides and CHANGELOG change; profile values, flags, defaults and managed rules are unchanged; CHANGELOG Unreleased records the Experimental label; npm test passes
+- wizard-points-to-batch: QA finding pin: the wizard run profile description labels run Experimental, says multi-task runs have not yet delivered reliably, and points changes needing more than five acceptance criteria to subtasks and agent-ops batch
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/9602ef171939007bae746999241b965e4161396bc8ceaff478a46a40845c15c1-b79ffb318f7b97bf1819d76d0fb7436a576996ca.json
+receipt-sha256: 3e84e7c502450cb05065a3e4fd1e34dc46925d2da94666f4a4a49f80299f8acd
