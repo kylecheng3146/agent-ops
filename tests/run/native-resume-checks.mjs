@@ -43,7 +43,8 @@ async function fixture(check) {
   await repository.mutate(state.runId, s => ({...s, events:s.events.map(e => ({...e,at:'2026-10-20T00:00:00.000Z'}))}));
   const service = new RunService(repository, () => requestedAt);
   try {await check({root, state, repository, service, worker, task});}
-  finally {await rm(root, {recursive:true,force:true});}
+  // A replayed supervisor can still be flushing run events under load; retry the cleanup instead of failing the check.
+  finally {await rm(root, {recursive:true,force:true,maxRetries:10,retryDelay:100});}
 }
 
 async function replay(f, mode, manual = true) {
