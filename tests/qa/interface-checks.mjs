@@ -20,7 +20,9 @@ async function need(path, ...names) {
 const source = async path => await readFile(resolve(path), 'utf8').catch(error => {if (error.code === 'ENOENT') return ''; throw error;});
 const at = '2026-11-17T00:00:00.000Z';
 const config = {schemaVersion: 3, profiles: ['core', 'loop'], verification: {commands: [
-  {id: 'tests', command: process.execPath, args: ['test.mjs'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
+  {id: 'tests', command: process.execPath, args: ['test.mjs'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}],
+  // QA enrolls or adopts a delivery only when an acceptance runner exists to execute its cases.
+  acceptanceRunners: [{id: 'qa-runner', command: process.execPath, args: ['{materials}'], cwd: '.', adapter: 'generic'}]},
   features: {completionGate: {enabled: true}, stopVerification: {enabled: false}}, pathMappings: [], securityExceptions: [], qa: {enabled: true}};
 const {qa: _qa, ...off} = config;
 const criteria = id => [{id, description: 'Observable behavior', verifierIds: ['tests']},
