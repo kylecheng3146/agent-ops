@@ -59,7 +59,7 @@ async function fixture(check) {
 }
 
 /** runQaDelivery with spy planner and author hosts: any session start is counted and no model ever runs. */
-async function deliver(f, taskId, cfg, trusted) {
+async function deliver(f, taskId, cfg, trusted, extra = {}) {
   const {runQaDelivery} = await load('runtime/src/qa/delivery.js', 'runQaDelivery');
   const spy = {planner: 0, author: 0};
   const planningRunner = {start() {
@@ -71,7 +71,7 @@ async function deliver(f, taskId, cfg, trusted) {
     fingerprint: async () => 'a'.repeat(64), gitRunner: f.gitRunner, processRunner: planningRunner, planningRunner, evidenceStore: null,
     controllerId: 'qa-controller-hygiene', available: ['claude'], implementationHost: 'codex', implementationSessionId: 'developer',
     advisory: null, host: () => {spy.author++; throw new Error('No author session may start in this fixture');}, platform: 'darwin',
-    now: () => at, checkouts: f.root + '-checkouts'});
+    now: () => at, checkouts: f.root + '-checkouts', ...extra});
   return {spy, run};
 }
 
@@ -112,6 +112,17 @@ export const checks = {
       return true;
     });
     assert.deepEqual(spy, {planner: 0, author: 0}, 'No planner or author session starts without a runner');
+  }),
+
+  // Invariant: a configured, trusted runner still plans as before; the new gate refuses only what it names.
+  'qa-trusted-runner-proceeds': () => fixture(async f => {
+    const task = (await f.service.create(input())).task;
+    assert.equal(task.qa?.required, true, 'A project with a runner enrolls its delivery');
+    const {spy, run} = await deliver(f, task.id, config(), true, {planOnly: true});
+    const code = await run.then(() => null, error => error?.code ?? 'error');
+    assert.ok(code !== 'QA_RUNNER_UNTRUSTED' && code !== 'QA_RUNNER_REQUIRED', `A trusted runner is not refused (got ${code})`);
+    assert.ok(spy.planner >= 1, 'Planning starts a planner session');
+    assert.equal(spy.author, 0, 'Plan-only never starts an author');
   }),
 
   'qa-respond-rejects-placeholder': async () => {
