@@ -87,7 +87,31 @@ export interface ReviewAttestation extends Partial<ReviewContractBinding> {
   readonly adversarialReportDigest: string;
   readonly reportArtifact: string;
   readonly hostTarget?: ReviewTargetId;
+  /** Present when this PASS was carried across a rebase from the source state the reviewers actually judged. */
+  readonly carriedFrom?: ReviewCarryProvenance;
   readonly createdAt: string;
+}
+
+/** Where a carried review came from and why the rebase could not have changed what it judged. */
+export interface ReviewCarryProvenance {
+  readonly sourceFingerprint: string;
+  readonly candidateCommit: string;
+  readonly targetCommit: string;
+  readonly reasons: readonly string[];
+}
+
+function parseCarry(value: unknown): ReviewCarryProvenance | null | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const commit = (v: unknown) => typeof v === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(v);
+  if (Object.keys(record).sort().join() !== "candidateCommit,reasons,sourceFingerprint,targetCommit" ||
+    typeof record.sourceFingerprint !== "string" || !FINGERPRINT_PATTERN.test(record.sourceFingerprint) ||
+    !commit(record.candidateCommit) || !commit(record.targetCommit) || !Array.isArray(record.reasons) ||
+    record.reasons.length === 0 || record.reasons.length > 8 || record.reasons.some(r => typeof r !== "string" || r.length === 0 || r.length > 512))
+    return null;
+  return {sourceFingerprint: record.sourceFingerprint, candidateCommit: record.candidateCommit as string,
+    targetCommit: record.targetCommit as string, reasons: [...record.reasons as string[]]};
 }
 
 export interface ReviewReportArtifact extends Partial<ReviewContractBinding> {
@@ -398,11 +422,15 @@ function parseAttestation(value: unknown): ReviewAttestation | null {
     ].some((key) => record.reportArtifact ===
       `${REVIEW_ATTESTATION_DIRECTORY}/${key}${REVIEW_REPORT_ARTIFACT_SUFFIX}`) ||
     (record.hostTarget !== undefined && !isReviewTarget(record.hostTarget)) ||
+    parseCarry(record.carriedFrom) === null ||
+    (record.carriedFrom !== undefined && (record.taskId === undefined ||
+      (record.carriedFrom as ReviewCarryProvenance).sourceFingerprint === record.sourceFingerprint)) ||
     typeof record.createdAt !== "string" ||
     !Number.isFinite(Date.parse(record.createdAt))
   ) {
     return null;
   }
+  const carriedFrom = parseCarry(record.carriedFrom);
   return {
     schemaVersion: record.schemaVersion as 2 | 3,
     ...(record.schemaVersion === 3 ? contractBinding(record) : {}),
@@ -418,8 +446,44 @@ function parseAttestation(value: unknown): ReviewAttestation | null {
     adversarialReportDigest: record.adversarialReportDigest,
     reportArtifact: record.reportArtifact,
     ...(record.hostTarget === undefined ? {} : { hostTarget: record.hostTarget }),
+    ...(carriedFrom === undefined || carriedFrom === null ? {} : { carriedFrom }),
     createdAt: record.createdAt
   };
+}
+
+/**
+ * Carries a validated PASS review of `fromFingerprint` to the rebased `toFingerprint`: the report and attestation are
+ * copied unchanged except for the source state they name (fingerprint, candidate commit, own record path), and both
+ * record `carriedFrom`. Reviewer targets, session ids, report digests and the contract binding stay the original ones;
+ * nothing claims a new review happened. Returns false, writing nothing, when the original pair does not validate.
+ */
+export async function carryReviewAttestation(root: string, input: {
+  readonly taskId: string;
+  readonly fromFingerprint: string;
+  readonly toFingerprint: string;
+  /** The commit the reviewers judged (the head before the rebase). */
+  readonly reviewedCommit: string;
+  readonly candidateCommit: string;
+  readonly targetCommit: string;
+  readonly reasons: readonly string[];
+}): Promise<boolean> {
+  const original = await findReviewAttestation(root, input.fromFingerprint, input.taskId);
+  if (original === null || original.taskId !== input.taskId || original.carriedFrom !== undefined ||
+    input.fromFingerprint === input.toFingerprint || !FINGERPRINT_PATTERN.test(input.toFingerprint)) return false;
+  const source = await readPrivateFile(join(root, ...original.reportArtifact.split("/")), root);
+  if (source === null) return false;
+  const carriedFrom: ReviewCarryProvenance = {sourceFingerprint: input.fromFingerprint, candidateCommit: original.candidateCommit ?? input.reviewedCommit,
+    targetCommit: input.targetCommit, reasons: [...input.reasons]};
+  if (parseCarry(carriedFrom) === null) return false;
+  const createdAt = new Date().toISOString();
+  // Only a contract-bound (schema 3) review names its candidate; a legacy one keeps naming none.
+  const bound = original.schemaVersion === 3 ? {candidateCommit: input.candidateCommit} : {};
+  const report = {...(JSON.parse(source) as Record<string, unknown>), sourceFingerprint: input.toFingerprint, ...bound, carriedFrom, createdAt};
+  await writePrivateFile(artifactPath(root, input.toFingerprint, input.taskId), `${JSON.stringify(report, null, 2)}\n`, root);
+  await saveReviewAttestation(root, {...original, sourceFingerprint: input.toFingerprint, ...bound,
+    reportArtifact: `${REVIEW_ATTESTATION_DIRECTORY}/${recordKey(input.toFingerprint, input.taskId)}${REVIEW_REPORT_ARTIFACT_SUFFIX}`,
+    carriedFrom, createdAt});
+  return true;
 }
 
 /** Validate a sealed pair without depending on a retired review checkout. */

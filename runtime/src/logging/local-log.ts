@@ -91,8 +91,15 @@ export interface QaSessionLogEvent {
   trigger: readonly string[];
 }
 
+/** One rebase decision in worktree finish: whether the review evidence was carried, and why not. */
+export interface EvidenceCarryLogEvent {
+  type: "evidence-carry"; taskId: string; outcome: "carried" | "refused";
+  reason: "disjoint" | "overlap" | "surface-hit" | "git-failed" | "completed-task" | "no-review";
+}
+
 export type LocalLogEvent =
   | CriteriaReviewLogEvent
+  | EvidenceCarryLogEvent
   | QaSessionLogEvent
   | CommandResultLogEvent
   | EscapeRuleLogEvent
@@ -179,6 +186,12 @@ function sanitizeEvent(value: unknown): LocalLogEvent {
         !["inputTokens", "outputTokens", "totalTokens", "costUsd"].includes(key) || typeof n !== "number" || !Number.isFinite(n) || n < 0)))) return invalidEvent();
     return {type: "qa-session", taskId: value.taskId, role: value.role, host: value.host, durationMs: value.durationMs, usage: value.usage,
       outcome: value.outcome, trigger: [...value.trigger]} as unknown as QaSessionLogEvent;
+  }
+  if (value.type === "evidence-carry") {
+    if (!hasExactKeys(value, ["type", "taskId", "outcome", "reason"]) || typeof value.taskId !== "string" || !ID_PATTERN.test(value.taskId) ||
+      !["carried", "refused"].includes(String(value.outcome)) ||
+      !["disjoint", "overlap", "surface-hit", "git-failed", "completed-task", "no-review"].includes(String(value.reason))) return invalidEvent();
+    return {type: "evidence-carry", taskId: value.taskId, outcome: value.outcome, reason: value.reason} as unknown as EvidenceCarryLogEvent;
   }
   if (value.type === "diagnostic") {
     if (
@@ -450,6 +463,14 @@ export async function logQaSession(event: Omit<QaSessionLogEvent, "type">, home 
   try {
     const state = localStatePaths(home);
     await appendLocalLog(join(state.logDirectory, "events.ndjson"), {type: "qa-session", ...event}, {anchorDirectory: state.anchorDirectory});
+  } catch { /* advisory only */ }
+}
+
+/** Advisory and fail-open like logGateCatch: a logging fault never changes a finish decision. */
+export async function logEvidenceCarry(event: Omit<EvidenceCarryLogEvent, "type">, home = process.env.AGENT_OPS_HOME ?? homedir()): Promise<void> {
+  try {
+    const state = localStatePaths(home);
+    await appendLocalLog(join(state.logDirectory, "events.ndjson"), {type: "evidence-carry", ...event}, {anchorDirectory: state.anchorDirectory});
   } catch { /* advisory only */ }
 }
 

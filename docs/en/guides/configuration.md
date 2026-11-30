@@ -316,7 +316,15 @@ evidence. Give each editing conversation its own worktree instead:
   covered the old base, not the combination that would merge. Verify and
   review again with the printed `--base`, then finish again; a task that was
   already complete cannot take new evidence, so cover the rebased change with
-  a follow-up task. A conflict is reset and reported with the
+  a follow-up task. Review evidence is carried instead of re-run when the
+  rebase was clean, no task is already complete, the target's change shares no
+  file with the task's, and no recorded surface query matches a file the target
+  changed: finish copies each review under the rebased source state with a
+  `carriedFrom` record (reviewed fingerprint and commit, target, reasons) that
+  the receipt seals. Verification never carries: run `verify --task` with the
+  printed `--base` (independent QA re-executes its sealed materials without new
+  sessions), then finish again. Each decision is logged as an `evidence-carry`
+  event; otherwise the message names why the review was not carried. A conflict is reset and reported with the
   `refs/notes/agent-ops` intent of the work that landed first. The note
   records every task of the worktree, subtasks indented under their parent,
   and a `session: <id>` line naming the session that finished it. Finish

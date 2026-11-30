@@ -10,6 +10,8 @@ import { currentGateFingerprint } from "../hooks/completion-gate.js";
 import type { TaskService } from "../task/service.js";
 import { collectChangeSurface, type GitRunner } from "../verify/change-surface.js";
 import { prepareFinishReceipt } from "./receipt.js";
+import { carryAcrossRebase } from "./carry.js";
+import { logEvidenceCarry } from "../logging/local-log.js";
 import { resolveReviewScope } from "../review/scope.js";
 import { calculateSourceFingerprint } from "../verify/source-fingerprint.js";
 import {readRunIntegrationProof, readRunIntegrationReceiptBinding, markRunIntegration, validateRunIntegrationCleanup, recoverRunIntegrationAfterCleanup} from "../run/integration.js";
@@ -519,6 +521,12 @@ export async function finishWorktree(
     // evidence and review covered the old base, not what would merge.
     if (options.finalProof === undefined &&
         (await deps.git(record.path, ["merge-base", "--is-ancestor", target, "HEAD"])).exitCode !== 0) {
+      // The source states the reviewers judged, measured before the rebase rewrites them.
+      const reviewed = new Map<string, string>();
+      for (const { task } of tree) if (task.status === "active") {
+        const scope = await resolveReviewScope({root: record.path, runner: worktreeRunner, base: task.reviewBase ?? record.base});
+        reviewed.set(task.task.id, await calculateSourceFingerprint(record.path, scope, worktreeRunner));
+      }
       const rebase = await deps.git(record.path, ["rebase", "--no-autostash", target]);
       if (rebase.exitCode !== 0) {
         const files = (await deps.git(record.path, ["diff", "--name-only", "--diff-filter=U"])).stdout
@@ -528,8 +536,22 @@ export async function finishWorktree(
         throw new WorktreeConflictError(record, target, headBeforeCompletion, files, await targetIntents(deps, record.path, target));
       }
       const completed = tree.filter(({ task }) => task.status === "complete").map(({ task }) => task.task.id);
+      const carried = completed.length > 0 ? null
+        : await carryAcrossRebase(record, tree.map(({ task }) => task), reviewed, headBeforeCompletion, target, worktreeRunner);
+      const rootId = tree[0]!.task.task.id;
+      await logEvidenceCarry({taskId: rootId, outcome: carried?.carried === true ? "carried" : "refused",
+        reason: carried === null ? "completed-task" : carried.reason});
+      if (carried?.carried === true) {
+        const qa = tree.some(({ task }) => task.task.qa !== undefined)
+          ? " Independent QA re-executes its sealed materials on the rebased candidate without new planner or author sessions." : "";
+        throw finishError("WORKTREE_REBASED",
+          `${record.targetBranch} moved, so ${record.branch} was rebased onto ${target}. Review evidence was carried for ` +
+          `${carried.taskIds.join(", ")} (${carried.reasons.join("; ")}). Verification does not carry: run verify --task <id> --base ${target} ` +
+          `for each task, then finish again.${qa}`);
+      }
       throw finishError("WORKTREE_REBASED",
         `${record.targetBranch} moved, so ${record.branch} was rebased onto ${target}; its earlier verification and review do not cover the result. ` +
+        (carried !== null && carried.carried === false ? `Review was not carried (${carried.reason}: ${carried.detail}). ` : "") +
         (completed.length === 0
           ? `Verify and review again with --base ${target}, then finish again.`
           : `Completed task(s) ${completed.join(", ")} cannot take new evidence: create a follow-up task in this worktree covering the rebased change, verify and review it with --base ${target}, then finish again.`));

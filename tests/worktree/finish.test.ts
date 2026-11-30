@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -23,9 +24,18 @@ import { readOfficeSessions, recordOfficeSession } from "../../runtime/src/offic
 import { parseArgs } from "../../packages/cli/src/args.js";
 import { runWorktreeCommand } from "../../packages/cli/src/commands/parallel.js";
 import { saveFixtureReviewAttestation } from "../review/attestation-fixture.js";
+import { findReviewAttestation, readReviewReportArtifact, validateReviewPair } from "../../runtime/src/review/attestation.js";
+import { readLocalLog } from "../../runtime/src/logging/local-log.js";
+import { qaDeliveryVersion } from "../../runtime/src/qa/gate.js";
+import { qaContractsMatch } from "../../runtime/src/qa/proof.js";
+import type { TaskSurface } from "../../runtime/src/surface/schema.js";
+import type { QaPolicyBinding } from "../../runtime/src/qa/types.js";
 import { CONFIG, deps, gateFor, git, gitRunner, loadConfig as loadFixtureConfig, repository, stopEvent, write } from "./fixture.js";
 
 const SESSION = "session-one";
+// Rebase decisions log evidence-carry events; keep them out of the developer's real local log.
+const LOG_HOME = await mkdtemp(join(tmpdir(), "agent-ops-finish-home-"));
+process.env.AGENT_OPS_HOME = LOG_HOME;
 
 function finishDeps(options: { readonly sleep?: (ms: number) => Promise<void>; readonly lockWaitMs?: number } = {}) {
   const base = deps();
@@ -96,6 +106,8 @@ async function reviewedTask(record: WorktreeRecord, options: {
   readonly reviewed?: boolean;
   /** Records fresh evidence on this existing task instead of creating one. */
   readonly taskId?: string;
+  readonly surface?: TaskSurface;
+  readonly qaBinding?: QaPolicyBinding;
 }): Promise<string> {
   const runner = gitRunner(record.path);
   const tasks = new TaskService(new FileTaskStore(join(record.path, ".agent-ops", "tasks", "state.json"), record.path));
@@ -111,6 +123,8 @@ async function reviewedTask(record: WorktreeRecord, options: {
     ],
     policyConfigHash: calculateConfigHash(CONFIG),
     ...(options.parentTaskId === undefined ? {} : { parentTaskId: options.parentTaskId }),
+    ...(options.surface === undefined ? {} : { surface: options.surface }),
+    ...(options.qaBinding === undefined ? {} : { qaBinding: options.qaBinding }),
     sessionId: record.sessionId
   });
   const evidence = new FileEvidenceStore(record.path, record.path);
@@ -585,6 +599,149 @@ test("a moved target is rebased and stops; fresh evidence over the new base then
     assert.equal((await gateFor(root, CONFIG).handle(stopEvent(SESSION)))?.code, "COMPLETION_GATE_ALLOWED");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** A full surface audit whose only recorded query is `query`, for the carry assessment. */
+function auditWith(query: string): TaskSurface {
+  return {axes: {dependents: {queries: [query]}, duplicates: {na: "No copies of this fixture logic"},
+    otherPaths: {na: "One entry point"}, sharedState: {na: "No shared state"}},
+    included: [{id: "source", path: "source.txt", behavior: "Holds the alpha work"}], excluded: [], unknown: [], contracts: [],
+    valueChanges: [], scenarios: {}} as unknown as TaskSurface;
+}
+
+async function reviewedFingerprint(record: WorktreeRecord, base: string): Promise<string> {
+  const runner = gitRunner(record.path);
+  return await calculateSourceFingerprint(record.path, {mode: "base", baseRef: base, resolvedBase: base,
+    changedFiles: await collectBaseChangePaths(runner, base)}, runner);
+}
+
+async function carryEvents(taskId: string): Promise<{outcome: string; reason: string}[]> {
+  return (await readLocalLog(LOG_HOME)).map(({event}) => event as unknown as {type: string; taskId: string; outcome: string; reason: string})
+    .filter(event => event.type === "evidence-carry" && event.taskId === taskId).map(({outcome, reason}) => ({outcome, reason}));
+}
+
+test("a disjoint rebase carries the review; fresh verification alone then finishes with carried provenance", async () => {
+  const root = await repository();
+  try {
+    const d = finishDeps();
+    const { record } = await addWorktree(d, { cwd: root, name: "alpha", sessionId: SESSION });
+    await write(record.path, "source.txt", "alpha work\n");
+    await git(record.path, "add", "source.txt");
+    await git(record.path, "commit", "-qm", "alpha work");
+    const reviewedHead = await git(record.path, "rev-parse", "HEAD");
+    const taskId = await reviewedTask(record, { title: "Alpha", base: record.base, reviewBase: true, surface: auditWith("alphaOnlyToken") });
+    const reviewedFp = await reviewedFingerprint(record, record.base);
+    const original = await findReviewAttestation(record.path, reviewedFp, taskId);
+    assert.ok(original);
+    await write(root, "other.txt", "landed first\n");
+    await git(root, "add", "other.txt");
+    await git(root, "commit", "-qm", "another task landed");
+    const target = await git(root, "rev-parse", "HEAD");
+
+    await assert.rejects(finishWorktree(d, { cwd: root, name: "alpha" }), (error: unknown) =>
+      rejectsWith("WORKTREE_REBASED")(error) && /Review evidence was carried/u.test((error as Error).message) &&
+      (error as Error).message.includes(`--base ${target}`) && !/Independent QA/u.test((error as Error).message));
+    assert.deepEqual(await carryEvents(taskId), [{outcome: "carried", reason: "disjoint"}]);
+
+    // The carried pair keeps the original reviewers and digests, names its source and validates as a pair.
+    const rebasedFp = await reviewedFingerprint(record, target);
+    const carried = await findReviewAttestation(record.path, rebasedFp, taskId);
+    const report = await readReviewReportArtifact(record.path, rebasedFp, taskId);
+    assert.ok(carried && report);
+    assert.deepEqual([carried.reviewTargets, carried.reviewSessionIds, carried.primaryReportDigest, carried.adversarialReportDigest],
+      [original.reviewTargets, original.reviewSessionIds, original.primaryReportDigest, original.adversarialReportDigest]);
+    assert.deepEqual({...carried.carriedFrom, reasons: carried.carriedFrom?.reasons.length},
+      {sourceFingerprint: reviewedFp, candidateCommit: reviewedHead, targetCommit: target, reasons: 2});
+    assert.ok(validateReviewPair(carried, report));
+    assert.equal(validateReviewPair({...carried, carriedFrom: {...carried.carriedFrom, sourceFingerprint: rebasedFp}}, report), null,
+      "A carry naming its own fingerprint as the source is rejected");
+    assert.equal(validateReviewPair({...carried, carriedFrom: {sourceFingerprint: reviewedFp}}, report), null, "Malformed provenance is rejected");
+
+    // Verification does not carry: fresh evidence over the new base, no new review, then the merge.
+    await reviewedTask(record, { title: "Alpha", base: target, reviewBase: true, taskId, reviewed: false });
+    const result = await finishWorktree(d, { cwd: root, name: "alpha" });
+    assert.equal(await git(root, "rev-parse", "main"), result.mergedHead);
+    const receipt = JSON.parse(await readFile(result.receipt!, "utf8")) as
+      { reviews: Record<string, {attestation: {value: {carriedFrom?: {sourceFingerprint: string}}}}> };
+    assert.equal(receipt.reviews[taskId]!.attestation.value.carriedFrom?.sourceFingerprint, reviewedFp);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a target change sharing a file with the task refuses the carry and needs a new review", async () => {
+  const root = await repository();
+  try {
+    await numbered(root);
+    const d = finishDeps();
+    const { record } = await addWorktree(d, { cwd: root, name: "alpha", sessionId: SESSION });
+    const lines = await readFile(join(root, "lines.txt"), "utf8");
+    await write(record.path, "lines.txt", replaceLine(lines, 5, "work five"));
+    await git(record.path, "commit", "-qam", "work");
+    const taskId = await reviewedTask(record, { title: "Alpha", base: record.base, reviewBase: true });
+    await write(root, "lines.txt", replaceLine(lines, 7, "target seven"));
+    await git(root, "commit", "-qam", "target edits nearby");
+    const target = await git(root, "rev-parse", "HEAD");
+
+    await assert.rejects(finishWorktree(d, { cwd: root, name: "alpha" }), (error: unknown) =>
+      rejectsWith("WORKTREE_REBASED")(error) && /Review was not carried \(overlap: both changed lines\.txt\)/u.test((error as Error).message));
+    assert.deepEqual(await carryEvents(taskId), [{outcome: "refused", reason: "overlap"}]);
+    assert.equal(await findReviewAttestation(record.path, await reviewedFingerprint(record, target), taskId), null);
+    await reviewedTask(record, { title: "Alpha", base: target, reviewBase: true, taskId, reviewed: false });
+    await assert.rejects(finishWorktree(d, { cwd: root, name: "alpha" }), rejectsWith("WORKTREE_TASK_INCOMPLETE"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a recorded surface query matching the target change refuses the carry; an enrolled remedy names QA reuse", async () => {
+  const root = await repository();
+  try {
+    const d = finishDeps();
+    const { record } = await addWorktree(d, { cwd: root, name: "alpha", sessionId: SESSION });
+    await write(record.path, "source.txt", "alpha uses sharedToken\n");
+    await git(record.path, "commit", "-qam", "alpha work");
+    const taskId = await reviewedTask(record, { title: "Alpha", base: record.base, reviewBase: true, surface: auditWith("sharedToken") });
+    await write(root, "other.txt", "export const sharedToken = 2;\n");
+    await git(root, "add", "other.txt");
+    await git(root, "commit", "-qm", "target redefines the shared token");
+
+    await assert.rejects(finishWorktree(d, { cwd: root, name: "alpha" }), (error: unknown) =>
+      rejectsWith("WORKTREE_REBASED")(error) &&
+      /Review was not carried \(surface-hit: surface query "sharedToken" matches other\.txt\)/u.test((error as Error).message));
+    assert.deepEqual(await carryEvents(taskId), [{outcome: "refused", reason: "surface-hit"}]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+
+  // An enrolled delivery: the carried remedy says QA re-executes without sessions, and its plan stays current across the rebase.
+  const enrolledRoot = await repository();
+  try {
+    const d = finishDeps();
+    const { record } = await addWorktree(d, { cwd: enrolledRoot, name: "beta", sessionId: SESSION });
+    await write(record.path, "source.txt", "beta work\n");
+    await git(record.path, "commit", "-qam", "beta work");
+    const qaBinding: QaPolicyBinding = {schemaVersion: 1, required: true, policyHash: "a".repeat(64),
+      enrolledAt: "2026-11-30T00:00:00.000Z", enrollment: "new", late: false};
+    const taskId = await reviewedTask(record, { title: "Beta", base: record.base, reviewBase: true, qaBinding });
+    const reviewedHead = await git(record.path, "rev-parse", "HEAD");
+    const reviewedFp = await reviewedFingerprint(record, record.base);
+    await write(enrolledRoot, "other.txt", "landed first\n");
+    await git(enrolledRoot, "add", "other.txt");
+    await git(enrolledRoot, "commit", "-qm", "another task landed");
+    const target = await git(enrolledRoot, "rev-parse", "HEAD");
+    await assert.rejects(finishWorktree(d, { cwd: enrolledRoot, name: "beta" }), (error: unknown) =>
+      rejectsWith("WORKTREE_REBASED")(error) && /Review evidence was carried/u.test((error as Error).message) &&
+      /re-executes its sealed materials on the rebased candidate without new planner or author sessions/u.test((error as Error).message));
+    const task = (await new TaskService(new FileTaskStore(join(record.path, ".agent-ops", "tasks", "state.json"), record.path))
+      .status({ taskId })).task;
+    const before = qaDeliveryVersion({tasks: [task], config: CONFIG, candidateCommit: reviewedHead, sourceFingerprint: reviewedFp});
+    const after = qaDeliveryVersion({tasks: [task], config: CONFIG, candidateCommit: await git(record.path, "rev-parse", "HEAD"),
+      sourceFingerprint: await reviewedFingerprint(record, target)});
+    assert.ok(qaContractsMatch(before, after), "The QA plan version stays current, so no planner session starts");
+  } finally {
+    await rm(enrolledRoot, { recursive: true, force: true });
   }
 });
 

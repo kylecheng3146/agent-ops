@@ -269,6 +269,12 @@ fingerprint，因此兩個對話修改同一個 checkout 會互相作廢對方�
   `WORKTREE_REBASED` 停下，不 complete 任何 task：先前的證據涵蓋的是舊 base，
   不是即將合併的組合。以印出的 `--base` 重新 verify 與 review，再執行一次 finish；
   已 complete 的 task 不能再記錄證據，需以 follow-up task 涵蓋 rebase 後的變更。
+  若 rebase 無衝突、沒有已 complete 的 task、target 的變更與 task 的變更沒有共同檔案，
+  且已記錄的 surface 查詢都沒有命中 target 變更的檔案，審查證據會沿用而不重跑：finish
+  把每份審查複製到 rebase 後的原始碼狀態下，並附上 `carriedFrom` 紀錄（審查時的
+  fingerprint 與 commit、target、理由），由 receipt 封存。驗證永遠不沿用：以印出的
+  `--base` 執行 `verify --task`（獨立 QA 會零工作階段重跑已封存的材料），再執行一次
+  finish。每次判斷都記錄為 `evidence-carry` 事件；未沿用時，訊息會說明原因。
   衝突則重設並連同先合併那份工作在 `refs/notes/agent-ops` 的意圖一起
   回報。Note 會記錄 worktree 的每個 task，subtask 縮排在其 parent 之下，並附上
   一行 `session: <id>`，標明完成這次 finish 的 session。Finish 也會把該 session

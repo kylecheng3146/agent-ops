@@ -4,6 +4,15 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- `worktree finish` carries review evidence across a rebase instead of
+  demanding a new two-round review when the rebase was clean, no task is
+  already complete, the target's change shares no file with the task's and no
+  recorded surface query matches a file the target changed. The review is
+  copied under the rebased source state with a `carriedFrom` record that the
+  receipt seals; verification still reruns, and independent QA re-executes its
+  sealed materials without new sessions. Otherwise the `WORKTREE_REBASED`
+  message names why the review was not carried. Each decision is logged as an
+  `evidence-carry` event.
 - The `run` profile and native goal runs are labeled Experimental in the setup
   wizard, README and configuration guide: multi-task runs have not yet
   completed reliably. Behavior, flags and defaults are unchanged; without the
