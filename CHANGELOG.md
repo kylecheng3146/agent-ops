@@ -4,6 +4,15 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- A Claude QA author that ends its turn while its own background agents are
+  still writing tests no longer fails with "The QA author left no bounded
+  regular response file". A turn that ends without
+  `.agent-ops/qa-author-response.json` keeps the session alive; after 30
+  minutes without any event the author gets one reminder, and only a second
+  silence or another turn without the file fails with `QA_AUTHOR_FAILED`,
+  keeping the checkout. The author's instructions now say to wait for
+  background work before stopping.
+
 ## [1.4.5] - 2026-11-30
 
 - `task advance` carries its final review across a target move under the same

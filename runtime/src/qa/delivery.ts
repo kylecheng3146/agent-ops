@@ -56,6 +56,8 @@ export interface QaDeliveryOptions {
   readonly signal?: AbortSignal;
   readonly now?: () => string;
   readonly probe?: QaProcessProbe;
+  /** Test-only override of the author's idle window after a turn end (QA_AUTHOR_IDLE_MS). */
+  readonly authorIdleMs?: number;
   readonly log?: (line: string) => void;
   /**
    * Runs before any planner or author session when QA would spend (not sealed-current, not plan-only);
@@ -197,7 +199,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       authored = await resumeQaAuthor({store, version: current, plan: planRef, controllerId: options.controllerId, host: options.host,
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),
         ...(options.explicit === undefined ? {} : {explicit: options.explicit}), ...(options.signal === undefined ? {} : {signal: options.signal}),
-        now, ...(options.probe === undefined ? {} : {probe: options.probe})});
+        now, ...(options.probe === undefined ? {} : {probe: options.probe}),
+        ...(options.authorIdleMs === undefined ? {} : {idleMs: options.authorIdleMs})});
     } else {
       log(`QA author for ${taskId}: one fresh isolated writable session.`);
       parent = await mkdtemp(join(options.checkouts ?? tmpdir(), `agent-ops-qa-${taskId.slice(0, 40)}-`));
@@ -206,6 +209,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
         controllerId: options.controllerId, host: options.host, ...(options.explicit === undefined ? {} : {explicit: options.explicit}),
         ...(options.signal === undefined ? {} : {signal: options.signal}), now, ...(options.probe === undefined ? {} : {probe: options.probe}),
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),
+        ...(options.authorIdleMs === undefined ? {} : {idleMs: options.authorIdleMs}),
         trigger: previous === null ? ["attempt:missing"] : previous.plan.digest !== planRef.digest ? ["plan:changed"] : ["material:changed"]});
     }
     sessions++; usage = qaUsageSum(usage, authored.usage); requestedEdits = authored.inspected.requestedEdits;

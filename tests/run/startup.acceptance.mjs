@@ -40,6 +40,7 @@ import {qaAuthorHookChecks} from '../qa/author-hook-checks.mjs';
 import {planLifecycleChecks} from '../qa/plan-lifecycle-checks.mjs';
 import {materialStoreChecks} from '../qa/material-store-checks.mjs';
 import {hostFailoverChecks} from '../qa/host-failover-checks.mjs';
+import {authorTurnEndChecks} from '../qa/author-turn-end-checks.mjs';
 
 const build = resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist');
 const mod = path => import(pathToFileURL(join(build, path)).href);
@@ -172,7 +173,8 @@ const checks = {
   // New check modules append here, at the end, so existing checks keep their i % n shard.
   ...planLifecycleChecks,
   ...materialStoreChecks,
-  ...hostFailoverChecks
+  ...hostFailoverChecks,
+  ...authorTurnEndChecks
 };
 
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-startup';

@@ -216,3 +216,6 @@ export const hostFailoverChecks = {
     }
   })
 };
+
+/** The same QA delivery fixture, for checks that script their own writable author host. */
+export {fixture as qaDeliveryFixture, taskId as qaDeliveryTaskId, material as qaDeliveryMaterial, CASE_TEST as qaDeliveryCaseTest};
