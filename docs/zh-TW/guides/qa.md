@@ -16,6 +16,10 @@ PASS 是必要的交付 gate，與 verify 和兩輪全新審查並列，不取�
 - 開啟只套用到**新的交付根 task**：`task create` 會把凍結的 QA 政策綁進 task 契約。
   子 task 保留各自的本地 verify；QA 測的是它們整合後的根 task。既有 task 在你明確
   採用（見下文）前維持原契約。已完成的交付永遠不會被重新判定。
+- QA 只能證明已設定的 acceptance runner 實際執行的內容，因此 config 沒有宣告
+  `verification.acceptanceRunners` 的專案**不會登記**新的交付（顯示未加入），明確採用
+  也會以 `QA_RUNNER_REQUIRED` 拒絕。這類專案中先前已登記的 task，會在開啟任何 planner
+  或 author 工作階段之前以 `QA_RUNNER_REQUIRED` 停下。
 - 之後關閉 QA，不會移除已登記 task 的 gate。
 - 從未登記的 task 在 `task status`、`qa show` 與 Office 顯示「未加入（不需要）」
   （not enrolled）。這**不是 QA PASS**。
@@ -91,7 +95,12 @@ Office 在房間詳細資料與 QA 狀態看板上以「獨立 QA」顯示同樣
   非阻擋或無關的既有問題，會帶著 QA 來源進入 `agent-ops followup`。
 - **`QA_AWAITING_INPUT`**：QA 需要產品決定。agent 只轉述問題；只有真人能用
   `qa respond` 回答。agent 絕不能自行編寫答案，回答也永遠不能豁免失敗或缺少的
-  機械證據。
+  機械證據。空白答案或未填寫的範本（例如 `<你的回答>`）會以 `QA_ANSWER_PLACEHOLDER`
+  拒絕，不記錄任何內容。
+- **`QA_RUNNER_UNTRUSTED`**：已設定 acceptance runner，但 repository trust 沒有涵蓋它們
+  （trust 綁定 config 與 CLI 版本，升級後可能失效）。QA 會在開啟任何 planner 或 author
+  工作階段之前停下，而不是在沒有 runner 的情況下規劃。先用 `agent-ops trust status`
+  檢查、授予 trust，再重新執行 QA。
 - **`QA_NATIVE_DENIED`**：native host 拒絕規劃或撰寫動作。規劃會保留拒絕、清除目前
   plan 指標並關閉自動續跑；舊的不可變 plan 與歷史仍保留。須先釐清授權，再明確執行新的
   `qa plan` 或 `qa run`。沒有 native 拒絕的空規劃回應是 `QA_PLAN_NOT_RUN`，不會誤報為

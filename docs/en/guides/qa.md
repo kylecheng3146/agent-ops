@@ -21,6 +21,11 @@ the two fresh reviews; it never replaces either.
   policy to the task contract. Subtasks keep their local verify; their integrated
   root is what QA tests. Existing tasks keep their contract until you adopt them
   explicitly (below). Completed deliveries are never re-judged.
+- QA proves only what a configured acceptance runner executes, so a project whose
+  config declares no `verification.acceptanceRunners` does **not enroll** new
+  deliveries (they read not enrolled), and explicit adoption is refused with
+  `QA_RUNNER_REQUIRED`. A task enrolled earlier in such a project stops with
+  `QA_RUNNER_REQUIRED` before any planner or author session.
 - Turning QA off later never removes the gate of a task that is already enrolled.
 - A task that was never enrolled reads **not enrolled (not required)** in
   `task status`, `qa show` and Office. That is never a QA PASS.
@@ -149,6 +154,13 @@ window; the private records stay.
 - **`QA_AWAITING_INPUT`**: QA needs a product decision. An agent relays the
   question; only a person answers with `qa respond`. Agents must never compose
   an answer, and an answer never waives a failure or missing mechanical evidence.
+  An empty answer or an unfilled template such as `<your answer>` is refused with
+  `QA_ANSWER_PLACEHOLDER` and nothing is recorded.
+- **`QA_RUNNER_UNTRUSTED`**: acceptance runners are configured but repository
+  trust does not cover them (trust is bound to the config and the CLI version, so
+  an upgrade can make it stale). QA stops before any planner or author session
+  instead of planning with no runners. Check `agent-ops trust status`, grant
+  trust, and run QA again.
 - **`QA_NATIVE_DENIED`**: the native host refused a planning or authoring action.
   Planning retains the refusal, clears the current plan pointer and disables
   automatic continuation; older immutable plans and history remain. Resolve

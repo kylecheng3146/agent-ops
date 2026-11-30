@@ -56,6 +56,9 @@ export async function respondQa(input: QaRespondInput): Promise<QaControl> {
   const {store, version} = input, taskId = version.taskId;
   if ((input.env ?? process.env).AGENT_OPS_QA_TASK_ID !== undefined)
     throw new AgentOpsError("QA_ANSWER_NOT_HUMAN", "A QA session cannot answer its own questions; a human answer must be relayed.");
+  // A copied command template (`<your answer>`) is not a human decision; nothing is recorded.
+  if (/^(?:<[^<>]*>)?$/u.test(input.answer.trim()))
+    throw new AgentOpsError("QA_ANSWER_PLACEHOLDER", "The answer is empty or an unfilled <placeholder>; type the human's actual answer.");
   const control = await store.readControl(taskId);
   if (control === null || control.plan === null) throw new AgentOpsError("QA_NOT_STARTED", "This task has no QA plan with questions.");
   // An optional question stays answerable while the plan waits for its author; a live writer is never interrupted.

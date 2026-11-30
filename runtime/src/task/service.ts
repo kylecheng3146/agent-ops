@@ -352,7 +352,9 @@ export class TaskService {
       }
       if (input.qaBinding !== undefined) {
         if (input.qaBinding !== null && parentId === undefined) validation.value.qa = structuredClone(input.qaBinding);
-      } else if (config?.qa?.enabled === true && parentId === undefined && this.#deliveryRole !== "child")
+      } else if (config?.qa?.enabled === true && parentId === undefined && this.#deliveryRole !== "child" &&
+        // QA can execute nothing without an acceptance runner, so a runner-less project's deliveries stay unenrolled.
+        (config.verification.acceptanceRunners ?? []).length > 0)
         validation.value.qa = qaPolicyBinding(config, now, "new", false, this.#platform);
       const inherited = validateTask(validation.value);
       if (!inherited.ok) throw taskError("TASK_INVALID", inherited.errors[0]?.message ?? "Invalid inherited task contract.");
@@ -458,7 +460,10 @@ export class TaskService {
       if (diff !== undefined && diff.exitCode !== 0 && diff.exitCode !== 1)
         throw taskError("QA_SOURCE_UNKNOWN", "Could not establish whether QA planning is late.");
       const late = diff === undefined || diff.exitCode === 1 || (await collectChangeSurface(git)).paths.length > 0;
-      next.qa = qaPolicyBinding(await this.#completion.loadConfig(), assertTimestamp(this.#now()), "adopted", late, this.#platform);
+      const qaConfig = await this.#completion.loadConfig();
+      if ((qaConfig.verification.acceptanceRunners ?? []).length === 0)
+        throw taskError("QA_RUNNER_REQUIRED", "QA adoption needs verification.acceptanceRunners; without one QA could execute nothing.");
+      next.qa = qaPolicyBinding(qaConfig, assertTimestamp(this.#now()), "adopted", late, this.#platform);
     }
     const checked = validateTask(next);
     if (!checked.ok) throw taskError("TASK_INVALID", checked.errors[0]?.message ?? "Invalid criterion revision.");

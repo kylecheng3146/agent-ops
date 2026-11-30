@@ -4,6 +4,17 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- Independent QA no longer spends sessions it cannot use. With acceptance
+  runners configured but repository trust stale (trust follows the config and
+  the CLI version), QA planned with an empty runner list, so every case became
+  nonmechanical while a planner and an author still ran; it now stops with
+  `QA_RUNNER_UNTRUSTED` before any session. A project that configures no
+  acceptance runner no longer enrolls new deliveries, explicit adoption is
+  refused, and a task enrolled earlier stops with `QA_RUNNER_REQUIRED` before
+  any session.
+- `agent-ops qa respond` refuses an empty answer or an unfilled template such
+  as `<your answer>` with `QA_ANSWER_PLACEHOLDER` instead of recording it as a
+  human decision.
 - Independent QA no longer blocks on dependencies a runner installs itself.
   The read-only planner clone has no `node_modules`, so a planner that read the
   runner's `node_modules/vitest` path reported it `missing` and QA stopped with

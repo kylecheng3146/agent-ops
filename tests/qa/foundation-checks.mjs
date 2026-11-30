@@ -14,7 +14,9 @@ const load = path => import(pathToFileURL(join(build, path)).href).catch(error =
 });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const config = () => ({schemaVersion: 3, profiles: ['core', 'loop'], verification: {commands: [
-  {id: 'tests', command: 'node', args: ['test.mjs'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
+  {id: 'tests', command: 'node', args: ['test.mjs'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}],
+  // QA enrolls a delivery only when an acceptance runner exists to execute its cases.
+  acceptanceRunners: [{id: 'qa-runner', command: 'node', args: ['{materials}'], cwd: '.', adapter: 'generic'}]},
   features: {completionGate: {enabled: true}, stopVerification: {enabled: false}}, pathMappings: [], securityExceptions: []});
 const input = () => ({title: 'Deliver QA foundation', goal: 'Preserve immutable user objective', criteria: [
   {id: 'behavior', description: 'Observable behavior', verifierIds: ['tests']},

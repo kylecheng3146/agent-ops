@@ -8,6 +8,19 @@ import { validQaVersion } from "./validate.js";
 export function requireQaPlatform(platform: NodeJS.Platform = process.platform): void {
   if (platform !== "darwin") throw new AgentOpsError("QA_UNSUPPORTED_PLATFORM", "Required QA is supported only on macOS.");
 }
+/**
+ * QA can only prove what a configured, trusted acceptance runner executes. Planning without one yields an all-nonmechanical
+ * plan that still pays for a planner and an author, so both cases stop before any session.
+ */
+export function requireQaRunners(config: AgentOpsConfig, trusted: boolean, taskId: string): void {
+  if ((config.verification.acceptanceRunners ?? []).length === 0)
+    throw new AgentOpsError("QA_RUNNER_REQUIRED", `Independent QA for ${taskId} needs verification.acceptanceRunners; none are configured, ` +
+      "so QA could execute nothing. Configure an acceptance runner, or archive this task and create it again (unenrolled) after `agent-ops update --qa off`.");
+  if (!trusted)
+    throw new AgentOpsError("QA_RUNNER_UNTRUSTED", `Independent QA for ${taskId} was not started: repository trust does not cover the ` +
+      "configured acceptance runners (trust is bound to the config and CLI version). Check `agent-ops trust status`, then grant it with " +
+      "`agent-ops trust grant --scope project --yes` or `agent-ops update --yes`, and run QA again.");
+}
 export function qaPolicyBinding(config: AgentOpsConfig, enrolledAt: string,
   enrollment: QaPolicyBinding["enrollment"], late = false, platform: NodeJS.Platform = process.platform): QaPolicyBinding {
   if (config.qa?.enabled !== true) throw new AgentOpsError("QA_NOT_ENABLED", "This project must explicitly opt in before enrolling a delivery.");

@@ -16,7 +16,7 @@ import { resumeQaAuthor, runQaAuthor, type QaAuthorResult } from "./author.js";
 import { FULL_QA_SCOPE, qaDeliveryTree, qaDeliveryVersion, type QaDeliveryScope } from "./gate.js";
 import { storeQaMaterials } from "./materials.js";
 import { runQaPlanning } from "./planning.js";
-import { qaEnvironmentBlocks, requireQaPlatform } from "./policy.js";
+import { qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
 import { changedQaMaterial, currentQaAttestation, executeQaAttempt, qaContractsMatch, qaUsageSum, sealQaAttestation } from "./proof.js";
 import { claimQaControl, releaseQaControl, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
 import type { FileQaStore } from "./store.js";
@@ -127,6 +127,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   };
   // Unchanged conditions: the sealed verdict stands and no model is called.
   if (!options.planOnly && await currentQaAttestation(store, current) !== null) return await result("passed");
+  // Without a runner QA may bind, every case would be nonmechanical: stop before any planner or author spends.
+  requireQaRunners(options.config, options.trusted, taskId);
   // QA authors from and executes an exact commit; uncommitted work would be proof of nothing.
   if (!options.planOnly && (await collectChangeSurface(options.gitRunner)).paths.length > 0)
     throw new AgentOpsError("QA_CANDIDATE_UNCOMMITTED", `Commit the delivery before independent QA for ${taskId}; QA tests an exact committed candidate.`);
@@ -149,7 +151,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       originalGoal: root.task.goal ?? root.task.intent ?? root.task.title, tasks, dependencyTaskIds: scope.dependencyTaskIds, scope: scope.scope,
       timing: plan?.timing === "early" ? "early" : options.timing ?? "late",
       ...(surface !== undefined && "included" in surface ? {surfaceIds: surface.included.map(s => s.id)} : {}),
-      runners: options.trusted ? options.config.verification.acceptanceRunners ?? [] : [], advisory: options.advisory,
+      runners: options.config.verification.acceptanceRunners ?? [], advisory: options.advisory,
       ...(root.createdSourceCommit === undefined ? {} : {baselineCommit: root.createdSourceCommit}),
       available: options.available, implementationHost: options.implementationHost, implementationSessionId: options.implementationSessionId,
       controllerId: options.controllerId, ...(options.explicit === undefined ? {} : {explicit: options.explicit}),
