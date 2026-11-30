@@ -108,7 +108,8 @@ export const authorTurnEndChecks = {
     const fake = scriptedHost(f.store, {
       start: ({push}) => push('completed'),
       reminder: async ({handle, push, respond}) => {await respond(handle); push('completed');}});
-    const outcome = await settle(f.orchestrate({host: fake.host, probe: fake.probe, authorIdleMs: 50}));
+    // The reminded author writes its response through git and the file system; slow Windows runners need more than 50 ms.
+    const outcome = await settle(f.orchestrate({host: fake.host, probe: fake.probe, authorIdleMs: 1000}));
     assert.equal(outcome.error, undefined, `The reminded author recovers: ${outcome.error?.code} ${outcome.error?.message}`);
     assert.equal(outcome.value.state, 'passed', outcome.value.blockers?.join('; '));
     assert.equal(fake.reminders.length, 1, 'Exactly one reminder');
