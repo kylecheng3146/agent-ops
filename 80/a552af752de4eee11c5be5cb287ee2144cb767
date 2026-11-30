@@ -1,0 +1,9 @@
+worktree: session-51920ee4 (agent-ops/session-51920ee4)
+session: 51920ee4-3a16-4a01-a240-6af4cdaf8e6c
+agent-ops task task-2027cbd5-0658-4f10-a693-f2387c1f854c: chore(release): prepare 1.4.5
+intent: Bump package.json, package-lock.json and README status to 1.4.5 and move the Unreleased CHANGELOG entries under ## [1.4.5] - 2026-11-30. No runtime change.
+criteria:
+- release-metadata-1-4-5: package.json, package-lock.json (root and packages[""]) and the README status line read 1.4.5; CHANGELOG's first heading is an empty [Unreleased] followed by ## [1.4.5] - 2026-11-30 holding every entry that was unreleased
+- release-notes-accurate: The 1.4.5 notes accurately cover the QA fixes since 1.4.4 (provisioned deps, isolated replay, refused-tool author import), QA runner hygiene, the Experimental run label, and review carry in finish and advance; relative to the base only package.json, package-lock.json, README.md and CHANGELOG.md change
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/9602ef171939007bae746999241b965e4161396bc8ceaff478a46a40845c15c1-80a552af752de4eee11c5be5cb287ee2144cb767.json
+receipt-sha256: 601880bc5fa64d5e8c2ef5309b596dc11732b5268331aaa83968befc80d2f745
