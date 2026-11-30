@@ -1,0 +1,11 @@
+worktree: session-51920ee4 (agent-ops/session-51920ee4)
+session: 51920ee4-3a16-4a01-a240-6af4cdaf8e6c
+agent-ops task task-3bb08e98-ad19-4dc8-a09a-5f6f60a754f7: QA hygiene: refuse runner-less and untrusted QA before spending; reject placeholder answers
+intent: Add pre-session runner checks in runtime/src/qa/delivery.ts, runner-required enrollment in TaskService create/adopt, placeholder refusal in respondQa, one independent-qa check module, and EN/zh-TW docs + CHANGELOG. No schema or state changes.
+criteria:
+- untrusted-runners-block: With acceptance runners configured but repository trust not current, runQaDelivery (verify --task, qa plan/run) throws QA_RUNNER_UNTRUSTED naming trust grant before any planner or author session starts; a plan is never made with an empty runner list
+- no-runner-not-enrolled: In a qa-enabled project whose config declares no acceptance runners, task create leaves the delivery root unenrolled (no task.qa) and explicit QA adoption is refused with QA_RUNNER_REQUIRED; an already-enrolled task in such a project gets QA_RUNNER_REQUIRED from runQaDelivery before any planner or author session
+- respond-rejects-placeholder: agent-ops qa respond (respondQa) refuses an answer that is empty after trimming or wholly wrapped in angle brackets such as <你的回答> or <your answer> with QA_ANSWER_PLACEHOLDER and writes no decision; ordinary answers are not refused by this rule
+- docs-and-regression: docs/en/guides/qa.md, docs/zh-TW/guides/qa.md, README QA paragraph and CHANGELOG Unreleased describe runner-required enrollment, QA_RUNNER_UNTRUSTED/QA_RUNNER_REQUIRED and placeholder refusal consistently in both languages; the full npm test suite passes
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/9602ef171939007bae746999241b965e4161396bc8ceaff478a46a40845c15c1-656a7c39ca236ed5a35702ced6b7fd02215a466a.json
+receipt-sha256: f9b1fcf2ed7f59803040d0ffdfc8aa2869d9daee5790e15d48db8ccceb8de4e0
