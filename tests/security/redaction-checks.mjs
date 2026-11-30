@@ -15,7 +15,8 @@ export const redactionChecks = {
   'redaction-keeps-check-id-separator': async () => {
     const {redactSecrets} = await load('runtime/src/security/redact.js');
     assert.equal(redactSecrets(checkId), checkId, 'A check id with token:: is not a secret');
-    for (const secret of ['token: synthetic-value', 'token=synthetic-value', 'token : synthetic-value', 'password:synthetic-value']) {
+    for (const secret of ['token: synthetic-value', 'token=synthetic-value', 'token : synthetic-value', 'password:synthetic-value',
+      'token=:synthetic-value', 'token: :synthetic-value']) {
       assert.doesNotMatch(redactSecrets(secret), /synthetic-value/u, `${secret} stays redacted`);
     }
     assert.doesNotMatch(redactSecrets('token: "synthetic-value"'), /synthetic-value/u, 'Quoted values stay redacted');
