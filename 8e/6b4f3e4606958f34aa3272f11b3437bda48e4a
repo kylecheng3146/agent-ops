@@ -1,0 +1,11 @@
+worktree: session-51920ee4 (agent-ops/session-51920ee4)
+session: 51920ee4-3a16-4a01-a240-6af4cdaf8e6c
+agent-ops task task-2bc0dad3-08b6-4118-927b-8fae90d92f82: Carry the final review across a disjoint target move in task advance
+intent: Add carryReview option to runAdvanceCommand (CLI advance only), reuse carryAcrossRebase with an explicit reviewed base, log evidence-carry, tests in tests/worktree/integrate.test.ts, README + CHANGELOG.
+criteria:
+- advance-carries-disjoint-move: When the target moves by a disjoint change during task advance's final finish, the single retry rebases, re-verifies every task and does not invoke review again; it finishes with a receipt whose sealed attestations carry carriedFrom, and logs an evidence-carry carried event (tests/worktree/integrate.test.ts)
+- advance-rereviews-overlap: When the carry assessment refuses (the target change overlaps a task file), the retry runs the tree review again as before and logs an evidence-carry refused event; a second target move during the single retry still stops with WORKTREE_TARGET_MOVED (tests/worktree/integrate.test.ts; surface-hit refusal shares assessReviewCarry, tested in tests/worktree/finish.test.ts)
+- run-land-unchanged: runAdvanceCommand without carryReview (as run land calls it) still re-runs the final tree review after a disjoint target move: the review step is invoked twice and no carried attestation is written (tests/worktree/integrate.test.ts); only the agent-ops task advance CLI path passes carryReview
+- docs-advance-carry: README advance paragraph and CHANGELOG Unreleased state that task advance's one retry carries the final review across a disjoint target move under the same conditions as finish, while verification reruns
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/9602ef171939007bae746999241b965e4161396bc8ceaff478a46a40845c15c1-8e6b4f3e4606958f34aa3272f11b3437bda48e4a.json
+receipt-sha256: 55387b10277334b0208bb1cd165aa0d779da5ed4172bc089dc99556e83676e17
