@@ -150,7 +150,7 @@ const PROFILE_CHOICES: readonly SelectChoice<Profile>[] = [
   {
     label: "run",
     value: "run",
-    description: "Adds loop; Claude Code and Codex hand changes needing more than five acceptance criteria to agent-ops run."
+    description: "Experimental: multi-task runs have not yet delivered reliably. Adds loop; Claude Code and Codex hand changes needing more than five acceptance criteria to agent-ops run."
   }
 ];
 const WIZARD_SUBTITLE =

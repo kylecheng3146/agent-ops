@@ -41,7 +41,10 @@ timeouts produce UNKNOWN. Review examines the checks themselves and every fallba
 `task revise`, `task replan` and `task pin-finding` preserve goal and evidence history;
 `task status` and `doctor` distinguish mechanical coverage from review-only coverage.
 
-On macOS, a trusted clean main checkout can start an isolated native goal run:
+On macOS, a trusted clean main checkout can start an isolated native goal run.
+Native goal runs are **Experimental**: multi-task runs have not yet completed
+reliably, so for a change that needs more than five acceptance criteria prefer
+subtasks (`task create --parent`) reviewed together with `agent-ops batch`.
 
 ```sh
 agent-ops run "Implement the requested behavior" --host codex --jobs 2
@@ -267,7 +270,9 @@ agent-ops update \
 
 ### Automatic runs (`run` profile)
 
-`run` is an opt-in profile that also selects `core` and `loop`. With it, the
+`run` is an opt-in, **Experimental** profile that also selects `core` and `loop`.
+Multi-task runs have not yet completed reliably; without the profile, changes
+needing more than five criteria use subtasks and `agent-ops batch`. With it, the
 Claude Code and Codex rules hand a change that needs more than five acceptance
 criteria to `agent-ops run` instead of splitting it into subtasks; five or fewer
 stay in the session. The agent writes the prompt verbatim plus its proposed

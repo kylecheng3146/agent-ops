@@ -4,6 +4,11 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- The `run` profile and native goal runs are labeled Experimental in the setup
+  wizard, README and configuration guide: multi-task runs have not yet
+  completed reliably. Behavior, flags and defaults are unchanged; without the
+  profile, changes needing more than five criteria use subtasks and
+  `agent-ops batch`.
 - Independent QA no longer spends sessions it cannot use. With acceptance
   runners configured but repository trust stale (trust follows the config and
   the CLI version), QA planned with an empty runner list, so every case became
