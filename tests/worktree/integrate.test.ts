@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -24,8 +25,12 @@ import { buildVerificationEvidence, FileEvidenceStore } from "../../runtime/src/
 import { calculateSourceFingerprint } from "../../runtime/src/verify/source-fingerprint.js";
 import { CONFIG, deps, git, gitRunner, repository, write } from "./fixture.js";
 import { reportFor } from "../review/report-fixture.js";
+import { readLocalLog } from "../../runtime/src/logging/local-log.js";
 
 const SESSION = "integration-session";
+// Advance logs evidence-carry decisions; keep them out of the developer's real local log.
+const LOG_HOME = await mkdtemp(join(tmpdir(), "agent-ops-integrate-home-"));
+process.env.AGENT_OPS_HOME = LOG_HOME;
 const criteria = [
   { id: "behavior", description: "Delivered behavior works", verifierIds: ["node-test"] },
   { id: "regression", description: "Existing behavior remains", verifierIds: ["node-test"] }
@@ -495,6 +500,133 @@ for (const boundary of ["none", "note", "target-cas", "coordinator-cleanup"] as 
     assert.equal(receipt.tasks.reduce((n, task) => n + task.task.criteria.length, 0), 8);
     assert.equal(receipt.tasks.every(({ status }) => status === "complete"), true);
     assert.equal((await new FileCompletionGateStore(root).read(SESSION))?.extraRoots, undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A coordinator with one integrated child, and an AdvanceStep fake that records evidence and saves a two-session tree
+ * review like the real commands. `afterReview(n)` runs after the n-th review call, e.g. to move the target.
+ */
+async function advanceFixture(root: string, afterReview: (n: number) => Promise<void>) {
+  const d = finishDeps();
+  await write(root, "lines.txt", Array.from({length: 10}, (_, i) => `line ${i + 1}`).join("\n") + "\n");
+  await git(root, "add", "lines.txt");
+  await git(root, "commit", "-qm", "numbered lines");
+  const coordinator = (await addWorktree(d, { cwd: root, name: sessionWorktreeName(SESSION), sessionId: SESSION })).record;
+  const parent = await service(coordinator.path).create({
+    title: "Parent objective", intent: "Deliver the child without losing behavior.", criteria,
+    policyConfigHash: calculateConfigHash(CONFIG), sessionId: SESSION
+  });
+  const child = (await addWorktree(d, { cwd: root, name: "child-a", sessionId: SESSION, agentId: "agent-a" })).record;
+  const lines = await readFile(join(child.path, "lines.txt"), "utf8");
+  await deliver(child, "lines.txt", lines.replace("line 2\n", "child two\n"), "Change line two only.");
+  const counts = {reviews: 0, verifications: 0};
+  const step: AdvanceStep = async (cwd, args) => {
+    const taskId = args[2]!;
+    const base = args[args.indexOf("--base") + 1]!;
+    const scope = await resolveReviewScope({ root: cwd, runner: gitRunner(cwd), base });
+    const fingerprint = await calculateSourceFingerprint(cwd, scope, gitRunner(cwd));
+    const tasks = service(cwd);
+    if (args[0] === "verify") {
+      counts.verifications += 1;
+      const task = await tasks.status({ taskId });
+      const store = new FileEvidenceStore(cwd, cwd);
+      const refs: Record<string, string[]> = {};
+      for (const criterion of task.task.criteria) refs[criterion.id] = [await store.save(buildVerificationEvidence({
+        taskId, criterionId: criterion.id, command: CONFIG.verification.commands[0]!, scope: "project",
+        startedAt: "2026-11-30T01:00:00.000Z", finishedAt: "2026-11-30T01:00:01.000Z",
+        exitCode: 0, testCount: null, status: "PASS", failureClass: "none", sourceFingerprint: fingerprint, toolVersions: {}, config: CONFIG
+      }))];
+      await tasks.recordEvidence(taskId, refs, base);
+      return { code: "VERIFICATION_PASSED", status: "ok", data: { report: { status: "PASS" } } };
+    }
+    counts.reviews += 1;
+    const all = await tasks.list();
+    const tree = {rootTaskId: parent.task.id, taskIds: all.map(({ task }) => task.id),
+      criterionIds: all.flatMap(({ task }) => task.criteria.map(({ id }) => `${task.id}:${id}`))};
+    const report = reportFor(tree.criterionIds.map((id) => ({ id, description: id })), "PASS", scope.changedFiles);
+    const result: ReviewRunResult = {
+      status: "PASS", harness: "codex", model: "fixture", effort: "fixture", prompt: "fixture",
+      plannedTargets: ["codex", "codex"], sourceFingerprint: fingerprint, sessionIsolation: "fresh",
+      attempts: [{ target: "codex", status: "PASS", sessionId: "final-primary" }, { target: "codex", status: "PASS", sessionId: "final-adversarial" }],
+      preflight: [], report, adversarial: { target: "codex", refuted: false, report }
+    };
+    for (const { task } of all) {
+      const reportArtifact = await saveReviewReportArtifact(cwd, result, fingerprint, task.id, tree);
+      await saveReviewAttestation(cwd, {schemaVersion: 2, taskId: task.id, tree, harness: "codex", status: "PASS", sourceFingerprint: fingerprint,
+        reviewTargets: ["codex", "codex"], reviewSessionIds: ["final-primary", "final-adversarial"], sessionIsolation: "fresh",
+        primaryReportDigest: reviewReportDigest(report), adversarialReportDigest: reviewReportDigest(report), reportArtifact,
+        createdAt: "2026-11-30T01:00:02.000Z"});
+    }
+    await afterReview(counts.reviews);
+    return { code: "REVIEW_RESULT", status: "ok", data: { result: { status: "PASS" } } };
+  };
+  return {d, parent, counts, step};
+}
+
+/** Lands one commit on main while the final proof is in flight. */
+async function landOnTarget(root: string, file: string, content: string): Promise<void> {
+  await write(root, file, content);
+  await git(root, "add", file);
+  await git(root, "commit", "-qm", `target lands ${file}`);
+}
+
+async function carryEvents(taskId: string): Promise<string[]> {
+  return (await readLocalLog(LOG_HOME)).map(({event}) => event as unknown as {type: string; taskId: string; outcome: string; reason: string})
+    .filter(event => event.type === "evidence-carry" && event.taskId === taskId).map(event => `${event.outcome}:${event.reason}`);
+}
+
+type CarriedReceipt = {reviews: Record<string, {attestation: {value: {carriedFrom?: {targetCommit: string}}}}>};
+
+test("advance carries its final review across a disjoint target move and re-verifies", async () => {
+  const root = await repository();
+  try {
+    const fixture = await advanceFixture(root, async n => {if (n === 1) await landOnTarget(root, "z.txt", "landed first\n");});
+    const result = await runAdvanceCommand({cwd: root, sessionId: SESSION, parentTaskId: fixture.parent.task.id, deps: fixture.d,
+      step: fixture.step, carryReview: true});
+    assert.equal(result.status, "ok");
+    assert.equal(fixture.counts.reviews, 1, "The retry reuses the final review");
+    assert.equal(fixture.counts.verifications, 4, "Both tasks are verified again on the rebased candidate");
+    assert.equal(await readFile(join(root, "z.txt"), "utf8"), "landed first\n");
+    const receipt = JSON.parse(await readFile((result.data as {receipt: string}).receipt, "utf8")) as CarriedReceipt;
+    const target = await git(root, "rev-parse", "HEAD~1");
+    assert.ok(Object.values(receipt.reviews).every(review => review.attestation.value.carriedFrom?.targetCommit === target));
+    assert.deepEqual(await carryEvents(fixture.parent.task.id), ["carried:disjoint"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("advance re-reviews when the target change overlaps; a second move still stops", async () => {
+  const root = await repository();
+  try {
+    const fixture = await advanceFixture(root, async n => {
+      const lines = await readFile(join(root, "lines.txt"), "utf8");
+      if (n === 1) await landOnTarget(root, "lines.txt", lines.replace("line 9\n", "target nine\n"));
+      if (n === 2) await landOnTarget(root, "y.txt", "moved again\n");
+    });
+    await assert.rejects(runAdvanceCommand({cwd: root, sessionId: SESSION, parentTaskId: fixture.parent.task.id, deps: fixture.d,
+      step: fixture.step, carryReview: true}), (error: unknown) => error instanceof AgentOpsError && error.code === "WORKTREE_TARGET_MOVED");
+    assert.equal(fixture.counts.reviews, 2, "An overlapping move runs the tree review again");
+    assert.deepEqual(await carryEvents(fixture.parent.task.id), ["refused:overlap"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("advance without carryReview, as run land calls it, always re-reviews after a target move", async () => {
+  const root = await repository();
+  try {
+    const fixture = await advanceFixture(root, async n => {if (n === 1) await landOnTarget(root, "z.txt", "landed first\n");});
+    const result = await runAdvanceCommand({cwd: root, sessionId: SESSION, parentTaskId: fixture.parent.task.id, deps: fixture.d,
+      step: fixture.step});
+    assert.equal(result.status, "ok");
+    assert.equal(fixture.counts.reviews, 2);
+    const receipt = JSON.parse(await readFile((result.data as {receipt: string}).receipt, "utf8")) as CarriedReceipt;
+    assert.ok(Object.values(receipt.reviews).every(review => review.attestation.value.carriedFrom === undefined));
+    assert.deepEqual(await carryEvents(fixture.parent.task.id), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

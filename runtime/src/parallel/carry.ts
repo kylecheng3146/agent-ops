@@ -75,7 +75,9 @@ export type RebaseCarryResult =
  * Every active task must hold a review to carry; otherwise nothing is written. Verification is never carried.
  */
 export async function carryAcrossRebase(record: {readonly path: string; readonly base: string}, tasks: readonly StoredTaskRecord[],
-  reviewed: ReadonlyMap<string, string>, reviewedHead: string, target: string, runner: GitRunner): Promise<RebaseCarryResult> {
+  reviewed: ReadonlyMap<string, string>, reviewedHead: string, target: string, runner: GitRunner,
+  /** The base the review compared against; defaults to the first active task's review base. */
+  reviewedBase?: string): Promise<RebaseCarryResult> {
   const active = tasks.filter(task => task.status === "active");
   for (const task of active) {
     const fingerprint = reviewed.get(task.task.id);
@@ -83,7 +85,7 @@ export async function carryAcrossRebase(record: {readonly path: string; readonly
       return {carried: false, reason: "no-review", detail: `${task.task.id} has no review of the source it was verified on`};
   }
   if (active.length === 0) return {carried: false, reason: "no-review", detail: "no active task holds a review"};
-  const decision = await assessReviewCarry(runner, {base: active[0]!.reviewBase ?? record.base, reviewedHead, target,
+  const decision = await assessReviewCarry(runner, {base: reviewedBase ?? active[0]!.reviewBase ?? record.base, reviewedHead, target,
     queries: surfaceQueries(tasks.map(task => task.task.surface))});
   if (!decision.carry) return {carried: false, reason: decision.reason, detail: decision.detail};
   const scope = await resolveReviewScope({root: record.path, runner, base: target});

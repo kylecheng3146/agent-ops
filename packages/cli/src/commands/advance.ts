@@ -21,6 +21,8 @@ import {prepareRunIntegration, readRunIntegrationProof, abandonPreparedRunIntegr
 import {qaDeliveryError, type QaDeliveryResult} from "../../../../runtime/src/qa/delivery.js";
 import type {QaDeliveryScope} from "../../../../runtime/src/qa/gate.js";
 import {runDeliveryQa, type DeliveryQaInput} from "../qa-delivery.js";
+import {carryAcrossRebase} from "../../../../runtime/src/parallel/carry.js";
+import {logEvidenceCarry} from "../../../../runtime/src/logging/local-log.js";
 
 interface StepEnvelope {
   readonly code: string;
@@ -120,6 +122,11 @@ export async function runAdvanceCommand(options: {
   readonly parentTaskId: string | undefined;
   readonly deps: FinishDependencies;
   readonly step?: AdvanceStep;
+  /**
+   * The ordinary `task advance` CLI: its one retry after a target move may carry the final review across the rebase.
+   * Run land leaves this off and always re-reviews.
+   */
+  readonly carryReview?: boolean;
   /** Display-only progress for the office view; never part of the proof. */
   readonly onPhase?: AdvancePhaseObserver;
   /** `run land`: integrate these run children instead of this session's, and leave them in place. */
@@ -154,6 +161,9 @@ export async function runAdvanceCommand(options: {
   }
   const children = await integrateSessionChildren(deps, record, parent.task.id, undefined, options.children);
   const step = options.step ?? runAdvanceStep;
+  // The reviewed final candidate of the first attempt, for carrying its review if the target moves before the merge.
+  let reviewed: {readonly head: string; readonly target: string; readonly sourceFingerprint: string;
+    readonly reviewMode: Awaited<ReturnType<typeof reviewFinalTree>>} | undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const target = await git(deps, mainRoot, ["rev-parse", `${record.targetBranch}^{commit}`]);
     const branchHead = await git(deps, record.path, ["rev-parse", "HEAD"]);
@@ -206,7 +216,14 @@ export async function runAdvanceCommand(options: {
     }
     await onPhase("reviewing");
     let reviewMode: Awaited<ReturnType<typeof reviewFinalTree>>;
-    try {
+    // A retry after a target move reuses the final review when the move could not have changed what it judged.
+    const carried = reviewed === undefined || noChangePaths !== undefined ? null
+      : await carryAcrossRebase(record, ordered, new Map(ordered.map(({ task }) => [task.id, reviewed!.sourceFingerprint])),
+        reviewed.head, target, runner(deps, record.path), reviewed.target);
+    if (carried !== null) await logEvidenceCarry({taskId: parent.task.id, outcome: carried.carried ? "carried" : "refused", reason: carried.reason});
+    if (carried?.carried === true) {
+      reviewMode = reviewed!.reviewMode;
+    } else try {
       reviewMode = await reviewFinalTree(step, record.path, parent.task.id, ordered.map(({ task }) => task.id), target);
     } catch (failure) {
       for (const {task} of ordered) await onPhase("reviewing", {taskId: task.id, update: {review: "FAIL"}});
@@ -240,6 +257,7 @@ export async function runAdvanceCommand(options: {
       });
     } catch (failure) {
       if (failure instanceof AgentOpsError && failure.code === "WORKTREE_TARGET_MOVED" && attempt === 0) {
+        if (options.carryReview === true) reviewed = {head, target, sourceFingerprint, reviewMode};
         await abandonPreparedRunIntegration(commonDir, record, deps.git);
         continue;
       }

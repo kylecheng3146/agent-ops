@@ -500,6 +500,10 @@ runs one two-round tree review. Only `NOT_RUN / scope-too-large` falls back to
 per-task two-round reviews; FAIL requires a fix and a fresh final gate. A
 passing gate saves the complete local receipt in `.git/agent-ops/receipts/`
 before finish. A moved target gets at most one automatic rebase and repeat.
+That repeat re-verifies every task but carries the final review across the
+rebase when, as in `worktree finish`, the target's change shares no file with
+the delivery and matches no recorded surface query; otherwise it reviews again.
+`run land` always reviews again.
 Run `agent-ops review show --task <parent-id>` from the main checkout to read
 both full recorded reports for the latest candidate without invoking a reviewer.
 `task advance` prints a short summary of nonblocking findings and residual risks.

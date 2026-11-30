@@ -4,6 +4,12 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- `task advance` carries its final review across a target move under the same
+  conditions as `worktree finish`: its one retry rebases, re-verifies every
+  task and reuses the two-round tree review instead of running it again when
+  the target's change shares no file with the delivery and matches no recorded
+  surface query. An overlapping change is reviewed again, a second move still
+  stops with `WORKTREE_TARGET_MOVED`, and `run land` keeps reviewing again.
 - `worktree finish` carries review evidence across a rebase instead of
   demanding a new two-round review when the rebase was clean, no task is
   already complete, the target's change shares no file with the task's and no

@@ -694,6 +694,7 @@ process.exitCode = await runCli(
                 sessionId: advanceSession,
                 parentTaskId: args.taskId,
                 deps: worktreeDependencies(),
+                carryReview: true,
                 onPhase: await advancePhaseObserver(root, advanceSession)
               });
             }
