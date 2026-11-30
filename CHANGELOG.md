@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-11-30
+
 - `task advance` carries its final review across a target move under the same
   conditions as `worktree finish`: its one retry rebases, re-verifies every
   task and reuses the two-round tree review instead of running it again when
