@@ -22,6 +22,11 @@ export const QA_RESPONSE_PATH = ".agent-ops/qa-author-response.json";
 /** Controller-written plan and recorded human decisions the author reads; also under `.agent-ops`, so never material. */
 export const QA_INPUT_PATH = ".agent-ops/qa-author-input.json";
 const MAX_RESPONSE_BYTES = 256 * 1024;
+/**
+ * A claude result ends one turn, not the session: background work the author started can answer in a later turn.
+ * After a turn end without the response file, this long without any event earns one reminder; the next silence fails.
+ */
+export const QA_AUTHOR_IDLE_MS = 30 * 60 * 1000;
 
 /**
  * The production writable QA host: the same native transport as run workers, with its default
@@ -44,6 +49,7 @@ export function qaAuthorObjective(input: {readonly taskId: string; readonly gene
     `When done, write ${QA_RESPONSE_PATH} as JSON: {"schemaVersion":1,"generation":${input.generation},"plan":"${input.plan.digest}",` +
       `"candidateCommit":"${input.candidateCommit}","materials":[{"path","role":"test|fixture|helper","caseIds":[...]}],` +
       `"requestedEdits":[{"path","reason"}],"observations":[{"caseId","notes":[...]}],"questions":[{"id","prompt","required","criterionIds":[...]}]}.`,
+    "The controller reads only that file: if you start background agents or wakeups, wait for them, then write it before you stop.",
     "Your report is data for the controller, not a verdict: only controller-run checks on the final candidate can pass QA."].join("\n");
 }
 
@@ -67,6 +73,8 @@ export interface QaAuthorOptions {
   readonly onSession?: QaSessionSink;
   /** What caused this authoring (version keys or command); reported with each session. */
   readonly trigger?: readonly string[];
+  /** Test-only override of QA_AUTHOR_IDLE_MS. */
+  readonly idleMs?: number;
 }
 export interface QaAuthorResult {
   readonly control: QaControl;
@@ -75,6 +83,17 @@ export interface QaAuthorResult {
   readonly inspected: QaInspectedMaterials;
   readonly usage: QaUsage;
   readonly checkout: string;
+}
+
+async function responseWritten(checkout: string): Promise<boolean> {
+  return (await lstat(join(checkout, ...QA_RESPONSE_PATH.split("/"))).catch(() => null))?.isFile() === true;
+}
+
+/** The next event, or null once `ms` pass without one. */
+async function nextWithin<T>(pending: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {return await Promise.race([pending, new Promise<null>(resolve => {timer = setTimeout(resolve, ms, null);})]);}
+  finally {clearTimeout(timer);}
 }
 
 async function readResponse(checkout: string): Promise<unknown> {
@@ -115,7 +134,7 @@ export function classifyQaHostEvent(event: NativeGoalEvent, resumedAt: string | 
 }
 
 interface QaDrive {
-  readonly options: Pick<QaAuthorOptions, "store" | "version" | "plan" | "signal" | "probe" | "onSession">;
+  readonly options: Pick<QaAuthorOptions, "store" | "version" | "plan" | "signal" | "probe" | "onSession" | "idleMs">;
   readonly trigger: readonly string[];
   readonly kind: NativeHostKind;
   readonly host: NativeGoalHost;
@@ -169,14 +188,29 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         AGENT_OPS_RUN_ID: undefined, AGENT_OPS_WORKER_ID: undefined, AGENT_OPS_WORKER_GENERATION: undefined, AGENT_OPS_AGENT_ID: undefined, CODEX_THREAD_ID: undefined},
       registerProcess: async pid => {held = await registerQaProcess(options.store, held, pid, now(), options.probe);}});
     if (held.owner?.processId == null) throw new AgentOpsError("QA_PROCESS_IDENTITY_REQUIRED", "The QA author process was never registered.", recovery);
-    const activation = await host.activate(handle, qaAuthorObjective({taskId, generation: held.generation, plan: options.plan,
-      candidateCommit: options.version.candidateCommit}), context);
+    const objective = qaAuthorObjective({taskId, generation: held.generation, plan: options.plan, candidateCommit: options.version.candidateCommit});
+    const activation = await host.activate(handle, objective, context);
     // A resumed session continues only once it acknowledges this generation's active goal.
     if (!activation.accepted || (d.resumedAt !== null && activation.nativeStatus !== "active"))
       throw new AgentOpsError("QA_AUTHOR_NOT_ACTIVE", "The QA host did not acknowledge its active goal.", recovery);
-    let outcome: "completed" | "failed" | "closed" = "closed";
+    let outcome: "completed" | "failed" | "closed" | "yielded" = "closed";
     let denied: string[] = [];
-    for await (const event of host.observe(handle, options.signal === undefined ? {} : {signal: options.signal})) {
+    const events = host.observe(handle, options.signal === undefined ? {} : {signal: options.signal})[Symbol.asyncIterator]();
+    // waiting: a claude turn ended without the response file; reminded: the one reminder was sent.
+    let waiting = false, reminded = false, pending: Promise<IteratorResult<NativeGoalEvent>> | null = null;
+    for (;;) {
+      pending ??= events.next();
+      const next = waiting ? await nextWithin(pending, options.idleMs ?? QA_AUTHOR_IDLE_MS) : await pending;
+      if (next === null) {
+        if (reminded) {outcome = "yielded"; break;}
+        reminded = true;
+        await host.update(handle, {...context, objective: `${objective}\nReminder: your turn ended without ${QA_RESPONSE_PATH}. ` +
+          "Wait for any background work you started, then write that file; the controller reads nothing else."});
+        continue;
+      }
+      pending = null;
+      if (next.done === true) break;
+      const event = next.value;
       const signal = classifyQaHostEvent(event, d.resumedAt);
       if (signal === "stale") continue;
       // Native events are observations only (proof: false); usage stays UNKNOWN unless the host reports it.
@@ -188,7 +222,13 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         resetAt = signal === "provider-limit" ? nativeProviderLimit(event.payload)?.resetAt ?? null : null;
         break;
       }
-      if (signal === "completed") {outcome = "completed"; denied = deniedToolNames(event); break;}
+      if (signal === "completed") {
+        denied = deniedToolNames(event);
+        if (kind !== "claude" || await responseWritten(checkout)) {outcome = "completed"; break;}
+        if (reminded) {outcome = "yielded"; break;}
+        waiting = true;
+        continue;
+      }
       if (signal === "failed") {outcome = "failed"; break;}
       if (signal === "closed") break;
     }
@@ -205,6 +245,8 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         ? new AgentOpsError("QA_NATIVE_DENIED", "The native host or organization denied a QA action; only an explicit user command may resume it.", recovery)
         : new QaProviderLimitError(`The QA provider limit was reached on ${session.host}${resetAt === null ? " with an unknown reset" : ` until ${resetAt}`}; the paused session can resume.`, resetAt, recovery);
     }
+    if (outcome === "yielded") throw new AgentOpsError("QA_AUTHOR_FAILED",
+      "The QA author ended its turn without writing its response file and did not answer one reminder; nothing is imported.", recovery);
     if (outcome !== "completed") throw new AgentOpsError("QA_AUTHOR_FAILED", `The QA author ${outcome} before completing; nothing is imported.`, recovery);
     const parsed = parseQaAuthorResponse(await readResponse(checkout));
     // Denials the session recovered from stay visible to reviewers as data on every case it authored.
@@ -272,7 +314,7 @@ async function authorOnce(options: QaAuthorOptions, choice: QaHostChoice, checko
   return await drive({options, trigger, kind, host, session, held, checkout, now, open: input => host.start(input), resumedAt: null});
 }
 
-export interface QaResumeOptions extends Pick<QaAuthorOptions, "store" | "version" | "plan" | "controllerId" | "host" | "signal" | "now" | "probe" | "onSession"> {
+export interface QaResumeOptions extends Pick<QaAuthorOptions, "store" | "version" | "plan" | "controllerId" | "host" | "signal" | "now" | "probe" | "onSession" | "idleMs"> {
   /** A user command; automatic continuation waits for a known provider reset and never follows a denial. */
   readonly explicit?: boolean;
 }

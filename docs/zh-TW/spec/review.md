@@ -209,8 +209,8 @@ permission bypass。外部 host runner 不可用時，結果 MUST 保持 NOT_RUN
 驗證 MUST 一次只跑一個 task，每個 task 的審查 MUST 在它自己的驗證通過後立刻開始，同時進行的審查 MUST NOT 超過 `--width`（預設 2）。
 
 - Trigger: 批次中的 task 需要驗證與審查。
-- Action: 已有 fresh PASS evidence 的 task 略過驗證，判斷方式與 review 預檢相同。其餘串行驗證。task 驗證通過後立刻開始它的審查。驗證失敗的 task 不開審查，其他 task 繼續。
-- Evidence: `data.tasks[].verify` 為 `skipped`、`PASS` 或 `FAIL`，驗證失敗的 task 沒有 review。
+- Action: 先對每個 task 跑 review 會跑的 surface gate；被它擋下的 task 記為 review `NOT_RUN` 並附 surface 原因，不驗證也不審查。已有 fresh PASS evidence 的 task 略過驗證，判斷方式與 review 預檢相同。其餘串行驗證。task 驗證通過後立刻開始它的審查。驗證失敗的 task 不開審查，其他 task 繼續。
+- Evidence: `data.tasks[].verify` 為 `skipped`、`PASS`、`FAIL` 或 `not-run`（被 surface gate 擋下），驗證失敗的 task 沒有 review。
 - Positive: `task A 審查的同時驗證 task B。`
 - Negative: `同時跑每個 task 的完整測試。`
 

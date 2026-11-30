@@ -465,6 +465,31 @@ export async function hasFreshVerification(
   return (await preflightReview(options, context, fingerprint)).ok;
 }
 
+/**
+ * The surface gate review would run for `taskId`, alone: seconds, no reviewer. batch runs it before a long verify.
+ * null when the gate passes or cannot be judged here (review then reports it as before).
+ */
+export async function surfacePrecheck(
+  options: ReviewCommandOptions,
+  taskId: string,
+  base?: string
+): Promise<{ reason: NonNullable<ReviewRunResult["reason"]>; code: SurfaceCode; message: string; details: readonly unknown[] } | null> {
+  const {root, gitRunner} = options;
+  if (root === undefined || gitRunner === undefined || options.tasks === undefined) return null;
+  const context = await taskContext({ ...options, taskId });
+  if (context === undefined) return null;
+  options = {...options, noChangePaths: options.noChangePaths ?? context.records.find(r => r.task.id === context.taskId)?.noChangePaths};
+  const scope = await resolveReviewScope({
+    root,
+    runner: gitRunner,
+    ...(options.noChangePaths === undefined ? {} : {noChangePaths: options.noChangePaths}),
+    ...(base === undefined ? {} : { base })
+  }).catch(() => null);
+  if (scope === null) return null;
+  const {gate} = await reviewSurface(options, context, scope);
+  return gate.status === "NOT_RUN" ? {reason: SURFACE_REASONS[gate.code], code: gate.code, message: gate.message, details: gate.details} : null;
+}
+
 function scopeReason(error: unknown): ReviewRunResult["reason"] | undefined {
   if (!(error instanceof AgentOpsError)) {
     return undefined;
