@@ -28,3 +28,13 @@ criteria:
 - batch-surface-first: agent-ops batch runs review's surface gate for each task before verify; a task it stops is neither verified nor reviewed and reports review NOT_RUN with the surface reason, while other tasks run as before (startup check batch-surface-precheck-before-verify)
 receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e9355a1805423de1553982dd5735cdf3ca12dbe904aa1bd406465173a8f6d279-cb87e8f22d55f26713e62530c9362f03785dd377.json
 receipt-sha256: 10f830c62aca362dd0189194aac2d01345566e5f38683694e82d621ca5dce8f3
+
+worktree: session-5b4155ea (agent-ops/session-5b4155ea)
+session: 5b4155ea-310a-456a-86cc-629d9e241d86
+agent-ops task task-e11ed5f8-18cb-4cc5-b0fe-d44e16288ac0: QA author: a claude turn end is not completion
+intent: In runtime/src/qa/author.ts, treat a claude result event without the response file as a turn end: keep observing the live process; after an idle window (30 min, test-injectable) send one reminder via host.update; fail QA_AUTHOR_FAILED if a second idle or turn end still has no file. Add one objective line. Codex, run workers and claude.ts mapping unchanged.
+criteria:
+- turn-end-not-completion: A claude QA author whose turn ends without .agent-ops/qa-author-response.json is kept alive and observed, in a fresh and in a resumed session; when a later turn writes the file the authoring succeeds and its materials are imported, and the objective tells the author to wait for its background work with the response schema unchanged (startup checks qa-author-waits-past-turn-end, qa-author-resume-waits-past-turn-end)
+- idle-nudge-bound: After a turn end without the response file, any event restarts a test-injectable idle window (default 30 minutes); only a window with no events earns exactly one reminder through the live session. A reply that writes the file succeeds, while a second idle window or another turn end without the file fails with QA_AUTHOR_FAILED and preserves the checkout (startup checks qa-author-idle-resets-on-events, qa-author-nudge-recovers, qa-author-nudge-once-then-fails)
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e9355a1805423de1553982dd5735cdf3ca12dbe904aa1bd406465173a8f6d279-65bf2d134dd19de5389518148b1b52356b46fde8.json
+receipt-sha256: ee5ec323219af53b30c0bb3a9c500a682891d26ef66571e763621abf555fba55
