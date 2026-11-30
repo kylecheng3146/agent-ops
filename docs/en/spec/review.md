@@ -244,8 +244,8 @@ Each task's base MUST come from an explicit flag, then its recorded review base,
 Verification MUST run one task at a time, each task's review MUST start as soon as its own verification passes, and no more than `--width` reviews (default 2) MUST run at once.
 
 - Trigger: Tasks in a batch need verification and review.
-- Action: Skip verification for a task that already holds fresh PASS evidence, using the same check review preflight makes. Verify the rest serially. Start a task's review right after its verification passes. Give a task whose verification fails no review, and continue with the others.
-- Evidence: `data.tasks[].verify` is `skipped`, `PASS` or `FAIL`, and a task that failed verification has no review.
+- Action: First run the surface gate review would run for every task; a task it stops gets review `NOT_RUN` with the surface reason and is neither verified nor reviewed. Skip verification for a task that already holds fresh PASS evidence, using the same check review preflight makes. Verify the rest serially. Start a task's review right after its verification passes. Give a task whose verification fails no review, and continue with the others.
+- Evidence: `data.tasks[].verify` is `skipped`, `PASS`, `FAIL` or `not-run` (stopped by the surface gate), and a task that failed verification has no review.
 - Positive: `Task B is verified while task A is being reviewed.`
 - Negative: `Run every task's test suite at once.`
 
