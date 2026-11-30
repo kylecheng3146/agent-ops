@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.6] - 2026-11-30
+
 - `agent-ops batch` runs each task's surface gate before verify. A task with an
   unclassified or too broad surface now stops in seconds with review
   `NOT_RUN` and the gate's details, instead of after a full verify.
