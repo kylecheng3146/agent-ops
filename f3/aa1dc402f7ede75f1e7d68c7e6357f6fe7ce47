@@ -7,3 +7,13 @@ criteria:
 - test-only: Relative to the base only tests/qa/author-turn-end-checks.mjs changes, and only the recovery check's idle window; product code and the other turn-end checks are unchanged
 receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e9355a1805423de1553982dd5735cdf3ca12dbe904aa1bd406465173a8f6d279-9d5ad996ddcf2d6a4328b52aa9d79b65f7c5623f.json
 receipt-sha256: 0a8a024fd4f948d27265923834aa2a82182b3f392190a0f1aacca9008999d01e
+
+worktree: session-5b4155ea (agent-ops/session-5b4155ea)
+session: 5b4155ea-310a-456a-86cc-629d9e241d86
+agent-ops task task-ad571ff7-ff26-4ac4-8868-884ac541b2d2: Prepare release 1.4.6
+intent: Bump package.json, package-lock.json and the README status line to 1.4.6; move CHANGELOG Unreleased entries under ## [1.4.6] - 2026-11-30, keeping an empty [Unreleased] above.
+criteria:
+- release-metadata-1-4-6: package.json, package-lock.json (root and packages[""]) and the README status line read 1.4.6; CHANGELOG's first heading is an empty [Unreleased] followed by ## [1.4.6] - 2026-11-30 holding every entry that was unreleased
+- release-notes-accurate: The 1.4.6 notes accurately cover the Claude QA author turn-end fix, check ids no longer mangled by redaction (with the replan hint), and batch stopping on the surface gate before verify; relative to the base only package.json, package-lock.json, README.md and CHANGELOG.md change
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e9355a1805423de1553982dd5735cdf3ca12dbe904aa1bd406465173a8f6d279-848fadd650166fe77f3da94c61ac9a823cac0d15.json
+receipt-sha256: a0ea1fa8f36bf72f6ae5ced2d03495ac0fda3c1cced359eefb8382d6b09f2779
