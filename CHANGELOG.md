@@ -9,6 +9,9 @@ All notable changes to the project are documented here.
   the overall used/loaded rate. A
   case loaded at least 10 times and never used is listed as a retrieval-noise
   candidate, never removed. The report stays read-only and makes no model calls.
+- A pinned QA finding no longer blocks forever when the replan after the pin
+  renames its case. The cases covering all of the finding's criteria close it
+  when they all pass; with no covering case it stays open as before.
 
 ## [1.4.6] - 2026-11-30
 

@@ -349,6 +349,29 @@ export const proofChecks = {
     const sealed = await sealQaAttestation({store: f.store, version: f.version(task), tasks: [task], gitRunner: f.gitRunner});
     assert.equal((await f.store.get(sealed.attestation)).version.candidateCommit, fixed);
   }),
+  'qa-replanned-finding-closure': () => fixture(async f => {
+    await qa('runtime/src/qa/proof.js', 'executeQaAttempt');
+    await f.commit(3, 'qa');
+    const imported = await f.importMaterial();
+    let ready = await f.prepare({cases: [answerCase, legacyCase]});
+    const red = await f.execute(ready.generation, imported);
+    assert.equal(red.state, 'awaiting-repair');
+    const open = (await f.store.get(red.report)).findings.find(x => x.caseId === 'case-answer');
+    assert.ok(open?.blocking, 'The wrong answer is a blocking finding');
+    await f.commit(2, 'qa');
+    // A replan with no case covering the finding's criteria still carries it.
+    ready = await f.prepare({cases: [legacyCase]});
+    const carried = await f.execute(ready.generation, imported);
+    assert.equal(carried.state, 'awaiting-repair');
+    assert.ok((await f.store.get(carried.report)).findings.some(x => x.id === open.id && x.blocking), 'No covering case: the finding stays open');
+    // A replan that renames the case: the cases covering all of its criteria pass on the fixed candidate and close it.
+    ready = await f.prepare({cases: [{...answerCase, id: 'case-answer-renamed'}, legacyCase]});
+    const green = await f.execute(ready.generation, imported);
+    const after = await f.store.get(green.report);
+    assert.equal(after.results.find(r => r.caseId === 'case-answer-renamed').status, 'PASS');
+    assert.ok(!after.findings.some(x => x.id === open.id), 'The renamed covering case passing closes the earlier finding');
+    assert.equal(green.state, 'testing');
+  }),
   'qa-recovery-controls': () => fixture(async f => {
     const {classifyQaHostEvent, resumeQaAuthor, runQaAuthor} = await qa('runtime/src/qa/author.js', 'classifyQaHostEvent', 'resumeQaAuthor', 'runQaAuthor');
     const {sealQaAttestation} = await qa('runtime/src/qa/proof.js', 'executeQaAttempt', 'sealQaAttestation');

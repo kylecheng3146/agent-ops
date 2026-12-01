@@ -270,9 +270,15 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
         ...c.bindings.map(b => `Run configured runner ${b.runnerId} for checks ${b.checkIds.join(", ")} at ${version.candidateCommit}.`)]),
       expected: bounded(c.expected), actual: bounded(verdict.notes.join(" ")), locations: [], executions: failing});
   }
-  // An unclosed blocking finding is never dropped: only the same case passing on a new candidate closes it.
+  // An unclosed blocking finding is never dropped: the same case passing on a new candidate closes it. A replan may
+  // rename that case; then the cases covering all of the finding's criteria stand in, and close it only when they all pass.
+  const closes = (earlier: QaFinding) => {
+    if (verdicts.has(earlier.caseId)) return verdicts.get(earlier.caseId)!.status === "PASS";
+    const covering = plan.cases.filter(c => earlier.criterionIds.length > 0 && earlier.criterionIds.every(id => c.criterionIds.includes(id)));
+    return covering.length > 0 && covering.every(c => verdicts.get(c.id)!.status === "PASS");
+  };
   for (const earlier of previousReport?.findings ?? [])
-    if (earlier.blocking && verdicts.get(earlier.caseId)?.status !== "PASS" && !findings.some(f => f.id === earlier.id)) findings.push(earlier);
+    if (earlier.blocking && !closes(earlier) && !findings.some(f => f.id === earlier.id)) findings.push(earlier);
   const attempt = await store.put("attempt", {schemaVersion: 1, id: `attempt-${author.generation}`, version, generation: author.generation,
     plan: control.plan, session: author.session, startedAt: author.startedAt, finishedAt: now(), materials: [...author.materials],
     materialDigest: author.materialDigest, executions: unique([...refs.values()].flat().map(r => r.digest)).map(digest => ({kind: "execution" as const, digest})),

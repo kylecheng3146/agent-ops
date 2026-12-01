@@ -149,7 +149,10 @@ window; the private records stay.
   with `agent-ops task pin-finding <task-id> qa:<digest>:<index> --expected-contract
   <hash> --criterion-file <json>`, commit, and run `verify --task` (or `qa run`)
   again. The pin keeps the exact reproduction; closure needs the same case red then
-  green. Nonblocking or unrelated pre-existing findings go to `agent-ops followup`
+  green. A pin changes the contract, so QA replans; if the new plan renames the
+  case, the cases covering all of the finding's criteria stand in and close it
+  only when every one of them passes. A plan with no covering case keeps the
+  finding open. Nonblocking or unrelated pre-existing findings go to `agent-ops followup`
   with QA provenance.
 - **`QA_AWAITING_INPUT`**: QA needs a product decision. An agent relays the
   question; only a person answers with `qa respond`. Agents must never compose
