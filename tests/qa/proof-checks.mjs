@@ -353,23 +353,25 @@ export const proofChecks = {
     await qa('runtime/src/qa/proof.js', 'executeQaAttempt');
     await f.commit(3, 'qa');
     const imported = await f.importMaterial();
-    let ready = await f.prepare({cases: [answerCase, legacyCase]});
+    // One failing case covers both criteria.
+    let ready = await f.prepare({cases: [{...answerCase, id: 'case-both', criterionIds: ['behavior', 'compatibility']}]});
     const red = await f.execute(ready.generation, imported);
     assert.equal(red.state, 'awaiting-repair');
-    const open = (await f.store.get(red.report)).findings.find(x => x.caseId === 'case-answer');
+    const open = (await f.store.get(red.report)).findings.find(x => x.caseId === 'case-both');
     assert.ok(open?.blocking, 'The wrong answer is a blocking finding');
     await f.commit(2, 'qa');
-    // A replan with no case covering the finding's criteria still carries it.
-    ready = await f.prepare({cases: [legacyCase]});
+    const behavior = {...answerCase, id: 'case-behavior', criterionIds: ['behavior']};
+    // A replan without the case and with no case for compatibility still carries it, though the behavior case passes.
+    ready = await f.prepare({cases: [behavior]});
     const carried = await f.execute(ready.generation, imported);
     assert.equal(carried.state, 'awaiting-repair');
-    assert.ok((await f.store.get(carried.report)).findings.some(x => x.id === open.id && x.blocking), 'No covering case: the finding stays open');
-    // A replan that renames the case: the cases covering all of its criteria pass on the fixed candidate and close it.
-    ready = await f.prepare({cases: [{...answerCase, id: 'case-answer-renamed'}, legacyCase]});
+    assert.ok((await f.store.get(carried.report)).findings.some(x => x.id === open.id && x.blocking), 'Partial coverage: the finding stays open');
+    // A replan that splits the case: together the cases cover both criteria, all pass on the fixed candidate, and close it.
+    ready = await f.prepare({cases: [behavior, {...answerCase, id: 'case-compatibility', criterionIds: ['compatibility']}]});
     const green = await f.execute(ready.generation, imported);
     const after = await f.store.get(green.report);
-    assert.equal(after.results.find(r => r.caseId === 'case-answer-renamed').status, 'PASS');
-    assert.ok(!after.findings.some(x => x.id === open.id), 'The renamed covering case passing closes the earlier finding');
+    assert.deepEqual(after.results.map(r => r.status), ['PASS', 'PASS']);
+    assert.ok(!after.findings.some(x => x.id === open.id), 'Split covering cases passing close the earlier finding');
     assert.equal(green.state, 'testing');
   }),
   'qa-recovery-controls': () => fixture(async f => {

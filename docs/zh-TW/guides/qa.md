@@ -92,8 +92,9 @@ Office 在房間詳細資料與 QA 狀態看板上以「獨立 QA」顯示同樣
   產品，用 `agent-ops task pin-finding <task-id> qa:<digest>:<index> --expected-contract
   <hash> --criterion-file <json>` 釘住每個列出的 finding，commit 後再執行
   `verify --task`（或 `qa run`）。釘選保留確切的重現步驟；結案需要同一案例先紅後綠。
-  釘選會改變 contract，QA 因此重新規劃；新計畫若把案例改名，改由涵蓋該 finding 全部
-  criterion 的案例代替，全部通過才結案。沒有任何涵蓋案例的計畫則讓 finding 保持開啟。
+  釘選會改變 contract，QA 因此重新規劃；新計畫若把案例改名或拆分，改由涉及該 finding
+  criterion 的案例代替；這些案例合起來涵蓋全部 criterion 且全部通過才結案。只要有 criterion
+  沒被涵蓋，finding 就保持開啟。
   非阻擋或無關的既有問題，會帶著 QA 來源進入 `agent-ops followup`。
 - **`QA_AWAITING_INPUT`**：QA 需要產品決定。agent 只轉述問題；只有真人能用
   `qa respond` 回答。agent 絕不能自行編寫答案，回答也永遠不能豁免失敗或缺少的

@@ -271,11 +271,13 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
       expected: bounded(c.expected), actual: bounded(verdict.notes.join(" ")), locations: [], executions: failing});
   }
   // An unclosed blocking finding is never dropped: the same case passing on a new candidate closes it. A replan may
-  // rename that case; then the cases covering all of the finding's criteria stand in, and close it only when they all pass.
+  // rename or split that case; then the cases touching its criteria stand in, and close it only when together they
+  // cover every one of its criteria and all of them pass.
   const closes = (earlier: QaFinding) => {
     if (verdicts.has(earlier.caseId)) return verdicts.get(earlier.caseId)!.status === "PASS";
-    const covering = plan.cases.filter(c => earlier.criterionIds.length > 0 && earlier.criterionIds.every(id => c.criterionIds.includes(id)));
-    return covering.length > 0 && covering.every(c => verdicts.get(c.id)!.status === "PASS");
+    const covering = plan.cases.filter(c => c.criterionIds.some(id => earlier.criterionIds.includes(id)));
+    return earlier.criterionIds.length > 0 && earlier.criterionIds.every(id => covering.some(c => c.criterionIds.includes(id))) &&
+      covering.every(c => verdicts.get(c.id)!.status === "PASS");
   };
   for (const earlier of previousReport?.findings ?? [])
     if (earlier.blocking && !closes(earlier) && !findings.some(f => f.id === earlier.id)) findings.push(earlier);
