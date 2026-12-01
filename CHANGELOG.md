@@ -4,11 +4,13 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.7] - 2026-12-01
+
 - `agent-ops escapes` adds a History section: for each learning history case,
   how many criteria advisories loaded it and how many reported using it, plus
-  the overall used/loaded rate. A
-  case loaded at least 10 times and never used is listed as a retrieval-noise
-  candidate, never removed. The report stays read-only and makes no model calls.
+  the overall used/loaded rate. A case loaded at least 10 times and never used
+  is listed as a retrieval-noise candidate, never removed. The report stays
+  read-only and makes no model calls.
 - A pinned QA finding no longer blocks forever when the replan after the pin
   renames or splits its case. The cases touching the finding's criteria close
   it when together they cover all of them and all pass; with any criterion
