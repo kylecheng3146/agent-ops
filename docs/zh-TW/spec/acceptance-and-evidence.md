@@ -177,7 +177,7 @@ surface 逃逸 SHOULD 變成已證明、受追蹤的規則；學到的規則 MUS
   以及每條規則的觸發/included/excluded 計數與時間窗，皆為附 n 的原始計數，n < 10 時標為
   `insufficient-data`。至少觸發 10 次且從無 included 命中的規則列為退役候選；移除一律
   經過審查的 commit，絕不自動。History 段落統計本機的 learning 使用紀錄（每次載入歷史
-  case 的 criteria advisory 一筆）：每個 case 被幾筆紀錄載入、被幾筆回報使用。載入至少
+  case 的 criteria advisory 一筆）：每個 case 被幾筆紀錄載入、被幾筆回報使用，以及整體使用/載入比例。載入至少
   10 次且從未回報使用的 case 列為檢索雜訊候選，只供調整檢索時參考，絕不自動移除。
 - R2 取代 phase-2 的 `surface.aliases` 設定（改為受追蹤規則）與 `surface stats`
   （改為 `agent-ops escapes`）。

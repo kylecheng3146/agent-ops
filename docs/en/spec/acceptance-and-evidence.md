@@ -250,9 +250,9 @@ A surface escape SHOULD become a proven, tracked rule, and learned rules MUST on
   retirement candidates; removal is always a reviewed commit, never automatic.
   A History section counts the local learning use records (one per criteria
   advisory that loaded history cases): per case, how many records loaded it
-  and how many reported using it. A case loaded at least 10 times and never
-  reported used is a retrieval-noise candidate; it is listed for a tuning
-  decision and never removed.
+  and how many reported using it, plus the overall used/loaded rate. A case
+  loaded at least 10 times and never reported used is a retrieval-noise
+  candidate; it is listed for a tuning decision and never removed.
 - R2 supersedes the phase-2 `surface.aliases` config (now tracked rules) and
   `surface stats` (now `agent-ops escapes`).
 

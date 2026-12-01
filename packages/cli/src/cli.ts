@@ -160,8 +160,9 @@ Read-only Escape Loop report: misses per gate from the tracked
 and link-state mix, per-rule fire/included/excluded counts, per-lesson
 fires/applies/na counts, and retirement candidates (rules or lessons fired at
 least 10 times that never helped), and a History section from the local
-learning use records: per-case loaded/used counts, with cases loaded at least
-10 times and never reported used listed as retrieval-noise candidates. Counts
+learning use records: per-case loaded/used counts and the overall used/loaded
+rate, with cases loaded at least 10 times and never reported used listed as
+retrieval-noise candidates. Counts
 are raw with n; fewer than 10 observations are marked insufficient-data. It
 never writes files and fails open.
 
