@@ -1,0 +1,9 @@
+worktree: session-47d1a7a3 (agent-ops/session-47d1a7a3)
+session: 47d1a7a3-35d4-4e98-ab1f-1ab2d6e55f1a
+agent-ops task task-1acbc829-a7f3-4a05-9ff6-d25da6a66901: Release 1.4.7
+intent: Prepare the 1.4.7 patch release: bump package.json, package-lock.json root entries and the README source-release line to 1.4.7; insert '## [1.4.7] - 2026-12-01' below an empty '## [Unreleased]' carrying the entries merged since 1.4.6. No product or test code changes. Run package:check and scan-source before review; publish by pushing main, tagging v1.4.7 and running release.yml.
+criteria:
+- version-consistent: package.json, package-lock.json root entries, the README source-release line and the CHANGELOG heading all name 1.4.7 and npm test passes (tests/release/version-consistency.test.ts)
+- release-notes: CHANGELOG has `## [1.4.7] - 2026-12-01` directly below an empty `## [Unreleased]`, carrying the two entries merged since 1.4.6 (the escapes History section with its rate, and the QA replan closure) with wording unchanged; the diff changes only version metadata and CHANGELOG, no product or test code. The release scans (npm run package:check, node scripts/scan-source.mjs) are enforced fail-closed by ci.yml and release.yml before publishing, not by this criterion
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/f18e1fa5897d49771a88f5cbf8944dc3b80b4de0e364d6095c15a9826cbd3c42-9109ae6d005cf6b6d467f9edea4312fa329bad86.json
+receipt-sha256: 88e5f0b9c5bb6470f1d8e17bde30da872d4e2dc3c34f27b3c232da73f1e9695b
