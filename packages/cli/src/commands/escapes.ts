@@ -31,6 +31,8 @@ export interface EscapesReport {
 }
 interface HistorySection {
   readonly n: number; readonly status: "ok" | "insufficient-data"; readonly loaded: number; readonly used: number;
+  /** used / loaded over all cases; null when nothing was loaded. */
+  readonly rate: number | null;
   readonly cases: readonly { readonly id: string; readonly loaded: number; readonly used: number; readonly status: "ok" | "insufficient-data" }[];
 }
 export interface EscapesCommandData extends EscapesReport { readonly text: string }
@@ -86,7 +88,8 @@ async function history(common: string, warnings: string[]): Promise<HistorySecti
   const cases = [...new Set([...loaded.keys(), ...used.keys()])]
     .map(id => ({id, loaded: loaded.get(id) ?? 0, used: used.get(id) ?? 0, status: status(loaded.get(id) ?? 0)}))
     .sort((a, b) => b.loaded - a.loaded || a.id.localeCompare(b.id));
-  return {n, status: status(n), loaded: cases.reduce((t, c) => t + c.loaded, 0), used: cases.reduce((t, c) => t + c.used, 0), cases};
+  const total = cases.reduce((t, c) => t + c.loaded, 0), usedTotal = cases.reduce((t, c) => t + c.used, 0);
+  return {n, status: status(n), loaded: total, used: usedTotal, rate: total === 0 ? null : usedTotal / total, cases};
 }
 
 /** Advisory, read-only and fail-open: every source that cannot be read becomes a warning. */
@@ -176,7 +179,8 @@ function render(report: EscapesReport): string {
     `Lesson retirement candidates: ${report.lessonRetirementCandidates.length === 0 ? "none" :
       report.lessonRetirementCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
     `History (learning use records): n=${report.history.n}${report.history.status === "ok" ? "" : " (insufficient-data)"}` +
-      ` - loaded ${report.history.loaded}, used ${report.history.used}`,
+      ` - loaded ${report.history.loaded}, used ${report.history.used}` +
+      (report.history.rate === null ? "" : `, rate ${Math.round(report.history.rate * 100)}%`),
     ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
     `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,

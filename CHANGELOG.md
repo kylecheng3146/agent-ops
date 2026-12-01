@@ -5,7 +5,8 @@ All notable changes to the project are documented here.
 ## [Unreleased]
 
 - `agent-ops escapes` adds a History section: for each learning history case,
-  how many criteria advisories loaded it and how many reported using it. A
+  how many criteria advisories loaded it and how many reported using it, plus
+  the overall used/loaded rate. A
   case loaded at least 10 times and never used is listed as a retrieval-noise
   candidate, never removed. The report stays read-only and makes no model calls.
 

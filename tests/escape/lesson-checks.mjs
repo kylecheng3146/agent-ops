@@ -581,9 +581,10 @@ const raw = {
     assert.equal(data.history?.n, 2, 'only records carrying loadedHistory count; experience records are skipped');
     assert.deepEqual(data.history.cases.map(c => [c.id, c.loaded, c.used, c.status]),
       [['case-a', 2, 1, 'insufficient-data'], ['case-b', 1, 0, 'insufficient-data']], 'per-case loaded/used counts records');
-    assert.deepEqual([data.history.loaded, data.history.used, data.history.status], [3, 1, 'insufficient-data']);
+    assert.deepEqual([data.history.loaded, data.history.used, data.history.rate, data.history.status], [3, 1, 1 / 3, 'insufficient-data'],
+      'totals and the overall used/loaded rate');
     assert.ok(data.warnings.some(w => w.includes('broken.json')), 'an unreadable use record is a warning, never a failure');
-    assert.match(data.text, /History \(learning use records\): n=2 \(insufficient-data\) - loaded 3, used 1/u);
+    assert.match(data.text, /History \(learning use records\): n=2 \(insufficient-data\) - loaded 3, used 1, rate 33%/u);
     assert.match(data.text, /- case-a: loaded 2, used 1 \(insufficient-data\)/u);
     assert.deepEqual([status(), await listing()], before, 'the report deletes or writes nothing');
     const cli = JSON.parse(execFileSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'escapes', '--json'], {cwd: f.root, encoding: 'utf8',
@@ -593,7 +594,8 @@ const raw = {
   'escape-history-noise': async () => withRepo(async f => withHome(async home => {
     const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
     const empty = (await runEscapesCommand({root: f.root, home})).data;
-    assert.deepEqual([empty.history?.n, empty.history?.cases, empty.historyNoiseCandidates], [0, [], []], 'no uses directory is an empty section');
+    assert.deepEqual([empty.history?.n, empty.history?.cases, empty.history?.rate, empty.historyNoiseCandidates], [0, [], null, []],
+      'no uses directory is an empty section with no rate');
     assert.deepEqual(empty.warnings.filter(w => /learning/iu.test(w)), [], 'a missing uses directory is not a warning');
     assert.match(empty.text, /History noise candidates: none/u);
     const uses = join(f.root, '.git/agent-ops/learning/uses');
