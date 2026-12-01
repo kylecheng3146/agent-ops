@@ -248,6 +248,11 @@ A surface escape SHOULD become a proven, tracked rule, and learned rules MUST on
   counts with time windows, as raw counts with n and `insufficient-data`
   when n < 10. Rules with at least 10 fires and no included hit are listed as
   retirement candidates; removal is always a reviewed commit, never automatic.
+  A History section counts the local learning use records (one per criteria
+  advisory that loaded history cases): per case, how many records loaded it
+  and how many reported using it. A case loaded at least 10 times and never
+  reported used is a retrieval-noise candidate; it is listed for a tuning
+  decision and never removed.
 - R2 supersedes the phase-2 `surface.aliases` config (now tracked rules) and
   `surface stats` (now `agent-ops escapes`).
 

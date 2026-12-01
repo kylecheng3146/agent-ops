@@ -159,8 +159,11 @@ Read-only Escape Loop report: misses per gate from the tracked
 .agent-ops-escapes ledger, gate catches from this machine's local log, origin
 and link-state mix, per-rule fire/included/excluded counts, per-lesson
 fires/applies/na counts, and retirement candidates (rules or lessons fired at
-least 10 times that never helped). Counts are raw with n; fewer than 10
-observations are marked insufficient-data. It never writes files and fails open.
+least 10 times that never helped), and a History section from the local
+learning use records: per-case loaded/used counts, with cases loaded at least
+10 times and never reported used listed as retrieval-noise candidates. Counts
+are raw with n; fewer than 10 observations are marked insufficient-data. It
+never writes files and fails open.
 
 escapes reflect writes .agent-ops-escapes/lessons/<task-id>.json for a task
 whose escape is labelled scenario, requirement or review (otherwise

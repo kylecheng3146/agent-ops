@@ -25,7 +25,13 @@ export interface EscapesReport {
   readonly lessons: readonly { readonly id: string; readonly label: string; readonly fires: number; readonly applies: number; readonly na: number;
     readonly status: "ok" | "insufficient-data" }[];
   readonly lessonRetirementCandidates: readonly { readonly id: string; readonly reason: string }[];
+  readonly history: HistorySection;
+  readonly historyNoiseCandidates: readonly { readonly id: string; readonly reason: string }[];
   readonly warnings: readonly string[];
+}
+interface HistorySection {
+  readonly n: number; readonly status: "ok" | "insufficient-data"; readonly loaded: number; readonly used: number;
+  readonly cases: readonly { readonly id: string; readonly loaded: number; readonly used: number; readonly status: "ok" | "insufficient-data" }[];
 }
 export interface EscapesCommandData extends EscapesReport { readonly text: string }
 
@@ -54,6 +60,35 @@ async function ledger(root: string, warnings: string[]): Promise<EscapeRecord[]>
   return records;
 }
 
+/**
+ * Learning use records that carry loadedHistory (one per criteria advisory that loaded history cases).
+ * Experience use records have no loadedHistory and are skipped; loaded and used count records, not mentions.
+ */
+async function history(common: string, warnings: string[]): Promise<HistorySection> {
+  const directory = join(common, "agent-ops", "learning", "uses");
+  let names: string[] = [];
+  try { names = (await readdir(directory)).filter(n => n.endsWith(".json")).sort(); } catch { /* no uses yet */ }
+  const loaded = new Map<string, number>(), used = new Map<string, number>();
+  const bump = (map: Map<string, number>, ids: Set<string>) => { for (const id of ids) map.set(id, (map.get(id) ?? 0) + 1); };
+  let n = 0;
+  for (const name of names) {
+    try {
+      if (!(await lstat(join(directory, name))).isFile()) throw new Error("not a regular file");
+      const value = JSON.parse(await readFile(join(directory, name), "utf8")) as { loadedHistory?: unknown; modelReportedUses?: unknown };
+      if (!Array.isArray(value.loadedHistory)) continue;
+      n++;
+      const ids = (rows: unknown, key: string) => new Set(Array.isArray(rows) ? rows.flatMap(row =>
+        typeof row === "object" && row !== null && typeof (row as Record<string, unknown>)[key] === "string" ? [(row as Record<string, string>)[key]!] : []) : []);
+      bump(loaded, ids(value.loadedHistory, "id"));
+      bump(used, ids(value.modelReportedUses, "caseId"));
+    } catch { warnings.push(`Skipped unreadable learning use record ${name}.`); }
+  }
+  const cases = [...new Set([...loaded.keys(), ...used.keys()])]
+    .map(id => ({id, loaded: loaded.get(id) ?? 0, used: used.get(id) ?? 0, status: status(loaded.get(id) ?? 0)}))
+    .sort((a, b) => b.loaded - a.loaded || a.id.localeCompare(b.id));
+  return {n, status: status(n), loaded: cases.reduce((t, c) => t + c.loaded, 0), used: cases.reduce((t, c) => t + c.used, 0), cases};
+}
+
 /** Advisory, read-only and fail-open: every source that cannot be read becomes a warning. */
 export async function buildEscapesReport(root: string, home?: string): Promise<EscapesReport> {
   const warnings: string[] = [];
@@ -68,8 +103,8 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
     origins = (state.tasks ?? []).filter(r => r.task?.origin !== undefined || r.task?.debug !== undefined)
       .map(r => ({...(r.createdAt === undefined ? {} : {at: r.createdAt}), key: r.task?.origin?.kind ?? "undeclared"}));
   } catch { warnings.push("Task state unreadable; origin mix is empty."); }
+  const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
   try {
-    const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
     const receiptDir = join(common, "agent-ops", "receipts");
     for (const name of (await readdir(receiptDir)).filter(n => n.endsWith(".json"))) {
       try {
@@ -96,6 +131,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
     return {id: lesson.id, label: lesson.label, fires: fired.length, applies: fired.filter(e => e.answer === "applies").length,
       na: fired.filter(e => e.answer === "na").length, status: status(fired.length)};
   });
+  const historySection = await history(common, warnings);
   const links = section(records.map(r => ({at: r.declaredAt, key: r.link.state})));
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
@@ -112,6 +148,10 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
     // Same rule for lessons: listed, never deleted.
     lessonRetirementCandidates: lessonRows.filter(r => r.fires >= MIN_SAMPLE && r.applies === 0)
       .map(r => ({id: r.id, reason: `fired ${r.fires} times; never answered applies (na ${r.na}).`})),
+    history: historySection,
+    // Retrieval noise: loaded often, never reported used. Listed for a tuning decision, never removed.
+    historyNoiseCandidates: historySection.cases.filter(c => c.loaded >= MIN_SAMPLE && c.used === 0)
+      .map(c => ({id: c.id, reason: `loaded ${c.loaded} times; never reported used.`})),
     warnings
   };
 }
@@ -135,6 +175,11 @@ function render(report: EscapesReport): string {
     ...report.lessons.map(l => `- ${l.id} (${l.label}): fires ${l.fires}, applies ${l.applies}, na ${l.na}${l.status === "ok" ? "" : " (insufficient-data)"}`),
     `Lesson retirement candidates: ${report.lessonRetirementCandidates.length === 0 ? "none" :
       report.lessonRetirementCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
+    `History (learning use records): n=${report.history.n}${report.history.status === "ok" ? "" : " (insufficient-data)"}` +
+      ` - loaded ${report.history.loaded}, used ${report.history.used}`,
+    ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
+    `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
+      report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";
 }

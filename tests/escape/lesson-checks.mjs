@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile, readFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile, readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -561,6 +561,55 @@ const raw = {
     const cli = JSON.parse(execFileSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'escapes', '--json'], {cwd: f.root, encoding: 'utf8',
       env: {...process.env, AGENT_OPS_HOME: home}}));
     assert.deepEqual(cli.data.lessonRetirementCandidates.map(c => c.id), ['cart-quiet'], 'escapes --json carries the lessons section');
+  })),
+  'escape-history-report': async () => withRepo(async f => withHome(async home => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    const uses = join(f.root, '.git/agent-ops/learning/uses');
+    await mkdir(uses, {recursive: true});
+    const put = (name, value) => writeFile(join(uses, name), typeof value === 'string' ? value : JSON.stringify(value));
+    // One record per advisory; a case mentioned twice in one record counts once.
+    await put('r1.json', {taskId: 'task-1', attemptId: 'a1', loadedHistory: [{id: 'case-a'}, {id: 'case-b'}],
+      modelReportedUses: [{caseId: 'case-a', use: 'criteria wording'}, {caseId: 'case-a', use: 'test location'}]});
+    await put('r2.json', {taskId: 'task-2', attemptId: 'a2', loadedHistory: [{id: 'case-a'}], modelReportedUses: []});
+    await put('experience.json', {taskId: 'task-3', attemptId: 'a3', status: 'COMPLETED', loaded: [{id: 'exp-1'}],
+      modelReportedUses: [{id: 'exp-1', revision: 1, recommendation: {}}]});
+    await put('broken.json', '{');
+    const status = () => execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {cwd: f.root, encoding: 'utf8'});
+    const listing = async () => (await readdir(uses)).sort().join(',');
+    const before = [status(), await listing()];
+    const {data} = await runEscapesCommand({root: f.root, home});
+    assert.equal(data.history?.n, 2, 'only records carrying loadedHistory count; experience records are skipped');
+    assert.deepEqual(data.history.cases.map(c => [c.id, c.loaded, c.used, c.status]),
+      [['case-a', 2, 1, 'insufficient-data'], ['case-b', 1, 0, 'insufficient-data']], 'per-case loaded/used counts records');
+    assert.deepEqual([data.history.loaded, data.history.used, data.history.status], [3, 1, 'insufficient-data']);
+    assert.ok(data.warnings.some(w => w.includes('broken.json')), 'an unreadable use record is a warning, never a failure');
+    assert.match(data.text, /History \(learning use records\): n=2 \(insufficient-data\) - loaded 3, used 1/u);
+    assert.match(data.text, /- case-a: loaded 2, used 1 \(insufficient-data\)/u);
+    assert.deepEqual([status(), await listing()], before, 'the report deletes or writes nothing');
+    const cli = JSON.parse(execFileSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'escapes', '--json'], {cwd: f.root, encoding: 'utf8',
+      env: {...process.env, AGENT_OPS_HOME: home}}));
+    assert.equal(cli.data.history.n, 2, 'escapes --json carries the History section');
+  })),
+  'escape-history-noise': async () => withRepo(async f => withHome(async home => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    const empty = (await runEscapesCommand({root: f.root, home})).data;
+    assert.deepEqual([empty.history?.n, empty.history?.cases, empty.historyNoiseCandidates], [0, [], []], 'no uses directory is an empty section');
+    assert.deepEqual(empty.warnings.filter(w => /learning/iu.test(w)), [], 'a missing uses directory is not a warning');
+    assert.match(empty.text, /History noise candidates: none/u);
+    const uses = join(f.root, '.git/agent-ops/learning/uses');
+    await mkdir(uses, {recursive: true});
+    for (let i = 0; i < 10; i++)
+      await writeFile(join(uses, `r${i}.json`), JSON.stringify({taskId: `task-${i}`, attemptId: `a${i}`,
+        loadedHistory: [{id: 'case-noisy'}, {id: 'case-used'}, ...(i < 3 ? [{id: 'case-rare'}] : [])],
+        modelReportedUses: i === 0 ? [{caseId: 'case-used', use: 'release criteria'}] : []}));
+    const {data} = await runEscapesCommand({root: f.root, home});
+    const row = id => data.history.cases.find(c => c.id === id);
+    assert.equal(data.history.status, 'ok', '10 records is enough data');
+    assert.deepEqual([row('case-noisy').status, row('case-used').status, row('case-rare').status], ['ok', 'ok', 'insufficient-data']);
+    assert.deepEqual(data.historyNoiseCandidates.map(c => c.id), ['case-noisy'],
+      'loaded >= 10 with no use is noise; a used case and an under-sampled case are not');
+    assert.match(data.text, /History noise candidates: case-noisy \(loaded 10 times; never reported used\.\)/u);
+    assert.equal((await readdir(uses)).length, 10, 'candidates are listed, never removed');
   }))
 };
 
