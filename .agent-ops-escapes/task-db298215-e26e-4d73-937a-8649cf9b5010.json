@@ -7,12 +7,15 @@
   },
   "agentLabel": "scenario",
   "label": "scenario",
-  "missedPaths": [],
+  "missedPaths": [
+    "CHANGELOG.md",
+    "runtime/src/qa/proof.ts"
+  ],
   "facts": [],
   "residualRisks": 0,
   "proof": {
     "status": "lesson",
     "reason": "scenario: no mechanical replay exists for this gate; recorded as an unproven lesson."
   },
-  "declaredAt": "2026-12-02T15:05:50.152Z"
+  "declaredAt": "2026-12-02T15:50:59.436Z"
 }
