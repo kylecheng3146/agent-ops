@@ -131,13 +131,16 @@ export async function changedQaMaterial(store: FileQaStore, attempt: Pick<QaAtte
 }
 const storedMaterials = (attempt: Pick<QaAttempt, "materials" | "lineage">) => attempt.lineage?.stored === true ? attempt.materials : [];
 /**
- * Stored helpers and fixtures join every case binding: the plan binds test files before the author chooses its helpers,
- * and replay places only bound materials. Only role "test" reaches the runner argv, so a placed helper never runs as a test.
+ * Stored helpers and fixtures join each binding that runs a stored QA test: the plan binds test files before the author
+ * chooses its helpers, and replay places only bound materials. A binding of only developer files gets none, so an
+ * authored helper (a conftest, say) cannot change tests QA may not edit. Only role "test" reaches the runner argv.
  */
-function withStoredSupport(plan: QaPlan, stored: readonly QaMaterial[]): QaPlan {
+export function withStoredSupport(plan: QaPlan, stored: readonly QaMaterial[]): QaPlan {
+  const tests = new Set(stored.filter(m => m.role === "test").map(m => m.path));
   const support = stored.filter(m => m.role !== "test").map(({path, role}) => ({path, role}));
-  return support.length === 0 ? plan : {...plan, cases: plan.cases.map(c => ({...c, bindings: c.bindings.map(b => ({...b,
-    materials: [...b.materials, ...support.filter(s => !b.materials.some(m => m.path === s.path))]}))}))};
+  return support.length === 0 ? plan : {...plan, cases: plan.cases.map(c => ({...c, bindings: c.bindings.map(b =>
+    !b.materials.some(m => tests.has(m.path)) ? b : {...b,
+      materials: [...b.materials, ...support.filter(s => !b.materials.some(m => m.path === s.path))]})}))};
 }
 
 function requiredQuestions(plan: QaPlan, report: QaReport | null): QaQuestion[] {
