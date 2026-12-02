@@ -1,0 +1,31 @@
+{
+  "id": "task-db298215-e26e-4d73-937a-8649cf9b5010",
+  "escape": "6e24896b0d330e45c645698da81b677702b075d4",
+  "taskId": "task-db298215-e26e-4d73-937a-8649cf9b5010",
+  "label": "scenario",
+  "status": "lesson",
+  "evidence": "Commit 6e24896b0d330e45c645698da81b677702b075d4 switched QA materials from committed files to privately stored untracked files (storeQaMaterials/placeQaMaterials) passed via untrackedMaterials to replayAcceptance. Because replayAcceptance only copies materials listed in plan bindings into each case's baseline and candidate replay clones, and plans are created before the QA author chooses its helpers, stored helper modules were omitted from replay clones, causing importing tests to fail to load on both sides and leaving QA in UNKNOWN.",
+  "reflector": {
+    "target": "agy",
+    "attempts": 1
+  },
+  "cue": "Changing how QA materials are stored, placed in the checkout, or copied into isolated acceptance-replay clones (such as moving materials out of committed git trees into private/untracked storage).",
+  "check": "Do both QA execution (executeQaAttempt) and attestation sealing (sealQaAttestation) include author-created non-test materials (helpers and fixtures) that are not listed in pre-authored plan bindings when populating baseline/candidate replay clones and computing binding material digests?",
+  "trigger": {
+    "paths": [
+      "runtime/src/qa/proof.ts",
+      "runtime/src/verify/acceptance-replay.ts"
+    ],
+    "tokens": [
+      "untrackedMaterials",
+      "placeQaMaterials",
+      "bindingMaterialDigests",
+      "replayAcceptance"
+    ]
+  },
+  "backtest": {
+    "commits": 200,
+    "fires": 19,
+    "rate": 0.095
+  }
+}
