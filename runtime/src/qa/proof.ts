@@ -130,6 +130,15 @@ export async function changedQaMaterial(store: FileQaStore, attempt: Pick<QaAtte
   return null;
 }
 const storedMaterials = (attempt: Pick<QaAttempt, "materials" | "lineage">) => attempt.lineage?.stored === true ? attempt.materials : [];
+/**
+ * Stored helpers and fixtures join every case binding: the plan binds test files before the author chooses its helpers,
+ * and replay places only bound materials. Only role "test" reaches the runner argv, so a placed helper never runs as a test.
+ */
+function withStoredSupport(plan: QaPlan, stored: readonly QaMaterial[]): QaPlan {
+  const support = stored.filter(m => m.role !== "test").map(({path, role}) => ({path, role}));
+  return support.length === 0 ? plan : {...plan, cases: plan.cases.map(c => ({...c, bindings: c.bindings.map(b => ({...b,
+    materials: [...b.materials, ...support.filter(s => !b.materials.some(m => m.path === s.path))]}))}))};
+}
 
 function requiredQuestions(plan: QaPlan, report: QaReport | null): QaQuestion[] {
   return [...plan.questions, ...(report?.questions ?? [])].filter(q => q.required);
@@ -211,7 +220,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   if (!control.continuation) return fail("QA_CONTINUATION_DISABLED", "QA was stopped for this task; only an explicit QA command may continue it.");
   if (control.state !== "testing" || control.generation !== author.generation)
     return fail("QA_STALE_WRITER", "This QA contribution belongs to another generation or state.");
-  const plan = await store.get({...control.plan, kind: "plan"});
+  const plan = withStoredSupport(await store.get({...control.plan, kind: "plan"}), storedMaterials(author));
   if (!qaContractsMatch(plan.version, version)) return fail("QA_PLAN_STALE", "The QA plan describes another goal, contract, scope, policy or config; plan again.");
   if (await resolveGitCommit(options.gitRunner, "HEAD") !== version.candidateCommit || author.lineage.importedCommit !== version.candidateCommit)
     return fail("QA_CANDIDATE_MOVED", "QA executes only the exact final candidate.");
@@ -350,7 +359,8 @@ export async function sealQaAttestation(options: QaSealOptions): Promise<{readon
   if (!control.continuation) return fail("QA_CONTINUATION_DISABLED", "QA was stopped for this task; nothing is sealed.");
   if (control.state !== "testing" || control.plan === null || control.attempt === null || control.report === null)
     return fail("QA_NOT_READY", `QA is ${control.state}; only a tested candidate can be sealed.`);
-  const plan = await store.get({...control.plan, kind: "plan"}), attempt = await store.get({...control.attempt, kind: "attempt"});
+  const attempt = await store.get({...control.attempt, kind: "attempt"});
+  const plan = withStoredSupport(await store.get({...control.plan, kind: "plan"}), storedMaterials(attempt));
   const report = await store.get({...control.report, kind: "report"});
   if (report.attempt.digest !== control.attempt.digest || attempt.plan.digest !== control.plan.digest)
     return fail("QA_STATE_INVALID", "QA plan, attempt and report do not form one lineage.");

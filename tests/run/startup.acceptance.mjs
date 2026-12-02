@@ -39,6 +39,7 @@ import {interfaceChecks} from '../qa/interface-checks.mjs';
 import {qaAuthorHookChecks} from '../qa/author-hook-checks.mjs';
 import {planLifecycleChecks} from '../qa/plan-lifecycle-checks.mjs';
 import {materialStoreChecks} from '../qa/material-store-checks.mjs';
+import {helperMaterialChecks} from '../qa/helper-material-checks.mjs';
 import {hostFailoverChecks} from '../qa/host-failover-checks.mjs';
 import {authorTurnEndChecks} from '../qa/author-turn-end-checks.mjs';
 import {redactionChecks} from '../security/redaction-checks.mjs';
@@ -178,7 +179,8 @@ const checks = {
   ...hostFailoverChecks,
   ...authorTurnEndChecks,
   ...redactionChecks,
-  ...batchPrecheckChecks
+  ...batchPrecheckChecks,
+  ...helperMaterialChecks
 };
 
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-startup';

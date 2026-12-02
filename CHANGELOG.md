@@ -4,6 +4,13 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- Independent QA no longer stays UNKNOWN when a QA test imports a helper the
+  QA author wrote. Stored QA helper and fixture files are now placed in every
+  case's baseline and candidate replay, not only the files a plan binding
+  lists. Before, the importing test failed to load on both sides. An explicit
+  `agent-ops qa run` re-executes an affected stored attempt without a new
+  author session.
+
 ## [1.4.7] - 2026-12-01
 
 - `agent-ops escapes` adds a History section: for each learning history case,

@@ -38,7 +38,8 @@ const planFor = taskId => ({cases: [{id: 'case-answer-two', criterionIds: ['beha
 const criteria = [{id: 'behavior', description: 'answer returns two', verifierIds: ['tests']},
   {id: 'compatibility', description: 'The guide stays accurate', verifierIds: ['tests']}];
 
-async function fixture(check) {
+/** `helper`: the author also writes a helper module the test imports, which no plan binding lists. */
+export async function fixture(check, {helper = false} = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-ops-qa-material-store-')));
   const outside = await realpath(await mkdtemp(join(tmpdir(), 'agent-ops-qa-material-store-outside-')));
   const git = (args, cwd = root) => execFileSync('git', args, {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -101,11 +102,15 @@ async function fixture(check) {
       async *observe(handle) {
         const taskId = handle.runId.slice(3), control = await store.readControl(taskId);
         await mkdir(join(handle.cwd, 'tests/qa-independent'), {recursive: true});
-        await writeFile(join(handle.cwd, material(taskId)), CASE_TEST);
+        const helperPath = material(taskId).replace(/\.test\.mjs$/u, '.helper.mjs');
+        if (helper) await writeFile(join(handle.cwd, helperPath), "export {answer} from '../../feature.mjs';\n");
+        await writeFile(join(handle.cwd, material(taskId)), helper
+          ? CASE_TEST.replace("'../../feature.mjs'", `'./${taskId}.helper.mjs'`) : CASE_TEST);
         await mkdir(join(handle.cwd, '.agent-ops'), {recursive: true});
         await writeFile(join(handle.cwd, '.agent-ops/qa-author-response.json'), JSON.stringify({schemaVersion: 1, generation: handle.generation,
           plan: control.plan.digest, candidateCommit: git(['rev-parse', 'HEAD'], handle.cwd),
-          materials: [{path: material(taskId), role: 'test', caseIds: ['case-answer-two']}], requestedEdits: [], observations: [], questions: []}));
+          materials: [{path: material(taskId), role: 'test', caseIds: ['case-answer-two']},
+            ...(helper ? [{path: helperPath, role: 'helper', caseIds: ['case-answer-two']}] : [])], requestedEdits: [], observations: [], questions: []}));
         yield {runId: handle.runId, workerId: handle.workerId, generation: handle.generation, contractHash: handle.contractHash, host: kind,
           nativeStatus: 'unknown', payload: {}, proof: false, type: 'completed', at};
       },

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "taskId": "task-db298215-e26e-4d73-937a-8649cf9b5010",
+  "escapeOf": "6e24896b0d330e45c645698da81b677702b075d4",
+  "link": {
+    "state": "ungated"
+  },
+  "agentLabel": "scenario",
+  "label": "scenario",
+  "missedPaths": [],
+  "facts": [],
+  "residualRisks": 0,
+  "proof": {
+    "status": "lesson",
+    "reason": "scenario: no mechanical replay exists for this gate; recorded as an unproven lesson."
+  },
+  "declaredAt": "2026-12-02T15:05:50.152Z"
+}
