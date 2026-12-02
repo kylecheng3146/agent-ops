@@ -1,0 +1,9 @@
+worktree: session-981490f4 (agent-ops/session-981490f4)
+session: 981490f4-f172-47ff-b4e7-8dc202067ea1
+agent-ops task task-db298215-e26e-4d73-937a-8649cf9b5010: QA replay places stored helper materials
+intent: In runtime/src/qa/proof.ts, add every stored non-test QA material (helper/fixture) to each QA case binding at execution and seal, so replay places it and digests match. No schema, prompt or replay change.
+criteria:
+- qa-helper-material-replayed: A stored QA helper material that no plan binding lists is placed in every QA case's baseline and candidate replay clone, so a test importing it executes and the delivery reaches QA passed instead of UNKNOWN.
+- qa-material-store-unchanged: Existing stored-material behavior holds: no QA material is committed or left behind, and the seal still binds the material digest.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e75aa9c482fb0e31fbbd4e33223c14691b6da095e6b8372c4b3209b56a73b2f6-15042efba8a594800d3b215f91246b89e4e88a7e.json
+receipt-sha256: ad0dda96a426306d4824f33489e5538aa3004b713cd64ff591b097908fe2e80d
