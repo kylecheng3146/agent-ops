@@ -24,8 +24,8 @@ agent-ops learn retire --reason 'Observed advice is no longer applicable'
 agent-ops learn rollback <previously-adopted-version-digest> --reason 'Restore prior guidance'
 ```
 
-`--target` may select only a configured independent-review target. For a
-multi-task receipt select `--task`. `--no-execute` saves NOT_RUN with no model
+`--target` may select any target configured in `reviewRoles`; it defaults to the
+first independent-review target. For a multi-task receipt select `--task`. `--no-execute` saves NOT_RUN with no model
 calls. Only final, sealed, contract-bound delivery receipts are accepted. Normal
 successful tasks need no escape declaration. Collection preserves task, diff,
 verification and both review rounds, redacting strings before model use/storage.
@@ -53,7 +53,10 @@ of every sentence. Small-sample adoption is provisional, not a claim of general
 coding success or statistical significance.
 
 A strategy must actually reach the evaluated cases: out-of-scope additions do
-not create an intervention. A graded outcome change on a case receiving identical
+not create an intervention. A strategy may name the one scenario `dimension` it
+targets (`initialState`, `redo`, `timeBoundary`, `identitySwitch` or
+`concurrency`); it then also needs a probe and a holdout case expecting that
+dimension, otherwise the candidate waits `SUITE_INAPPLICABLE` with no model call. A graded outcome change on a case receiving identical
 baseline/composition inputs is unsupported contrast and retains baseline.
 
 Duplicate candidates and overlapping strategy scopes are refused. Scopes are
@@ -100,7 +103,9 @@ bounded paths and exact provenance. Source tasks, receipts and formal proof stay
 immutable. Raw unadopted recommendations are never reusable rules.
 
 A new path-relevant criteria advisory may load at most three cases within a
-12,000-byte context budget. These are **historical reference; transfer is
+12,000-byte context budget. With at least eight stored cases, a path present in
+at least a quarter of them is a hub (such as `domain.md`) and never matches on
+its own; matches rank by overlapping non-hub paths, then newest first. These are **historical reference; transfer is
 unvalidated**, not verification evidence or experimentally adopted experience.
 No match adds no history. Exact references and model-reported use are recorded;
 old advice snapshots remain historical and are not rerun when history changes.

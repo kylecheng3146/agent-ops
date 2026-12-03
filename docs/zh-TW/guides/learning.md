@@ -22,7 +22,8 @@ agent-ops learn retire --reason '目前建議已不適用'
 agent-ops learn rollback <曾採用的-version-digest> --reason '回復先前經驗'
 ```
 
-`--target` 只能選已設定的 independent-review target；多任務 receipt 用
+`--target` 可選 `reviewRoles` 中任一已設定的 target，預設為第一個
+independent-review target；多任務 receipt 用
 `--task` 指定。`--no-execute` 不呼叫模型，保存 NOT_RUN。來源必須是完成交付、
 由 Git note 綁定且 contract-bound 的 sealed receipt；一般成功任務無須宣告
 escape-of。收集保留任務、diff、verify 與兩輪 review 來源，字串先去除秘密。
@@ -42,7 +43,10 @@ baseline，不再花額度評估。沒有改善、結果不一致、無效／不
 候選重複或條件改變，都保留 baseline。這驗證維度分類，不能機械證明每句建議
 的語義品質；少量案例的採用屬暫定證據，不能推論寫碼成功率或統計顯著性。
 
-策略也必須實際適用於評估案例：新增不相干範圍的策略不算介入。案例收到
+策略也必須實際適用於評估案例：新增不相干範圍的策略不算介入。策略可標註
+它針對的單一情境 `dimension`（`initialState`、`redo`、`timeBoundary`、
+`identitySwitch` 或 `concurrency`）；標註後 probe 與 holdout 各需一個預期該
+dimension 的案例，否則候選以 `SUITE_INAPPLICABLE` 等待，不呼叫模型。案例收到
 相同 baseline／組合輸入，分數卻改變時，屬於無法支持的執行差異，保留 baseline。
 
 重複候選與重疊的策略範圍會被拒絕，範圍限確切路徑或 `directory/**`。
@@ -80,6 +84,8 @@ receipt 無效或遺失時，不會因 finish 成功而取得資格。案例保�
 與正式證據保持不變。未採用的原始建議不會轉成可重用規則。
 
 新的路徑相關 criteria advisory 最多載入三筆案例，context 預算 12,000 bytes。
+已存案例至少八筆時，出現在四分之一以上案例的路徑視為樞紐檔（例如
+`domain.md`），單獨命中不算符合；符合案例依非樞紐重疊路徑數排序，同數取最新。
 這是**歷史參考，轉用尚未驗證**，不是 verify 證據或已實驗採用的經驗。
 無符合案例就不加入歷史。記錄確切引用與模型自報用途，歷史更新不重跑舊快照。
 同一次既有 data-only 呼叫可選擇提出來源連結候選，空清單合法；不增加提案 CLI

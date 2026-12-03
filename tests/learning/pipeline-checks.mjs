@@ -702,6 +702,12 @@ const documentationChecks = async () => {
     assert.ok(texts[1].includes('agy models'), `${lang} configuration guide documents the agy catalog id pin`);
     assert.ok(texts[1].includes('gpt-6.2-sol'), `${lang} configuration guide documents the Codex catalog id pin`);
     assert.ok(texts[0].includes('12,000') && texts[2].includes('12,000'));
+    // 1.4.9: any reviewRoles target, mismatch note, claude pin, strategy dimension, hub-path retrieval.
+    assert.ok(texts[0].includes('reviewRoles') && texts[1].includes('reviewRoles'), `${lang} guides allow any reviewRoles target`);
+    assert.ok(texts[1].includes('advisoryTargetMismatch'), `${lang} configuration guide documents the learn list target note`);
+    assert.ok(texts[1].includes('claude-sonnet-5-5'), `${lang} configuration guide documents the claude catalog id pin`);
+    assert.ok(texts[0].includes('`dimension`') && texts[0].includes('SUITE_INAPPLICABLE'), `${lang} learning guide documents the strategy dimension`);
+    assert.ok(texts[0].includes('domain.md'), `${lang} learning guide documents hub-path retrieval`);
     assert.doesNotMatch(texts[0], /There is no background model work|本版沒有背景模型工作/);
   }
   const changelog = await readFile(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');

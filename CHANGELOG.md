@@ -4,6 +4,26 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-03
+
+- An UNKNOWN QA replay now keeps the check ids it expected but did not see,
+  and the ones it saw instead, in its diagnostics and case note, so a
+  missing-check result says which ids went missing.
+- A pytest check bound by its base id (`file::test`) is judged from its
+  parametrized results (`file::test[...]`) when no exact result exists: any
+  FAIL fails, all PASS passes, anything else is UNKNOWN. Exact results win and
+  other frameworks still match exactly.
+- Learning experiments may run on any target configured in `reviewRoles`, not
+  only the independent-review one; `agent-ops learn list` reports
+  `advisoryTargetMismatch` when they differ. Under target `claude` a catalog id
+  such as `claude-sonnet-5-5` counts as a fixed model. A strategy may name the
+  one scenario `dimension` it targets; it then needs a probe and a holdout case
+  expecting that dimension, otherwise it waits `SUITE_INAPPLICABLE`.
+- Criteria advisory history ignores hub paths: with at least eight stored
+  cases, a path present in a quarter of them (such as `domain.md`) no longer
+  matches on its own. Matches rank by overlapping non-hub paths, then newest
+  first, still at most three cases and 12,000 bytes.
+
 ## [1.4.8] - 2026-12-03
 
 - Independent QA no longer stays UNKNOWN when a QA test imports a helper the

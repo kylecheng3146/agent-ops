@@ -526,7 +526,9 @@ installed by default. Existing configurations without this field remain valid.
 The object has exactly `suitePath` (repository-relative regular JSON file),
 `suiteDigest` (SHA-256 of canonical parsed JSON), `humanConfirmed` and
 `independentlyLabelled` (both must be true), and `settings` with `target`, `model`
-and `effort`. The target must already be configured for `independent-review`.
+and `effort`. The target must already be configured in some `reviewRoles` role;
+`agent-ops learn list` reports `advisoryTargetMismatch` when it is not an
+`independent-review` target, because criteria advice never runs on that model.
 Canonical JSON recursively sorts object keys and preserves array order; hash its
 UTF-8 JSON encoding, not the file's whitespace. Commit the suite before registration.
 Do not use a floating `latest`/`auto` model: the id must end in a date or `@vN`/`:N`.
@@ -534,7 +536,9 @@ agy lists no dated snapshots, so with target `agy` the exact id printed by
 `agy models` (a version digit and a `-low`/`-medium`/`-high` tier, such as
 `gemini-3.8-flash-high`) is accepted instead. Codex also lists no dated snapshots, so
 with target `codex` its exact catalog id `gpt-<version>-<name>` (such as `gpt-6.2-sol`)
-is accepted; an effort word such as `-high` is not a name. Registration does not grant trust or
+is accepted; an effort word such as `-high` is not a name. With target `claude` the
+catalog id `claude-<family>-<major>[-<minor>]` (such as `claude-sonnet-5-5`) is
+accepted; aliases such as `sonnet` are not. Registration does not grant trust or
 modify verifier authority; follow the normal authorization process for config changes.
 
 The suite needs at least two distinct probes and two distinct independent holdouts,
