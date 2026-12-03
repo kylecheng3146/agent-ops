@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-03
+
 - Independent QA no longer stays UNKNOWN when a QA test imports a helper the
   QA author wrote. Stored QA helper and fixture files are now placed in the
   baseline and candidate replay of every binding that runs a stored QA test,
