@@ -33,9 +33,10 @@ const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID, phase = proce
 if (mode === 'crash') throw new Error('fixture setup failed before any check ran');
 const requested = (process.env.AGENT_OPS_ACCEPTANCE_CHECKS ?? '').split(',').filter(Boolean);
 const checks = {'answer-two': mode === 'always' || answer() === 2, 'legacy-zero': legacy() === 0, 'stable-name': name() === 'qa'};
-const results = Object.entries(checks).filter(([id]) => requested.length === 0 || requested.includes(id)).map(([checkId, ok]) => ({executionId, framework: 'qa-fixture', frameworkVersion: '1', checkId, phase,
+const results = Object.entries(checks).filter(([id]) => requested.length === 0 || requested.includes(id)).map(([id, ok]) => ({executionId, framework: 'qa-fixture', frameworkVersion: '1',
+  checkId: mode === 'renamed' && id === 'answer-two' ? 'answer-two-renamed' : id, phase,
   status: mode === 'skip' ? 'UNKNOWN' : ok ? 'PASS' : 'FAIL', failureClass: mode === 'skip' ? 'skipped' : ok ? 'none' : 'assertion-failed',
-  attempts: mode === 'retry' ? 2 : 1, evidence: [checkId + ' observed ' + JSON.stringify([answer(), legacy(), name()])]}));
+  attempts: mode === 'retry' ? 2 : 1, evidence: [id + ' observed ' + JSON.stringify([answer(), legacy(), name()])]}));
 console.log(JSON.stringify({protocolVersion: 1, executionId, framework: 'qa-fixture', frameworkVersion: '1', phase, results,
   completed: true, completionEvidence: ['qa fixture finished'], diagnostics: []}));
 process.exitCode = mode === 'exit-mismatch' || results.some(r => r.status === 'FAIL') ? 1 : 0;
@@ -193,8 +194,24 @@ export const proofChecks = {
       if (mode !== 'always') for (const ref of report.results.find(r => r.caseId === 'case-answer').executions) {
         const execution = await f.store.get(ref);
         if (execution.run.phase === 'candidate') assert.equal(execution.run.completed, false, `${mode}: replay UNKNOWN is recorded as incomplete, not a result`);
+        if (execution.run.phase === 'candidate') assert.ok(!execution.run.diagnostics.some(d => d.includes('check-id:')), `${mode}: no ids are invented`);
       }
+      if (mode !== 'always') assert.ok(!report.results.find(r => r.caseId === 'case-answer').observations.some(n => n.includes('observed instead')),
+        `${mode}: a replay without saved ids keeps the plain note`);
     }
+    // Live: a missing-check replay kept only "replay missing-check"; which id was missing and what ran instead was lost with the clone.
+    f.setMode('renamed');
+    ready = await f.prepare({cases: [answerCase, docsCase]});
+    const renamed = await f.store.get((await f.execute(ready.generation, imported)).report);
+    const renamedAnswer = renamed.results.find(r => r.caseId === 'case-answer');
+    assert.equal(renamedAnswer.status, 'UNKNOWN');
+    for (const ref of renamedAnswer.executions) {
+      const execution = await f.store.get(ref);
+      assert.deepEqual(execution.run.diagnostics, ['replay missing-check', 'missing-check-id:answer-two', 'unexpected-check-id:answer-two-renamed'],
+        `${execution.run.phase}: the missing and observed-instead ids survive the replay`);
+    }
+    assert.ok(renamedAnswer.observations.some(n => n.includes('missing: answer-two') && n.includes('observed instead: answer-two-renamed')),
+      JSON.stringify(renamedAnswer.observations));
     f.setMode(undefined);
     // Real red -> green: baseline fails by assertion, final committed candidate passes, through configured trusted replay.
     // An unprobed (unknown) required environment is advisory: execution proves it, so it neither blocks the attempt nor the seal.

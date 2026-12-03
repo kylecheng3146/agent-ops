@@ -41,6 +41,13 @@ export interface QaCaseVerdict {
   readonly introduced: boolean;
   readonly notes: readonly string[];
 }
+/** Saved replay diagnostics that name missing or observed-instead check ids; empty when the replay recorded none. */
+function replayIds(run: AcceptanceRun): string {
+  const take = (prefix: string) => run.diagnostics.filter(d => d.startsWith(prefix)).map(d => d.slice(prefix.length));
+  const missing = take("missing-check-id:"), observed = take("unexpected-check-id:");
+  if (missing.length === 0 && observed.length === 0) return "";
+  return `; ${run.diagnostics[0]}${missing.length > 0 ? `; missing: ${missing.join(", ")}` : ""}${observed.length > 0 ? `; observed instead: ${observed.join(", ")}` : ""}`;
+}
 /**
  * Re-derives a case result from saved trusted executions, never from a report or model claim.
  * Behavioral cases need the red checks to fail by assertion on the baseline and every check to
@@ -62,7 +69,7 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
       unknown = true; notes.push(`${binding.runnerId}: no single trusted baseline and candidate execution.`); continue;
     }
     const before = aggregateAcceptanceRun(baseline[0]!.run, binding.checkIds), after = aggregateAcceptanceRun(candidate[0]!.run, binding.checkIds);
-    if (after.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}).`);}
+    if (after.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}${replayIds(candidate[0]!.run)}).`);}
     else {
       const red = after.results.filter(r => r.status !== "PASS").map(r => r.checkId);
       if (red.length > 0) {
@@ -71,7 +78,7 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
         if (before.status !== "UNKNOWN" && red.some(id => before.results.some(r => r.checkId === id && r.status === "PASS"))) introduced = true;
       } else notes.push(`${binding.runnerId} candidate passed: ${binding.checkIds.join(", ")}.`);
     }
-    if (before.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}).`);}
+    if (before.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);}
     else if (c.mode === "invariant" && before.status !== "PASS") {
       unknown = true; notes.push(`${binding.runnerId} invariant baseline did not pass: ${before.results.filter(r => r.status !== "PASS").map(r => r.checkId).join(", ")}.`);
     }
@@ -200,11 +207,16 @@ async function savedExecution(options: QaAttemptOptions, caseId: string, runnerI
   if (evidence?.acceptance === undefined || artifact === undefined) return fail("QA_EXECUTION_INVALID", "Trusted replay evidence is unavailable.");
   const [evidenceSource, artifactSource] = await Promise.all([row.reference, artifact].map(path => readPrivateFile(join(root, ...path.split("/")), root)));
   if (evidenceSource == null || artifactSource == null) return fail("QA_EXECUTION_INVALID", "Trusted replay artifacts are unavailable.");
-  const saved = (JSON.parse(artifactSource) as {run: AcceptanceRun | null}).run;
+  const {run: saved, aggregate} = JSON.parse(artifactSource) as {run: AcceptanceRun | null;
+    aggregate?: {missingCheckIds?: unknown; unexpectedCheckIds?: unknown} | null};
+  // Which ids were missing or observed instead is the only clue to a missing-check cause once the clone is gone.
+  const ids = (kind: string, value: unknown) => (Array.isArray(value) ? value : []).filter((id): id is string =>
+    typeof id === "string" && id.length > 0 && !/[\r\n\0]/u.test(id)).slice(0, 10).map(id => `${kind}:${id.slice(0, 512)}`);
   // An UNKNOWN replay (exit-code mismatch, timeout, build or hook error) is recorded as incomplete, never as a result.
   const run = row.status !== "UNKNOWN" && saved !== null ? saved : makeAcceptanceRun({executionId: saved?.executionId ?? randomUUID(),
     framework: saved?.framework ?? "unknown", frameworkVersion: saved?.frameworkVersion ?? "unknown", phase: row.phase, results: [],
-    completed: false, diagnostics: [`replay ${row.failureClass}`]});
+    completed: false, diagnostics: [`replay ${row.failureClass}`, ...ids("missing-check-id", aggregate?.missingCheckIds),
+      ...ids("unexpected-check-id", aggregate?.unexpectedCheckIds)]});
   return await options.store.put("execution", {schemaVersion: 1, version: options.version, caseId, runnerId,
     materialDigest: evidence.acceptance.materialDigest, run, evidenceReferences: [
       {path: row.reference, digest: sha256(evidenceSource)}, {path: artifact, digest: sha256(artifactSource)}]});
