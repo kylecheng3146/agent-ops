@@ -97,23 +97,33 @@ export interface HistoricalCaseContext {id: string; provenance: CompletedCase["p
   tasks: {id: string; parentTaskId: string | null; goal: string | null; criteria: {id: string; description: string}[]}[];
   reviewStatus: "PASS"; referenceOnly: "Historical reference; transfer is unvalidated; not verification evidence or adopted experience"}
 /** Fixed count/total-byte bounds keep whole reports and advice out of ordinary prompts. */
-export async function matchingCompletedCases(options: LearningSource, paths: readonly string[]): Promise<HistoricalCaseContext[]> {
+export async function matchingCompletedCases(options: LearningSource, paths: readonly string[],
+  read: (options: LearningSource, id: string) => Promise<unknown> = readCompletedCase): Promise<HistoricalCaseContext[]> {
+  const store = new FileLearningStore(options.commonDir), cases: {id: string; value: CompletedCase}[] = [];
+  // Newest first; immutable local facts are read up front so unrelated history never spawns Git processes.
+  for (const id of (await store.caseIds()).reverse()) {
+    try {cases.push({id, value: await store.artifact("cases", id) as CompletedCase});}
+    catch { /* Invalid historical sources are never supplied as reference. */ }
+  }
+  // ponytail: hub = path in >=25% of >=8 cases; tune the fraction once retrieval noise data exists.
+  const counts = new Map<string, number>();
+  for (const {value} of cases) for (const p of new Set(value.paths)) counts.set(p, (counts.get(p) ?? 0) + 1);
+  const hub = (p: string): boolean => cases.length >= 8 && (counts.get(p) ?? 0) * 4 >= cases.length;
+  const ranked = cases.map(({id, value}, newest) => ({id, value, newest,
+    overlap: value.paths.filter(p => !hub(p) && paths.some(path => globsOverlap(p, path))).length}))
+    .filter(c => c.overlap > 0).sort((a, b) => b.overlap - a.overlap || a.newest - b.newest);
   const contexts: HistoricalCaseContext[] = [];
   let bytes = 0;
-  const store = new FileLearningStore(options.commonDir);
-  for (const id of (await store.caseIds()).reverse()) {
+  for (const {id, value} of ranked) {
     if (contexts.length === 3) break;
     try {
-      // Filter immutable local facts first so unrelated history does not spawn Git processes.
-      const value = await store.artifact("cases", id) as CompletedCase;
-      if (!value.paths.some(p => paths.some(path => globsOverlap(p, path)))) continue;
       const context: HistoricalCaseContext = {id, provenance: value.provenance, paths: value.paths,
         tasks: value.tasks.map(t => ({id: t.id, parentTaskId: t.parentTaskId, goal: t.goal,
           criteria: t.criteria})), reviewStatus: "PASS",
         referenceOnly: "Historical reference; transfer is unvalidated; not verification evidence or adopted experience"};
       const size = Buffer.byteLength(JSON.stringify(context));
       if (bytes + size > 12000) continue;
-      await readCompletedCase(options, id);
+      await read(options, id);
       contexts.push(context); bytes += size;
     } catch { /* Invalid historical sources are never supplied as reference. */ }
   }
