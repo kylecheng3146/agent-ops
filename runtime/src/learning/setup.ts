@@ -18,6 +18,13 @@ export type LearningSetup = {status: "waiting"; reason: string} | {
   status: "eligible"; reason: "READY"; suite: LearningSuite; suiteCommit: string; suiteDigest: string;
   settings: LearningSettings; registration: LearningConfig; fingerprint: string;
 };
+/** Criteria advisory runs on independent-review targets; an experiment on another target measures a model the advice never uses. */
+export function advisoryTargetMismatch(config: AgentOpsConfig): {experimentTarget: string; advisoryTargets: string[]} | null {
+  const target = config.learning?.settings?.target;
+  if (typeof target !== "string") return null;
+  const advisoryTargets = config.reviewRoles?.find(r => r.role === "independent-review")?.targets ?? [];
+  return advisoryTargets.includes(target) ? null : {experimentTarget: target, advisoryTargets: [...advisoryTargets]};
+}
 /** Reads only committed inputs. Trust/policy must also be checked by the launch/adoption controller. No model calls. */
 export async function resolveLearningSetup(options: LearningSource & {config: AgentOpsConfig; candidate: CandidateRecord}): Promise<LearningSetup> {
   const wait = (reason: string): LearningSetup => ({status: "waiting", reason});
@@ -27,13 +34,16 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
   if (!registration.humanConfirmed || !registration.independentlyLabelled) return wait("SUITE_UNCONFIRMED");
   const {settings} = registration;
   // agy and Codex list no dated snapshots; their exact catalog ids are the strongest pin they offer:
-  // agy is version digit + tier (gemini-3.8-flash-high), Codex is gpt-<version>-<name> (gpt-6.2-sol), never an effort word.
+  // agy is version digit + tier (gemini-3.8-flash-high), Codex is gpt-<version>-<name> (gpt-6.2-sol), never an effort word;
+  // Claude is claude-<family>-<major>[-<minor>] (claude-sonnet-5-5).
   const pinned = /(?:\d{8}|\d{4}-\d{2}(?:-\d{2})?|[@:]v?\d+)$/u.test(settings.model) ||
     (settings.target === "agy" && /\d/u.test(settings.model) && /-(?:low|medium|high)$/u.test(settings.model)) ||
     (settings.target === "codex" && /^gpt-\d+(?:\.\d+)*-[a-z]+$/u.test(settings.model) &&
-      !/-(?:minimal|low|medium|high|xhigh)$/u.test(settings.model));
+      !/-(?:minimal|low|medium|high|xhigh)$/u.test(settings.model)) ||
+    (settings.target === "claude" && /^claude-[a-z]+-\d+(?:-\d+)?$/u.test(settings.model));
   if (!pinned || /(?:^|[-_:])(?:auto|default|latest)(?:$|[-_:])/iu.test(settings.model)) return wait("MODEL_NOT_FIXED");
-  if (!options.config.reviewRoles?.some(r => r.role === "independent-review" && r.targets.includes(settings.target))) return wait("TARGET_UNCONFIGURED");
+  // Any configured role's target is an authorized, trusted CLI; learn list notes when it is not the advisory target.
+  if (!options.config.reviewRoles?.some(r => r.targets.includes(settings.target))) return wait("TARGET_UNCONFIGURED");
   if (registration.suitePath === "tests/learning/scenarios.json") return wait("SYNTHETIC_SUITE");
   try {
     const git = async (args: string[]): Promise<string> => {
@@ -82,8 +92,10 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
     catch {return wait("AUTHOR_REPORT_INVALID_OR_UNAVAILABLE");}
     const authorExposure = exposure(authorSnapshot);
     if (authorExposure !== null) return wait(authorExposure);
+    // A strategy naming its dimension also needs a probe and a holdout case that expect it: the suite scores only dimensions.
     if (proposal.strategies.length === 0 || proposal.strategies.some(s => ["probe", "holdout"].some(split =>
-      !suite.cases.some(c => c.split === split && s.paths.some(p => casePaths(c.snapshot).some(q => globsOverlap(p, q))))))) return wait("SUITE_INAPPLICABLE");
+      !suite.cases.some(c => c.split === split && s.paths.some(p => casePaths(c.snapshot).some(q => globsOverlap(p, q)))) ||
+      (s.dimension !== undefined && !suite.cases.some(c => c.split === split && c.expected.includes(s.dimension!)))))) return wait("SUITE_INAPPLICABLE");
     return {status: "eligible", reason: "READY", suite, suiteCommit, suiteDigest: registration.suiteDigest,
       settings: structuredClone(settings), registration: structuredClone(registration),
       fingerprint: digest({registration, suite, settings})};

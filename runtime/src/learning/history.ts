@@ -1,5 +1,6 @@
 import {join} from "node:path";
 import {globsOverlap} from "../escape/lessons.js";
+import {SCENARIO_DIMENSIONS} from "../surface/schema.js";
 import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../security/permissions.js";
 import {digest, exact, hash, invalid, object, parseProposal, redactData, text, type Proposal} from "./data.js";
 import type {HistoricalCaseContext} from "./intake.js";
@@ -43,7 +44,8 @@ export function historicalAdviceSchema(base: Record<string, unknown>): Record<st
         proposal: {type: "object", additionalProperties: false, required: ["strategies", "expectedImprovement", "failureCondition"],
           properties: {expectedImprovement: string, failureCondition: string, strategies: {type: "array", minItems: 1, maxItems: 4,
             items: {type: "object", additionalProperties: false, required: ["id", "paths", "cue", "check"],
-              properties: {id: string, cue: string, check: string, paths: {type: "array", minItems: 1, maxItems: 8, items: string}}}}}}}}}}};
+              properties: {id: string, cue: string, check: string, paths: {type: "array", minItems: 1, maxItems: 8, items: string},
+                dimension: {type: "string", enum: [...SCENARIO_DIMENSIONS]}}}}}}}}}}};
 }
 /** Legacy advice remains valid; new optional fields never confer adoption authority. */
 export function validateHistoricalAdvice(value: unknown, history?: readonly HistoricalCaseContext[], paths?: readonly string[]): boolean {
@@ -75,7 +77,9 @@ export function validateHistoricalAdvice(value: unknown, history?: readonly Hist
 }
 /** Content/scope identity ignores author-chosen IDs and array order. Evaluation conditions are added by the controller. */
 export function candidateKey(proposal: Proposal): string {
-  return digest(proposal.strategies.map(({paths, cue, check}) => ({paths: [...paths].sort(), cue, check}))
+  // dimension joins the key only when present, so keys of proposals without it never change.
+  return digest(proposal.strategies.map(({paths, cue, check, dimension}) => ({paths: [...paths].sort(), cue, check,
+    ...(dimension === undefined ? {} : {dimension})}))
     .sort((a, b) => digest(a).localeCompare(digest(b))));
 }
 export class CandidateStore {

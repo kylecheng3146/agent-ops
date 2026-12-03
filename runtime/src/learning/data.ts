@@ -20,7 +20,8 @@ export function redactData(value: unknown): unknown {
   return object(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [redactSecrets(k), redactData(v)])) : value;
 }
 
-export interface Strategy {id: string; paths: string[]; cue: string; check: string}
+/** `dimension` (optional) names the one scenario dimension the strategy targets, so a suite that cannot score it is skipped. */
+export interface Strategy {id: string; paths: string[]; cue: string; check: string; dimension?: (typeof SCENARIO_DIMENSIONS)[number]}
 export interface Proposal {strategies: Strategy[]; expectedImprovement: string; failureCondition: string}
 export const strategyDigest = (strategies: readonly Strategy[]): string => digest(strategies.map(s => ({...s, paths: [...s.paths].sort()}))
   .sort((a, b) => a.id.localeCompare(b.id)));
@@ -30,7 +31,8 @@ export function parseProposal(value: unknown): Proposal {
     invalid("Proposal requires bounded strategies, expectedImprovement and failureCondition; no commands or policy fields.");
   const ids = new Set<string>(), contents = new Set<string>();
   const strategies = value.strategies.map(row => {
-    if (!object(row) || !exact(row, ["id", "paths", "cue", "check"]) || typeof row.id !== "string" ||
+    if (!object(row) || !exact(row, Object.hasOwn(row, "dimension") ? ["id", "paths", "cue", "check", "dimension"] : ["id", "paths", "cue", "check"]) ||
+        (Object.hasOwn(row, "dimension") && !SCENARIO_DIMENSIONS.includes(row.dimension as never)) || typeof row.id !== "string" ||
         !/^[a-z][a-z0-9-]{0,63}$/u.test(row.id) || ids.has(row.id) || !text(row.cue) || !text(row.check) ||
         !Array.isArray(row.paths) || row.paths.length < 1 || row.paths.length > 8 || new Set(row.paths).size !== row.paths.length ||
         !row.paths.every(p => text(p, 256) && !/[\\\r\n]/u.test(p) && !p.startsWith("/") &&
@@ -39,7 +41,8 @@ export function parseProposal(value: unknown): Proposal {
     const key = digest({paths: [...row.paths].sort(), cue: row.cue, check: row.check});
     if (contents.has(key)) invalid("Duplicate strategies.");
     ids.add(row.id); contents.add(key);
-    return {id: row.id, paths: [...row.paths] as string[], cue: row.cue, check: row.check};
+    return {id: row.id, paths: [...row.paths] as string[], cue: row.cue, check: row.check,
+      ...(Object.hasOwn(row, "dimension") ? {dimension: row.dimension as Strategy["dimension"]} : {})};
   });
   for (let i = 0; i < strategies.length; i++) for (const other of strategies.slice(i + 1))
     if (strategies[i]!.paths.some(p => other.paths.some(q => globsOverlap(p, q))))

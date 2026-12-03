@@ -126,6 +126,21 @@ export const adviceChecks = {
   },
   'learning-suite-eligibility': async () => {
     const m = await adviceModules();
+    // Optional strategy dimension: one of the five scenario dimensions, keyed only when present.
+    const withDimension = dimension => ({...proposal, strategies: [{...proposal.strategies[0], dimension}]});
+    assert.equal(m.parseProposal(withDimension('redo')).strategies[0].dimension, 'redo');
+    assert.equal('dimension' in m.parseProposal(proposal).strategies[0], false, 'No dimension stays absent');
+    for (const bad of ['retry', '', null, 'Redo']) assert.throws(() => m.parseProposal(withDimension(bad)), {code: 'LEARNING_INVALID'}, String(bad));
+    assert.equal(m.validateHistoricalAdvice({candidates: [{sourceCaseIds: ['a'.repeat(64)], proposal: withDimension('concurrency')}]}), true);
+    assert.equal(m.validateHistoricalAdvice({candidates: [{sourceCaseIds: ['a'.repeat(64)], proposal: withDimension('later')}]}), false);
+    const legacyKey = m.digest([{paths: [...proposal.strategies[0].paths].sort(), cue: proposal.strategies[0].cue, check: proposal.strategies[0].check}]);
+    assert.equal(m.candidateKey(m.parseProposal(proposal)), legacyKey, 'Keys of proposals without dimension are unchanged');
+    const keys = [proposal, withDimension('redo'), withDimension('timeBoundary')].map(p => m.candidateKey(m.parseProposal(p)));
+    assert.equal(new Set(keys).size, 3, 'Proposals differing only by dimension get distinct keys');
+    const schema = m.historicalAdviceSchema({type: 'object', properties: {}});
+    assert.deepEqual(schema.properties.candidates.items.properties.proposal.properties.strategies.items.properties.dimension.enum,
+      ['initialState', 'redo', 'timeBoundary', 'identitySwitch', 'concurrency']);
+    assert.match(m.criteriaReviewPrompt({originalGoal: 'g', history: [{id: 'h'}]}), /dimension\?/u, 'The advisory prompt offers the dimension');
     await withRepository(async f => {
       const c = await delivered(m, f), history = await m.matchingCompletedCases(f.source, ['source.txt']);
       const {candidate} = await authoredCandidate(m, f, c, history);
@@ -157,6 +172,30 @@ export const adviceChecks = {
       assert.equal((await resolve({...configured, learning: {...registration, suiteDigest: '0'.repeat(64)}})).reason, 'SUITE_DIGEST_CHANGED');
       assert.equal((await resolve({...configured, learning: {...registration, suitePath: 'tests/learning/scenarios.json'}})).reason, 'SYNTHETIC_SUITE');
       assert.equal((await resolve({...configured, reviewRoles: []})).reason, 'TARGET_UNCONFIGURED');
+      // Live (frontend-wixgo): learning codex, reviewRoles agy + mechanical claude, waited TARGET_UNCONFIGURED forever.
+      // Any configured role's target qualifies; learn list notes when it is not the advisory (independent-review) target.
+      const roles = [{role: 'independent-review', targets: ['agy']}, {role: 'mechanical', targets: ['claude']}];
+      const claudeOn = model => ({...configured, reviewRoles: roles, learning: {...registration, settings: {...registration.settings, target: 'claude', model}}});
+      assert.equal((await resolve({...configured, reviewRoles: [{role: 'mechanical', targets: ['codex']}]})).status, 'eligible', 'A target under another role is configured');
+      assert.equal((await resolve({...configured, reviewRoles: roles})).reason, 'TARGET_UNCONFIGURED', 'A target in no role still waits');
+      for (const model of ['claude-sonnet-5-5', 'claude-opus-5', 'claude-haiku-5-5']) {
+        const setup = await resolve(claudeOn(model));
+        assert.equal(setup.status, 'eligible', `Claude catalog id ${model} is the strongest pin Claude offers`);
+      }
+      for (const model of ['claude-sonnet-latest', 'claude-sonnet-5-latest', 'claude-sonnet', 'sonnet', 'opus', 'claude-sonnet-5-5-preview', 'Claude-Sonnet-5-5', 'gemini-3.8-flash-high'])
+        assert.equal((await resolve(claudeOn(model))).reason, 'MODEL_NOT_FIXED', `claude ${model}`);
+      assert.equal((await resolve({...configured, learning: {...registration, settings: {...registration.settings, model: 'claude-sonnet-5-5'}}})).reason, 'MODEL_NOT_FIXED', 'A Claude id is fixed only under target claude, not codex');
+      assert.equal((await resolve({...configured, reviewRoles: [{role: 'independent-review', targets: ['agy']}], learning: {...registration, settings: {...registration.settings, target: 'agy', model: 'claude-sonnet-5-5'}}})).reason, 'MODEL_NOT_FIXED', 'nor under agy');
+      assert.deepEqual(m.advisoryTargetMismatch(claudeOn('claude-sonnet-5-5')), {experimentTarget: 'claude', advisoryTargets: ['agy']});
+      assert.equal(m.advisoryTargetMismatch(configured), null, 'An independent-review target is the advisory target');
+      assert.equal(m.advisoryTargetMismatch({...config}), null, 'No registration, no note');
+      // A strategy naming a dimension needs a probe and a holdout case expecting it (this suite expects only redo).
+      const dimensioned = dimension => ({...proposal, strategies: [{...proposal.strategies[0], dimension}]});
+      const redo = (await authoredCandidate(m, f, c, history, dimensioned('redo'), 'author-redo')).candidate;
+      assert.equal((await resolve(configured, redo)).status, 'eligible', 'A dimension both splits expect is applicable');
+      const timed = (await authoredCandidate(m, f, c, history, dimensioned('timeBoundary'), 'author-time')).candidate;
+      assert.equal((await resolve(configured, timed)).reason, 'SUITE_INAPPLICABLE', 'A dimension no case expects is not measurable');
+      assert.equal((await resolve(configured, {...candidate, proposal: dimensioned('redo')})).reason, 'AUTHOR_REPORT_INVALID_OR_UNAVAILABLE', 'A dimension cannot be added after authoring');
       assert.equal((await resolve(configured, {...candidate, proposal: {...proposal, strategies: [{...proposal.strategies[0], paths: ['other.txt']}]}})).reason, 'CANDIDATE_SOURCE_INVALID');
       assert.equal((await resolve(configured, {...candidate, history: [{...history[0], tasks: [{...history[0].tasks[0], goal: 'Tampered historical goal'}]}]})).reason, 'CANDIDATE_SOURCE_CHANGED');
       assert.equal((await resolve(configured, {...candidate, proposal: {...proposal, expectedImprovement: 'independent-2'}})).reason, 'HOLDOUT_LEAKAGE');
