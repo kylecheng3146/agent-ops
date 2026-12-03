@@ -1,0 +1,9 @@
+worktree: session-981490f4 (agent-ops/session-981490f4)
+session: 981490f4-f172-47ff-b4e7-8dc202067ea1
+agent-ops task task-7bba6899-591d-4807-b5fd-690b8f04e737: Release 1.4.8
+intent: Prepare the 1.4.8 patch release: bump package.json, package-lock.json root entries and the README source-release line to 1.4.8; insert '## [1.4.8] - 2026-12-03' below an empty '## [Unreleased]' carrying the QA helper material entry merged since 1.4.7. No product or test code changes. Publish by pushing main, tagging v1.4.8 and running release.yml.
+criteria:
+- version-consistent: package.json, package-lock.json root entries, the README source-release line and the CHANGELOG heading all name 1.4.8 and npm test passes (tests/release/version-consistency.test.ts)
+- release-notes: CHANGELOG has `## [1.4.8] - 2026-12-03` directly below an empty `## [Unreleased]`, carrying the one entry merged since 1.4.7 (QA helper/fixture materials placed in replay of bindings that run a stored QA test) with wording unchanged; the diff changes only version metadata and CHANGELOG, no product or test code. Release scans are enforced fail-closed by ci.yml and release.yml, not by this criterion.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e75aa9c482fb0e31fbbd4e33223c14691b6da095e6b8372c4b3209b56a73b2f6-6f1783f9b705a4d8e6f5303b94fc56a59760c22e.json
+receipt-sha256: bdc5228d6e8fdded5c03a517d338f72464d6fac98995c86a834172eda9c52407
