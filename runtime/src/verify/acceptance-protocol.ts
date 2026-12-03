@@ -259,10 +259,36 @@ function unknown(
   };
 }
 
+/**
+ * pytest reports each parametrization as `id[params]`. A requested pytest id with no exact result but one or more
+ * `id[...]` results is judged as one merged result taking the worst case (UNKNOWN, then a FAIL outside an assertion,
+ * then an assertion FAIL, then PASS); any case without exactly one attempt keeps its attempts so the retry rule fires.
+ * Exact results always win; requested ids containing `[` and other frameworks stay exact.
+ */
+export function mergeParametrizedResults(run: AcceptanceRun, requestedCheckIds: readonly string[]): AcceptanceRun {
+  if (run.framework !== "pytest") return run;
+  const exact = new Set(run.results.map((result) => result.checkId));
+  const merged: AcceptanceCheckResult[] = [];
+  for (const id of new Set(requestedCheckIds)) {
+    if (id.includes("[") || exact.has(id)) continue;
+    const cases = run.results.filter((result) => result.checkId.startsWith(`${id}[`) && result.checkId.endsWith("]"));
+    if (cases.length === 0) continue;
+    const worst = cases.find((r) => r.status === "UNKNOWN") ??
+      cases.find((r) => r.attempts !== 1) ??
+      cases.find((r) => r.status === "FAIL" && r.failureClass !== ACCEPTANCE_FAILURE.assertion) ??
+      cases.find((r) => r.status === "FAIL") ?? cases[0]!;
+    const evidence = cases.some((r) => r.evidence.length === 0) ? []
+      : [...new Set(cases.flatMap((r) => r.evidence))].slice(0, MAX_EVIDENCE);
+    merged.push({...worst, checkId: id, evidence});
+  }
+  return merged.length === 0 ? run : {...run, results: [...run.results, ...merged]};
+}
+
 export function aggregateAcceptanceRun(
-  run: AcceptanceRun,
+  original: AcceptanceRun,
   requestedCheckIds: readonly string[]
 ): AcceptanceAggregate {
+  const run = mergeParametrizedResults(original, requestedCheckIds);
   const requested = sortedUnique(requestedCheckIds);
   if (requested.length !== requestedCheckIds.length || requested.length === 0) {
     return unknown(run, run.results, ACCEPTANCE_FAILURE.malformed, [

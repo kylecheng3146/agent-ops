@@ -160,3 +160,67 @@ test("canonicalBindings normalizes checkIds and redCheckIds and keeps other fiel
   const [noRed] = canonicalBindings([{runnerId: "r", checkIds: ["a :: b"], materials}]);
   assert.equal("redCheckIds" in noRed!, false);
 });
+
+type Row = [string, "PASS" | "FAIL" | "UNKNOWN", string?, (number | null)?];
+function frameworkRun(framework: string, rows: readonly Row[]) {
+  const options = { ...OPTIONS, framework };
+  return makeAcceptanceRun({
+    ...options,
+    results: rows.map(([checkId, status, failureClass, tries]) => makeAcceptanceCheck({
+      ...options, checkId, status,
+      failureClass: failureClass ?? (status === "PASS" ? "none" : "assertion-failed"),
+      attempts: tries === undefined ? 1 : tries,
+      evidence: [`evidence:${checkId}`]
+    })),
+    completed: true,
+    completionEvidence: ["complete:1"],
+    diagnostics: []
+  });
+}
+
+test("a pytest base id with only parametrized results is judged as their worst-case merge", () => {
+  const id = "tests/test_a.py::test_x";
+  const pass = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a]`, "PASS"], [`${id}[b]`, "PASS"]]), [id]);
+  assert.equal(pass.status, "PASS");
+  assert.deepEqual(pass.results.map(r => [r.checkId, r.status]), [[id, "PASS"]]);
+  assert.deepEqual(pass.results[0]!.evidence, [`evidence:${id}[a]`, `evidence:${id}[b]`], "merged evidence is the union");
+
+  const fail = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a]`, "PASS"], [`${id}[b]`, "FAIL"]]), [id]);
+  assert.deepEqual([fail.status, fail.failureClass], ["FAIL", ACCEPTANCE_FAILURE.assertion]);
+  assert.deepEqual(fail.results.map(r => [r.checkId, r.status]), [[id, "FAIL"]]);
+
+  const unknown = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a]`, "FAIL"], [`${id}[b]`, "UNKNOWN", "skipped"]]), [id]);
+  assert.deepEqual([unknown.status, unknown.failureClass], ["UNKNOWN", "skipped"], "UNKNOWN outranks an assertion FAIL");
+
+  const infra = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a]`, "FAIL"], [`${id}[b]`, "FAIL", "infrastructure-error"]]), [id]);
+  assert.deepEqual([infra.status, infra.failureClass], ["UNKNOWN", "infrastructure-error"], "a FAIL outside an assertion is not red");
+
+  const retried = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a]`, "PASS"], [`${id}[b]`, "PASS", "none", 2]]), [id]);
+  assert.deepEqual([retried.status, retried.failureClass], ["UNKNOWN", ACCEPTANCE_FAILURE.retry]);
+
+  const many: Row[] = Array.from({ length: 40 }, (_, i) => [`${id}[${i}]`, "PASS"]);
+  const bounded = aggregateAcceptanceRun(frameworkRun("pytest", many), [id]);
+  assert.equal(bounded.status, "PASS");
+  assert.equal(bounded.results[0]!.evidence.length, 32, "merged evidence is bounded to 32 entries");
+
+  const base = frameworkRun("pytest", [[`${id}[a]`, "PASS"], [`${id}[b]`, "PASS"]]);
+  const hollow = { ...base, results: [base.results[0]!, { ...base.results[1]!, evidence: [] }] };
+  const empty = aggregateAcceptanceRun(hollow, [id]);
+  assert.deepEqual([empty.status, empty.failureClass], ["UNKNOWN", ACCEPTANCE_FAILURE.emptyEvidence], "a case without evidence empties the merge");
+});
+
+test("exact ids win, bracketed requests stay exact and other frameworks never merge", () => {
+  const id = "tests/test_a.py::test_x";
+  const exact = aggregateAcceptanceRun(frameworkRun("pytest", [[id, "PASS"], [`${id}[a]`, "FAIL"]]), [id]);
+  assert.equal(exact.status, "PASS", "an exact result wins over parametrized ones");
+  const bracketed = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}[a][b]`, "PASS"]]), [`${id}[a]`]);
+  assert.deepEqual([bracketed.status, bracketed.failureClass], ["UNKNOWN", ACCEPTANCE_FAILURE.missing]);
+  assert.deepEqual(bracketed.missingCheckIds, [`${id}[a]`]);
+  for (const framework of ["vitest", "jest", "node", "rust", "generic", "fixture"]) {
+    const other = aggregateAcceptanceRun(frameworkRun(framework, [[`${id}[a]`, "PASS"]]), [id]);
+    assert.deepEqual([other.status, other.failureClass], ["UNKNOWN", ACCEPTANCE_FAILURE.missing], framework);
+    assert.deepEqual(other.missingCheckIds, [id], framework);
+  }
+  const prefix = aggregateAcceptanceRun(frameworkRun("pytest", [[`${id}_more[a]`, "PASS"]]), [id]);
+  assert.equal(prefix.failureClass, ACCEPTANCE_FAILURE.missing, "only id[...] merges, not a longer name");
+});

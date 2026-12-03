@@ -109,6 +109,29 @@ test("a failing candidate row names the checks that did not pass", async () => {
   } finally {await rm(f.root, {recursive: true, force: true});}
 });
 
+test("a failing pytest parametrization fails its requested base id instead of an inconsistent UNKNOWN", async () => {
+  const f = await fixture();
+  try {
+    // pytest names each parametrization id[params]; the criteria bind the bare ids behavior and invariant.
+    await writeFile(join(f.root, "tests/check.mjs"), [
+      "import {value} from '../product.mjs';",
+      "const executionId=process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID, phase=process.env.AGENT_OPS_ACCEPTANCE_PHASE;",
+      "const rows=[['behavior[one]',value===1],['behavior[same]',value===1],['invariant[number]',typeof value==='number']];",
+      "const results=rows.map(([checkId,ok])=>({executionId,phase,framework:'pytest',frameworkVersion:'1',checkId,status:ok?'PASS':'FAIL',",
+      "failureClass:ok?'none':'assertion-failed',attempts:1,evidence:['observed '+checkId]}));",
+      "console.log(JSON.stringify({protocolVersion:1,executionId,phase,framework:'pytest',frameworkVersion:'1',results,completed:true,completionEvidence:['complete'],diagnostics:[]}));",
+      "process.exitCode=results.some(r=>r.status==='FAIL')?1:0;"
+    ].join("\n"));
+    await writeFile(join(f.root, "product.mjs"), "export const value = 0;\n");
+    execFileSync("git", ["commit", "-qam", "parametrized test and regression"], {cwd: f.root, stdio: "ignore"});
+    const report = await f.verify();
+    const row = (criterionId: string, phase: string) => report.acceptance?.find(r => r.criterionId === criterionId && r.phase === phase);
+    assert.equal(row("behavior", "candidate")?.status, "FAIL", JSON.stringify(report.acceptance));
+    assert.deepEqual(row("behavior", "candidate")?.failedChecks, ["behavior"]);
+    assert.equal(row("invariant", "candidate")?.status, "PASS");
+  } finally {await rm(f.root, {recursive: true, force: true});}
+});
+
 test("setup failure persists UNKNOWN and never becomes red", async () => {
   const f = await fixture();
   try {

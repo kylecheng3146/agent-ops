@@ -10,7 +10,7 @@ import {sha256} from "../fs/hash.js";
 import {removeTemporary} from "../fs/temporary.js";
 import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
 import {criterionContractHash, executionContractHash} from "../task/contract.js";
-import {aggregateAcceptanceRun, makeAcceptanceCheck, makeAcceptanceRun, type AcceptanceRun, type AcceptanceAggregate, type AcceptancePhase} from "./acceptance-protocol.js";
+import {aggregateAcceptanceRun, mergeParametrizedResults, makeAcceptanceCheck, makeAcceptanceRun, type AcceptanceRun, type AcceptanceAggregate, type AcceptancePhase} from "./acceptance-protocol.js";
 import {collectNodeAcceptance, collectJestAcceptance, collectVitestAcceptance, collectPytestAcceptance, collectRustAcceptance} from "./adapters/index.js";
 import {buildVerificationEvidence, type FileEvidenceStore} from "./evidence.js";
 import {collectChangeSurface, resolveGitCommit, type GitRunner} from "./change-surface.js";
@@ -217,7 +217,8 @@ export async function replayAcceptance(options: AcceptanceReplayOptions): Promis
         aggregate = aggregateAcceptanceRun(run, requested);
         // Process errors never become assertion red, even if stdout claims a result. The exit code is reconciled with the
         // requested checks the runner reported, so a check one criterion binds but the runner never emits cannot void the others.
-        const failed = run.results.some(result => requested.includes(result.checkId) && result.status === "FAIL");
+        // A failing pytest parametrization counts as a failure of the requested base id it merges into.
+        const failed = mergeParametrizedResults(run, requested).results.some(result => requested.includes(result.checkId) && result.status === "FAIL");
         consistent = output.exitCode !== null && output.status !== "UNKNOWN" && (failed ? output.exitCode !== 0 : output.exitCode === 0);
         if (!consistent && aggregate.status !== "UNKNOWN") aggregate = undefined;
         failure = aggregate?.failureClass ?? output.failureClass;
