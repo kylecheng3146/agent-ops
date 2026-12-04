@@ -709,8 +709,10 @@ const documentationChecks = async () => {
     assert.ok(texts[0].includes('12,000') && texts[2].includes('12,000'));
     // 1.4.9: any reviewRoles target, mismatch note, claude pin, strategy dimension, hub-path retrieval.
     assert.ok(texts[0].includes('reviewRoles') && texts[1].includes('reviewRoles'), `${lang} guides allow any reviewRoles target`);
-    assert.ok(texts[1].includes('advisoryTargetMismatch'), `${lang} configuration guide documents the learn list target note`);
-    assert.ok(texts[1].includes('claude-sonnet-5-5'), `${lang} configuration guide documents the claude catalog id pin`);
+    for (const i of [0, 1]) {
+      assert.ok(texts[i].includes('advisoryTargetMismatch'), `${lang} guide ${i} documents the learn list target note`);
+      assert.ok(texts[i].includes('claude-sonnet-5-5'), `${lang} guide ${i} documents the claude catalog id pin`);
+    }
     assert.ok(texts[0].includes('`dimension`') && texts[0].includes('SUITE_INAPPLICABLE'), `${lang} learning guide documents the strategy dimension`);
     assert.ok(texts[0].includes('domain.md'), `${lang} learning guide documents hub-path retrieval`);
     assert.doesNotMatch(texts[0], /There is no background model work|本版沒有背景模型工作/);

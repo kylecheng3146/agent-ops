@@ -25,7 +25,12 @@ agent-ops learn rollback <previously-adopted-version-digest> --reason 'Restore p
 ```
 
 `--target` may select any target configured in `reviewRoles`; it defaults to the
-first independent-review target. For a multi-task receipt select `--task`. `--no-execute` saves NOT_RUN with no model
+first independent-review target, and the run takes its effort from the
+independent-review role when that role lists the target. `agent-ops learn list`
+reports `advisoryTargetMismatch` when the registered experiment target is not an
+independent-review target, since criteria advice never runs on that model. Under
+target `claude` a catalog id such as `claude-sonnet-5-5` counts as a fixed model.
+For a multi-task receipt select `--task`. `--no-execute` saves NOT_RUN with no model
 calls. Only final, sealed, contract-bound delivery receipts are accepted. Normal
 successful tasks need no escape declaration. Collection preserves task, diff,
 verification and both review rounds, redacting strings before model use/storage.

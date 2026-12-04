@@ -23,7 +23,11 @@ agent-ops learn rollback <曾採用的-version-digest> --reason '回復先前經
 ```
 
 `--target` 可選 `reviewRoles` 中任一已設定的 target，預設為第一個
-independent-review target；多任務 receipt 用
+independent-review target；該 role 列有此 target 時，effort 取自
+independent-review role。已註冊的實驗 target 不是 independent-review target 時，
+`agent-ops learn list` 會回報 `advisoryTargetMismatch`，因為 criteria advisory
+不會用到該模型。target 為 `claude` 時，`claude-sonnet-5-5` 這類目錄 id 視為
+固定模型。多任務 receipt 用
 `--task` 指定。`--no-execute` 不呼叫模型，保存 NOT_RUN。來源必須是完成交付、
 由 Git note 綁定且 contract-bound 的 sealed receipt；一般成功任務無須宣告
 escape-of。收集保留任務、diff、verify 與兩輪 review 來源，字串先去除秘密。
