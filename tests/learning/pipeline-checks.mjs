@@ -189,6 +189,11 @@ export const adviceChecks = {
       assert.deepEqual(m.advisoryTargetMismatch(claudeOn('claude-sonnet-5-5')), {experimentTarget: 'claude', advisoryTargets: ['agy']});
       assert.equal(m.advisoryTargetMismatch(configured), null, 'An independent-review target is the advisory target');
       assert.equal(m.advisoryTargetMismatch({...config}), null, 'No registration, no note');
+      // A target listed in several roles takes the independent-review role's effort; otherwise the first listing role's.
+      const twoRoles = {reviewRoles: [{role: 'mechanical', targets: ['claude'], effort: 'low'}, {role: 'independent-review', targets: ['agy', 'claude'], effort: 'high'}]};
+      assert.equal(m.learningRole(twoRoles, 'claude').effort, 'high');
+      assert.equal(m.learningRole({reviewRoles: [twoRoles.reviewRoles[0]]}, 'claude').effort, 'low');
+      assert.equal(m.learningRole(twoRoles, 'codex'), undefined);
       // A strategy naming a dimension needs a probe and a holdout case expecting it (this suite expects only redo).
       const dimensioned = dimension => ({...proposal, strategies: [{...proposal.strategies[0], dimension}]});
       const redo = (await authoredCandidate(m, f, c, history, dimensioned('redo'), 'author-redo')).candidate;

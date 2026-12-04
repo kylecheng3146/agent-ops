@@ -5,7 +5,7 @@ import {readDeliveredReceipt} from "../../../../runtime/src/followup/receipt.js"
 import {calculateConfigHash} from "../../../../runtime/src/config/hash.js";
 import {digest, invalid, object, parseSuite, redactData} from "../../../../runtime/src/learning/data.js";
 import {FileLearningStore} from "../../../../runtime/src/learning/store.js";
-import {advisoryTargetMismatch} from "../../../../runtime/src/learning/setup.js";
+import {advisoryTargetMismatch, learningRole} from "../../../../runtime/src/learning/setup.js";
 import {replayLearningTrial, runLearningTrial, targetLearningCall, type LearningTrial} from "../../../../runtime/src/learning/experiment.js";
 import {registeredRunProofRunner} from "../../../../runtime/src/verify/spawn.js";
 import {followupRepositoryContext} from "../followup-deps.js";
@@ -74,10 +74,9 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
   const suite = parseSuite(JSON.parse(rawSuite));
   const receiptPath = resolve(context.commonDir, "agent-ops", "receipts", basename(args.learningReceipt!));
   const source = await collectLearningSource(context, receiptPath, args.taskId);
-  const roles = context.config.reviewRoles ?? [];
-  const advisory = roles.find(r => r.role === "independent-review");
+  const advisory = context.config.reviewRoles?.find(r => r.role === "independent-review");
   const target = args.learningTarget ?? advisory?.targets[0];
-  const role = target === undefined ? undefined : roles.find(r => r.targets.includes(target));
+  const role = target === undefined ? undefined : learningRole(context.config, target);
   if (target === undefined || role === undefined) invalid("Select a target configured in reviewRoles.");
   const settings = {target, model: args.learningModel!, effort: role.effort ?? "high"};
   const configHash = calculateConfigHash(context.config);

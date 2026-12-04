@@ -57,6 +57,9 @@ test("paired learning replays, reserves independent tasks, revalidates compositi
   await fixture(async (store, root) => {
     const authoring: string[] = [], result = await trial(store, fixtureCall({leakCheck: authoring}));
     assert.equal(result.trial.status, "PASS"); assert.ok(result.adopted); assert.equal(result.trial.calls.length, 8);
+    const composeSchema = result.trial.calls.find(c => c.stage === "compose")!.schema as any;
+    assert.deepEqual(composeSchema.properties.strategies.items.properties.dimension.enum,
+      ["initialState", "redo", "timeBoundary", "identitySwitch", "concurrency"], "Composition can keep a strategy dimension");
     assert.equal(authoring.length, 2); assert.equal(result.trial.evaluations.length, 6);
     assert.deepEqual(replayLearningTrial(result.trial), {status: "PASS", reason: "HELDOUT_IMPROVEMENT"});
     const fresh = new FileLearningStore(root), loaded = await matchingExperiences(root, ["src/queue/send.ts"]);

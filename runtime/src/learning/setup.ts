@@ -1,4 +1,4 @@
-import type {AgentOpsConfig, LearningConfig} from "../contracts.js";
+import type {AgentOpsConfig, LearningConfig, ReviewRoleConfig, ReviewTargetId} from "../contracts.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {casePaths, digest, exact, object, parseProposal, parseSuite, redactData, text, type LearningSuite} from "./data.js";
 import {candidateAuthorSnapshot, validateHistoricalAdvice, type CandidateRecord} from "./history.js";
@@ -24,6 +24,12 @@ export function advisoryTargetMismatch(config: AgentOpsConfig): {experimentTarge
   if (typeof target !== "string") return null;
   const advisoryTargets = config.reviewRoles?.find(r => r.role === "independent-review")?.targets ?? [];
   return advisoryTargets.includes(target) ? null : {experimentTarget: target, advisoryTargets: [...advisoryTargets]};
+}
+/** The role whose effort a learning run on target uses: independent-review when it lists the target, else the first role listing it. */
+export function learningRole(config: AgentOpsConfig, target: string): ReviewRoleConfig | undefined {
+  const roles = config.reviewRoles ?? [];
+  return roles.find(r => r.role === "independent-review" && r.targets.includes(target as ReviewTargetId)) ??
+    roles.find(r => r.targets.includes(target as ReviewTargetId));
 }
 /** Reads only committed inputs. Trust/policy must also be checked by the launch/adoption controller. No model calls. */
 export async function resolveLearningSetup(options: LearningSource & {config: AgentOpsConfig; candidate: CandidateRecord}): Promise<LearningSetup> {

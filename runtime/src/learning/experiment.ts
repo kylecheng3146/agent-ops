@@ -28,7 +28,8 @@ export interface LearningTrial {
   evaluations: Evaluation[]; status: "PASS" | "RETAIN_BASELINE" | "NOT_RUN"; reason: string;
 }
 const strategySchema = {type: "object", additionalProperties: false, required: ["id", "paths", "cue", "check"],
-  properties: {id: {type: "string"}, paths: {type: "array", items: {type: "string"}}, cue: {type: "string"}, check: {type: "string"}}};
+  properties: {id: {type: "string"}, paths: {type: "array", items: {type: "string"}}, cue: {type: "string"}, check: {type: "string"},
+    dimension: {type: "string", enum: [...SCENARIO_DIMENSIONS]}}};
 const proposalSchema = {type: "object", additionalProperties: false, required: ["strategies", "expectedImprovement", "failureCondition"],
   properties: {strategies: {type: "array", items: strategySchema}, expectedImprovement: {type: "string"}, failureCondition: {type: "string"}}};
 const proposalsSchema = {type: "object", additionalProperties: false, required: ["candidates"],
