@@ -11,14 +11,17 @@ All notable changes to the project are documented here.
   missing-check result says which ids went missing.
 - A pytest check bound by its base id (`file::test`) is judged from its
   parametrized results (`file::test[...]`) when no exact result exists: any
-  FAIL fails, all PASS passes, anything else is UNKNOWN. Exact results win and
+  UNKNOWN, retried or non-assertion case keeps the id UNKNOWN or infra-failed;
+  otherwise any assertion FAIL fails and all PASS passes. Exact results win and
   other frameworks still match exactly.
 - Learning experiments may run on any target configured in `reviewRoles`, not
   only the independent-review one; `agent-ops learn list` reports
   `advisoryTargetMismatch` when they differ. Under target `claude` a catalog id
   such as `claude-sonnet-5-5` counts as a fixed model. A strategy may name the
-  one scenario `dimension` it targets; it then needs a probe and a holdout case
-  expecting that dimension, otherwise it waits `SUITE_INAPPLICABLE`. The
+  one scenario `dimension` it targets, which composition can keep; it then needs
+  a probe and a holdout case expecting that dimension, otherwise it waits
+  `SUITE_INAPPLICABLE`. A manual `learn run` takes its effort from the
+  independent-review role when that role lists the target. The
   proposal parser is part of the evaluator identity, so `agent-ops learn
   replay` of a trial stored before 1.4.9 reports `EVALUATOR_CHANGED`, and a
   candidate that already ran is evaluated once more under the new evaluator,
