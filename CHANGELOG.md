@@ -18,7 +18,11 @@ All notable changes to the project are documented here.
   `advisoryTargetMismatch` when they differ. Under target `claude` a catalog id
   such as `claude-sonnet-5-5` counts as a fixed model. A strategy may name the
   one scenario `dimension` it targets; it then needs a probe and a holdout case
-  expecting that dimension, otherwise it waits `SUITE_INAPPLICABLE`.
+  expecting that dimension, otherwise it waits `SUITE_INAPPLICABLE`. The
+  proposal parser is part of the evaluator identity, so `agent-ops learn
+  replay` of a trial stored before 1.4.9 reports `EVALUATOR_CHANGED`, and a
+  candidate that already ran is evaluated once more under the new evaluator,
+  within the usual daily quota.
 - Criteria advisory history ignores hub paths: with at least eight stored
   cases, a path present in a quarter of them (such as `domain.md`) no longer
   matches on its own. Matches rank by overlapping non-hub paths, then newest

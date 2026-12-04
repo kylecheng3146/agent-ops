@@ -713,6 +713,7 @@ const documentationChecks = async () => {
   const changelog = await readFile(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');
   // ponytail: whole-file match so the check survives the entry moving from Unreleased to a release heading.
   assert.ok(changelog.includes('gpt-6.2-sol') && changelog.includes('900 s'), 'CHANGELOG records the Codex catalog id pin and the 900 s learning call deadline');
+  assert.ok(changelog.includes('EVALUATOR_CHANGED'), 'CHANGELOG records that an evaluator change voids replay of older trials');
 };
 
 export const pipelineChecks = {
