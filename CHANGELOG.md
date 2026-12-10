@@ -4,6 +4,16 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.4.10] - 2026-12-10
+
+- A review finding whose severity and blocking disagree no longer turns the
+  whole review into NOT_RUN `unparseable-output`. The validator normalizes it
+  toward blocking: critical + blocking false becomes blocking true, and minor +
+  blocking true becomes important + blocking true. Each change is recorded in
+  the report's new runtime-owned `warnings` array and in review progress. A
+  malformed finding (missing field, unknown severity, pre-existing + blocking)
+  is still rejected. Both reviewer prompts now state the allowed combinations.
+
 ## [1.4.9] - 2026-12-03
 
 - An UNKNOWN QA replay now keeps the check ids it expected but did not see,

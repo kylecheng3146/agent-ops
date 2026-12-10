@@ -109,7 +109,7 @@ PASS MUST 交給第二個規劃的 target 嘗試反駁，且反駁成立時 MUST
 
 - Trigger: reviewer 在審查閱讀過程中碰到缺陷。
 - Action: 只有當缺陷在 base 以相同形式存在，且本次變更沒有引入、暴露、加劇或依賴它時，才標為 pre-existing。只回報正常閱讀路徑上碰到的缺陷；不主動搜尋舊問題。
-- Evidence: report validator 拒絕任何 severity（包含 critical）的 pre-existing finding 帶 `blocking: true`。沒有 `origin` 的 finding 視為 introduced，沿用原本的 severity 規則，因此既有 report 仍然有效。已交付 PASS 的 nonblocking finding 照舊進入 followup。
+- Evidence: report validator 拒絕任何 severity（包含 critical）的 pre-existing finding 帶 `blocking: true`。沒有 `origin` 的 finding 視為 introduced，沿用原本的 severity 規則（critical 必須 blocking、minor 不可 blocking、important 皆可），因此既有 report 仍然有效。違反規則的 introduced finding 會往 blocking 方向正規化而非整份拒絕：critical 改為 blocking，minor + blocking 改為 important + blocking，每次更動記在 report 由 runtime 寫入的 `warnings`。已交付 PASS 的 nonblocking finding 照舊進入 followup。
 - Positive: `未改動 helper 裡的 critical injection 標為 pre-existing、nonblocking，並收進 followup。`
 - Negative: `未改動檔案中的 caller 因本次變更而壞掉，卻因為那幾行沒被修改就標為 pre-existing。`
 

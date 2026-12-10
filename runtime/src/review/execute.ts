@@ -1090,6 +1090,9 @@ async function attemptTarget(
         ...(lostTurn ? { transient: true } : {})
       };
     }
+    if (parsed.value.warnings !== undefined) {
+      options.onProgress?.(`${target}: normalized ${parsed.value.warnings.length} finding(s): ${parsed.value.warnings.join(" ")}`);
+    }
     return {
       kind: "verdict",
       report: parsed.value,

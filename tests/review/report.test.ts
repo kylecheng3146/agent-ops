@@ -6,6 +6,8 @@ import {
   validateReviewReport
 } from "../../runtime/src/review/report.js";
 import { validateFollowupFinding } from "../../runtime/src/followup/store.js";
+import { redactReviewReport } from "../../runtime/src/review/runner.js";
+import type { ReviewFinding } from "../../runtime/src/review/report.js";
 import { reportFor } from "./report-fixture.js";
 
 const criteria = [{ id: "tests" }];
@@ -32,18 +34,58 @@ test("rejects duplicate criteria, unlinked failures, and invalid finding severit
   unlinked.findings = [];
   assert.equal(validateReviewReport(unlinked, ["tests"]).ok, false);
 
-  const critical = reportFor(criteria) as unknown as Record<string, unknown>;
-  critical.findings = [{
-    severity: "critical",
-    blocking: false,
-    title: "Critical.",
-    details: "Critical issue.",
+  const unknownSeverity = reportFor(criteria) as unknown as Record<string, unknown>;
+  unknownSeverity.findings = [{
+    severity: "blocker",
+    blocking: true,
+    title: "Unknown.",
+    details: "Unknown severity.",
     locations: [],
     evidence: ["source"],
     recommendation: "Fix.",
     criterionIds: []
   }];
-  assert.equal(validateReviewReport(critical, ["tests"]).ok, false);
+  const rejected = validateReviewReport(unknownSeverity, ["tests"]);
+  assert.equal(!rejected.ok && rejected.errors[0]!.code, "INVALID_FINDING", "unknown severity is still malformed");
+});
+
+test("conflicting severity/blocking is normalized toward blocking with a warning, keeping every other finding", () => {
+  const minorBlocking = {
+    severity: "minor", blocking: true, title: "Small but blocking.", details: "Fails the criterion.", locations: [],
+    evidence: ["source"], recommendation: "Fix.", criterionIds: ["tests"]
+  };
+  const criticalNonBlocking = {
+    severity: "critical", blocking: false, title: "Critical.", details: "Critical issue.", locations: [],
+    evidence: ["source"], recommendation: "Fix.", criterionIds: []
+  };
+  const valid = {
+    severity: "minor", blocking: false, title: "Nit.", details: "Style.", locations: [],
+    evidence: ["source"], recommendation: "Tidy.", criterionIds: []
+  };
+  const report = { ...reportFor(criteria, "FAIL"), findings: [minorBlocking, criticalNonBlocking, valid] };
+  const checked = validateReviewReport(report, ["tests"]);
+  assert.equal(checked.ok, true, "one mislabeled finding no longer discards the review");
+  if (!checked.ok) return;
+  assert.deepEqual(checked.value.findings.map(({ severity, blocking }) => ({ severity, blocking })), [
+    { severity: "important", blocking: true },
+    { severity: "critical", blocking: true },
+    { severity: "minor", blocking: false }
+  ]);
+  assert.deepEqual(checked.value.findings.map(({ title }) => title), ["Small but blocking.", "Critical.", "Nit."]);
+  assert.deepEqual(checked.value.warnings, [
+    "$.findings[0]: severity minor with blocking true; recorded as severity important (minor never blocks).",
+    "$.findings[1]: severity critical with blocking false; recorded as blocking true (critical always blocks)."
+  ]);
+  assert.equal(reviewReportStatus(checked.value), "FAIL");
+
+  const again = validateReviewReport(checked.value, ["tests"]);
+  assert.deepEqual(again.ok && again.value, checked.value, "re-validating a stored report is idempotent");
+  assert.equal("warnings" in (validateReviewReport(reportFor(criteria), ["tests"]) as { value: object }).value, false,
+    "a consistent report carries no warnings field");
+  assert.equal(validateReviewReport({ ...reportFor(criteria), warnings: [""] }, ["tests"]).ok, false);
+  assert.deepEqual(redactReviewReport(checked.value).warnings, checked.value.warnings, "persisted reports keep the warning");
+  assert.equal(validateFollowupFinding(criticalNonBlocking as ReviewFinding), false,
+    "a stored followup finding is not normalized, so a conflict there stays invalid");
 });
 
 test("finding origin: pre-existing is never blocking, absent keeps the old rules", () => {
@@ -66,8 +108,10 @@ test("finding origin: pre-existing is never blocking, absent keeps the old rules
   const unknown = withFinding({ origin: "legacy" });
   assert.equal(!unknown.ok && unknown.errors[0]!.code, "INVALID_FINDING");
 
-  assert.equal(withFinding({ origin: "introduced" }).ok, false, "introduced critical must block");
-  assert.equal(withFinding({}).ok, false, "absent origin keeps critical=>blocking");
+  for (const introduced of [withFinding({ origin: "introduced" }), withFinding({})]) {
+    assert.equal(introduced.ok && introduced.value.findings[0]!.blocking, true, "introduced critical is normalized to blocking");
+    assert.equal(introduced.ok && introduced.value.warnings?.length, 1);
+  }
   const legacy = withFinding({ blocking: true });
   assert.equal(legacy.ok, true);
   assert.equal(legacy.ok && "origin" in legacy.value.findings[0]!, false, "absent origin stays absent");

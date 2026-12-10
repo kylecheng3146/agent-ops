@@ -448,6 +448,15 @@ test("both prompts ask for every blocking defect in one reply", () => {
   assert.doesNotMatch(adversarial, /look for a blocking defect/);
 });
 
+test("both prompts state the severity/blocking rule the validator normalizes", () => {
+  for (const prompt of [buildReviewPrompt(invocation), buildAdversarialPrompt(invocation, reportFor(invocation.packet.criteria))]) {
+    assert.ok(prompt.includes("severity 'critical' requires blocking true, severity 'minor' requires blocking false, " +
+      "and severity 'important' may be blocking true or false"));
+    assert.ok(prompt.includes("never 'minor' with blocking true"));
+    assert.ok(prompt.includes("A pre-existing finding is blocking false at any severity."));
+  }
+});
+
 test("both prompts route pre-existing defects to followup without surveying, and the schema allows origin", async () => {
   for (const prompt of [buildReviewPrompt(invocation), buildAdversarialPrompt(invocation, reportFor(invocation.packet.criteria))]) {
     assert.match(prompt, /pre-existing when it is present identically at the base and this change did not introduce, expose, worsen or depend on it/);

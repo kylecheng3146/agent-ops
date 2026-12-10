@@ -32,6 +32,11 @@ export interface ReviewReport {
   readonly residualRisks: readonly string[];
   readonly changedFilesInspected: readonly string[];
   readonly supportingFilesInspected: readonly string[];
+  /**
+   * Runtime-owned notes, absent when there are none: today, a finding whose
+   * severity and blocking disagreed and was normalized instead of rejected.
+   */
+  readonly warnings?: readonly string[];
 }
 
 export interface ReviewValidationError {
@@ -135,10 +140,37 @@ function location(
   return line === undefined ? { path: value.path } : { path: value.path, line };
 }
 
+/**
+ * Severity and blocking must agree on an introduced finding: critical always
+ * blocks, minor never does, important may do either. A reviewer that breaks
+ * this is normalized, never rejected, so one mislabeled finding does not throw
+ * away the whole review. A conflict resolves toward blocking (fail closed):
+ * critical + blocking false becomes blocking true, and minor + blocking true
+ * becomes important + blocking true. Keeping blocking on the minor case also
+ * keeps it linked to the FAIL criterion it may be the only blocker for.
+ */
+function normalizedSeverity(
+  severity: ReviewFinding["severity"],
+  blocking: boolean,
+  path: string,
+  warnings: string[]
+): Pick<ReviewFinding, "severity" | "blocking"> {
+  if (severity === "critical" && !blocking) {
+    warnings.push(`${path}: severity critical with blocking false; recorded as blocking true (critical always blocks).`);
+    return { severity, blocking: true };
+  }
+  if (severity === "minor" && blocking) {
+    warnings.push(`${path}: severity minor with blocking true; recorded as severity important (minor never blocks).`);
+    return { severity: "important", blocking };
+  }
+  return { severity, blocking };
+}
+
 function finding(
   value: unknown,
   path: string,
-  errors: ReviewValidationError[]
+  errors: ReviewValidationError[],
+  warnings: string[]
 ): ReviewFinding | undefined {
   if (!isRecord(value) || !exactFields(value, [
     "severity", "blocking", "title", "details", "locations", "evidence", "recommendation", "criterionIds",
@@ -152,9 +184,7 @@ function finding(
     !textArray(value.evidence) || value.evidence.length === 0 || !isText(value.recommendation) ||
     !textArray(value.criterionIds) || new Set(value.criterionIds).size !== value.criterionIds.length ||
     (value.origin !== undefined && value.origin !== "introduced" && value.origin !== "pre-existing") ||
-    (value.origin === "pre-existing" ? value.blocking !== false :
-      (value.severity === "critical" && value.blocking !== true) ||
-      (value.severity === "minor" && value.blocking !== false))) {
+    (value.origin === "pre-existing" && value.blocking !== false)) {
     invalid(errors, path, "INVALID_FINDING", "Finding is invalid.");
     return undefined;
   }
@@ -163,8 +193,9 @@ function finding(
     return undefined;
   }
   return {
-    severity: value.severity,
-    blocking: value.blocking,
+    ...(value.origin === "pre-existing"
+      ? { severity: value.severity, blocking: value.blocking }
+      : normalizedSeverity(value.severity, value.blocking, path, warnings)),
     title: value.title,
     details: value.details,
     locations: locations as ReviewFindingLocation[],
@@ -182,11 +213,12 @@ export function validateReviewReport(
 ): ReviewReportValidation {
   const errors: ReviewValidationError[] = [];
   if (!isRecord(value) || !exactFields(value, [
-    "summary", "results", "findings", "residualRisks", "changedFilesInspected", "supportingFilesInspected"
+    "summary", "results", "findings", "residualRisks", "changedFilesInspected", "supportingFilesInspected",
+    ...("warnings" in value ? ["warnings"] : [])
   ], "$", errors)) {
     return { ok: false, errors };
   }
-  if (!isText(value.summary) || !Array.isArray(value.results) || value.results.length !== requestedCriterionIds.length ||
+  if ((value.warnings !== undefined && !textArray(value.warnings)) || !isText(value.summary) || !Array.isArray(value.results) || value.results.length !== requestedCriterionIds.length ||
     !Array.isArray(value.findings) || value.findings.length > MAX_ARRAY || !textArray(value.residualRisks) ||
     !Array.isArray(value.changedFilesInspected) || !Array.isArray(value.supportingFilesInspected) ||
     !value.changedFilesInspected.every(safePath) || !value.supportingFilesInspected.every(safePath) ||
@@ -196,7 +228,8 @@ export function validateReviewReport(
     return { ok: false, errors };
   }
   const results = value.results.map((item, index) => reportCriterion(item, `$.results[${index}]`, errors));
-  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors));
+  const notes: string[] = [];
+  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors, notes));
   if (results.some((item) => item === undefined) || findings.some((item) => item === undefined)) {
     return { ok: false, errors };
   }
@@ -248,6 +281,8 @@ export function validateReviewReport(
   if (errors.length > 0) {
     return { ok: false, errors };
   }
+  // Re-validating a stored report finds nothing new to normalize, so this is idempotent.
+  const warnings = [...new Set([...(value.warnings as string[] | undefined ?? []), ...notes])].slice(0, MAX_ARRAY);
   return {
     ok: true,
     value: {
@@ -256,7 +291,8 @@ export function validateReviewReport(
       findings: findings as ReviewFinding[],
       residualRisks: [...value.residualRisks],
       changedFilesInspected: [...value.changedFilesInspected],
-      supportingFilesInspected: [...value.supportingFilesInspected]
+      supportingFilesInspected: [...value.supportingFilesInspected],
+      ...(warnings.length === 0 ? {} : { warnings })
     }
   };
 }

@@ -261,6 +261,11 @@ const CONTRACT_INSTRUCTIONS = [
     "search for them. Give each one origin 'pre-existing' and blocking false, " +
     "whatever its severity: it goes to followup, not to this change. Every " +
     "other finding has origin 'introduced'.",
+  "Severity and blocking must agree: severity 'critical' requires blocking " +
+    "true, severity 'minor' requires blocking false, and severity 'important' " +
+    "may be blocking true or false. A defect that must block but is not " +
+    "critical is 'important' with blocking true; never 'minor' with blocking " +
+    "true. A pre-existing finding is blocking false at any severity.",
   "Every FAIL criterion must have at least one blocking finding whose " +
     "criterionIds includes it. Blocking findings may reference only FAIL " +
     "criteria.",
@@ -577,7 +582,8 @@ export function redactReviewReport(report: ReviewReport): ReviewReport {
     })),
     residualRisks: report.residualRisks.map((value) => safeTaskText(redactSecrets(value))),
     changedFilesInspected: report.changedFilesInspected.map((value) => safeTaskText(redactSecrets(value))),
-    supportingFilesInspected: report.supportingFilesInspected.map((value) => safeTaskText(redactSecrets(value)))
+    supportingFilesInspected: report.supportingFilesInspected.map((value) => safeTaskText(redactSecrets(value))),
+    ...(report.warnings === undefined ? {} : { warnings: report.warnings.map((value) => safeTaskText(redactSecrets(value))) })
   };
 }
 

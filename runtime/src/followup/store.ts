@@ -78,13 +78,16 @@ function text(value: unknown): value is string {
 
 /** Reuse ordinary finding validation, including safe locations and nonempty evidence. */
 export function validateFollowupFinding(finding: ReviewFinding): boolean {
-  return finding !== null && typeof finding === "object" && finding.blocking === false &&
-    Array.isArray(finding.criterionIds) && Array.isArray(finding.locations) && validateReviewReport({
-      summary: "Explicit followup clarification", results: finding.criterionIds.map(criterionId =>
-        ({ criterionId, status: "PASS", summary: "Clarified", evidence: ["Explicit user clarification"] })),
-      findings: [finding], residualRisks: [], changedFilesInspected: [],
-      supportingFilesInspected: [...new Set(finding.locations.map(location => location?.path))]
-    }, finding.criterionIds).ok;
+  if (finding === null || typeof finding !== "object" || finding.blocking !== false ||
+    !Array.isArray(finding.criterionIds) || !Array.isArray(finding.locations)) return false;
+  // A stored finding is taken as is, so one the review validator would have to normalize is still invalid here.
+  const checked = validateReviewReport({
+    summary: "Explicit followup clarification", results: finding.criterionIds.map(criterionId =>
+      ({ criterionId, status: "PASS", summary: "Clarified", evidence: ["Explicit user clarification"] })),
+    findings: [finding], residualRisks: [], changedFilesInspected: [],
+    supportingFilesInspected: [...new Set(finding.locations.map(location => location?.path))]
+  }, finding.criterionIds);
+  return checked.ok && checked.value.warnings === undefined;
 }
 
 function checked(value: unknown): FollowupLedger {
