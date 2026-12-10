@@ -170,7 +170,8 @@ function finding(
   value: unknown,
   path: string,
   errors: ReviewValidationError[],
-  warnings: string[]
+  /** Undefined = strict: a severity/blocking conflict is rejected, as for every stored report. */
+  warnings: string[] | undefined
 ): ReviewFinding | undefined {
   if (!isRecord(value) || !exactFields(value, [
     "severity", "blocking", "title", "details", "locations", "evidence", "recommendation", "criterionIds",
@@ -184,7 +185,9 @@ function finding(
     !textArray(value.evidence) || value.evidence.length === 0 || !isText(value.recommendation) ||
     !textArray(value.criterionIds) || new Set(value.criterionIds).size !== value.criterionIds.length ||
     (value.origin !== undefined && value.origin !== "introduced" && value.origin !== "pre-existing") ||
-    (value.origin === "pre-existing" && value.blocking !== false)) {
+    (value.origin === "pre-existing" ? value.blocking !== false : warnings === undefined &&
+      ((value.severity === "critical" && value.blocking !== true) ||
+        (value.severity === "minor" && value.blocking !== false)))) {
     invalid(errors, path, "INVALID_FINDING", "Finding is invalid.");
     return undefined;
   }
@@ -193,7 +196,7 @@ function finding(
     return undefined;
   }
   return {
-    ...(value.origin === "pre-existing"
+    ...(value.origin === "pre-existing" || warnings === undefined
       ? { severity: value.severity, blocking: value.blocking }
       : normalizedSeverity(value.severity, value.blocking, path, warnings)),
     title: value.title,
@@ -206,10 +209,17 @@ function finding(
   };
 }
 
+/**
+ * Strict by default: stored, sealed and checkpointed reports are validated as
+ * written, so a caller that reads the raw object never disagrees with this
+ * verdict. Only a fresh reviewer answer passes `normalize: true`, which turns
+ * a severity/blocking conflict into a recorded warning (see normalizedSeverity).
+ */
 export function validateReviewReport(
   value: unknown,
   requestedCriterionIds: readonly string[],
-  changedFiles?: readonly string[]
+  changedFiles?: readonly string[],
+  options: { readonly normalize?: boolean } = {}
 ): ReviewReportValidation {
   const errors: ReviewValidationError[] = [];
   if (!isRecord(value) || !exactFields(value, [
@@ -228,7 +238,7 @@ export function validateReviewReport(
     return { ok: false, errors };
   }
   const results = value.results.map((item, index) => reportCriterion(item, `$.results[${index}]`, errors));
-  const notes: string[] = [];
+  const notes: string[] | undefined = options.normalize === true ? [] : undefined;
   const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors, notes));
   if (results.some((item) => item === undefined) || findings.some((item) => item === undefined)) {
     return { ok: false, errors };
@@ -282,7 +292,7 @@ export function validateReviewReport(
     return { ok: false, errors };
   }
   // Re-validating a stored report finds nothing new to normalize, so this is idempotent.
-  const warnings = [...new Set([...(value.warnings as string[] | undefined ?? []), ...notes])].slice(0, MAX_ARRAY);
+  const warnings = [...new Set([...(value.warnings as string[] | undefined ?? []), ...(notes ?? [])])].slice(0, MAX_ARRAY);
   return {
     ok: true,
     value: {

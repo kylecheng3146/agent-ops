@@ -12,7 +12,9 @@ All notable changes to the project are documented here.
   blocking true becomes important + blocking true. Each change is recorded in
   the report's new runtime-owned `warnings` array and in review progress. A
   malformed finding (missing field, unknown severity, pre-existing + blocking)
-  is still rejected. Both reviewer prompts now state the allowed combinations.
+  is still rejected. Only a fresh reviewer answer is normalized; stored,
+  sealed and checkpointed reports are still validated strictly. Both reviewer
+  prompts now state the allowed combinations.
 
 ## [1.4.9] - 2026-12-03
 

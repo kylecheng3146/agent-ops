@@ -63,8 +63,10 @@ test("conflicting severity/blocking is normalized toward blocking with a warning
     evidence: ["source"], recommendation: "Tidy.", criterionIds: []
   };
   const report = { ...reportFor(criteria, "FAIL"), findings: [minorBlocking, criticalNonBlocking, valid] };
-  const checked = validateReviewReport(report, ["tests"]);
-  assert.equal(checked.ok, true, "one mislabeled finding no longer discards the review");
+  const strict = validateReviewReport(report, ["tests"]);
+  assert.equal(!strict.ok && strict.errors[0]!.code, "INVALID_FINDING", "stored reports stay strict by default");
+  const checked = validateReviewReport(report, ["tests"], undefined, { normalize: true });
+  assert.equal(checked.ok, true, "one mislabeled finding no longer discards a fresh review");
   if (!checked.ok) return;
   assert.deepEqual(checked.value.findings.map(({ severity, blocking }) => ({ severity, blocking })), [
     { severity: "important", blocking: true },
@@ -89,13 +91,13 @@ test("conflicting severity/blocking is normalized toward blocking with a warning
 });
 
 test("finding origin: pre-existing is never blocking, absent keeps the old rules", () => {
-  const withFinding = (finding: Record<string, unknown>) => {
+  const withFinding = (finding: Record<string, unknown>, normalize = false) => {
     const report = reportFor(criteria) as unknown as Record<string, unknown>;
     report.findings = [{
       severity: "critical", blocking: false, title: "Old bug.", details: "Present at base.", locations: [],
       evidence: ["source"], recommendation: "Fix later.", criterionIds: [], ...finding
     }];
-    return validateReviewReport(report, ["tests"]);
+    return validateReviewReport(report, ["tests"], undefined, { normalize });
   };
   const preExisting = withFinding({ origin: "pre-existing" });
   assert.equal(preExisting.ok, true, "critical pre-existing may be non-blocking");
@@ -108,7 +110,10 @@ test("finding origin: pre-existing is never blocking, absent keeps the old rules
   const unknown = withFinding({ origin: "legacy" });
   assert.equal(!unknown.ok && unknown.errors[0]!.code, "INVALID_FINDING");
 
-  for (const introduced of [withFinding({ origin: "introduced" }), withFinding({})]) {
+  assert.equal(withFinding({ origin: "introduced" }).ok, false, "introduced critical must block");
+  assert.equal(withFinding({}).ok, false, "absent origin keeps critical=>blocking");
+  assert.equal(withFinding({ origin: "pre-existing", blocking: true }, true).ok, false, "normalize never makes pre-existing block");
+  for (const introduced of [withFinding({ origin: "introduced" }, true), withFinding({}, true)]) {
     assert.equal(introduced.ok && introduced.value.findings[0]!.blocking, true, "introduced critical is normalized to blocking");
     assert.equal(introduced.ok && introduced.value.warnings?.length, 1);
   }

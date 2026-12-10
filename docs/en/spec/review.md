@@ -135,9 +135,9 @@ followup ledger.
 - Evidence: The report validator rejects a pre-existing finding with
   `blocking: true` at any severity, including critical. A finding without
   `origin` means introduced and keeps the old severity rules (critical blocks,
-  minor does not, important may do either), so stored reports stay valid. An
-  introduced finding that breaks those rules is normalized toward blocking, not
-  rejected: critical becomes blocking, minor + blocking becomes important +
+  minor does not, important may do either), so stored reports stay valid. In a fresh
+  reviewer answer, an introduced finding that breaks those rules is normalized
+  toward blocking, not rejected (stored reports stay strict): critical becomes blocking, minor + blocking becomes important +
   blocking, and the report's runtime-owned `warnings` records each change.
   Nonblocking findings of a delivered PASS reach followup as before.
 - Positive: `A critical injection in an untouched helper is reported as pre-existing, nonblocking, and collected into followup.`
