@@ -1062,6 +1062,7 @@ async function attemptTarget(
                 );
             if (checked?.ok) {
               recovered = checked.value;
+              logNormalized(options, target, checked.notes);
             }
           }
         }
@@ -1090,6 +1091,7 @@ async function attemptTarget(
         ...(lostTurn ? { transient: true } : {})
       };
     }
+    logNormalized(options, target, parsed.notes);
     return {
       kind: "verdict",
       report: parsed.value,
@@ -1098,6 +1100,16 @@ async function attemptTarget(
     };
   } finally {
     await removeTemporary(attemptDirectory);
+  }
+}
+
+function logNormalized(
+  options: { readonly onProgress?: (message: string) => void },
+  target: string,
+  notes: readonly string[]
+): void {
+  if (notes.length > 0) {
+    options.onProgress?.(`${target}: normalized ${notes.length} finding(s): ${notes.join(" ")}`);
   }
 }
 
