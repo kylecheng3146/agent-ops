@@ -1110,8 +1110,8 @@ function logNormalized(
   target: string,
   notes: readonly string[]
 ): void {
-  if (notes.length > 0) {
-    options.onProgress?.(`${target}: normalized ${notes.length} finding(s): ${notes.join(" ")}`);
+  for (const note of notes) {
+    options.onProgress?.(`${target}: normalized finding ${note}`);
   }
 }
 
