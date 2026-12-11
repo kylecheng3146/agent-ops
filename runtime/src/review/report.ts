@@ -41,7 +41,8 @@ export interface ReviewValidationError {
 }
 
 export type ReviewReportValidation =
-  | { readonly ok: true; readonly value: ReviewReport }
+  /** `notes` names each finding whose severity/blocking conflict was normalized. */
+  | { readonly ok: true; readonly value: ReviewReport; readonly notes: readonly string[] }
   | { readonly ok: false; readonly errors: readonly ReviewValidationError[] };
 
 const MAX_ERRORS = 20;
@@ -138,7 +139,11 @@ function location(
 function finding(
   value: unknown,
   path: string,
-  errors: ReviewValidationError[]
+  errors: ReviewValidationError[],
+  failed: ReadonlySet<string>,
+  passed: ReadonlySet<string>,
+  /** Undefined = strict, for stored reports: a severity/blocking conflict is rejected. */
+  notes: string[] | undefined
 ): ReviewFinding | undefined {
   if (!isRecord(value) || !exactFields(value, [
     "severity", "blocking", "title", "details", "locations", "evidence", "recommendation", "criterionIds",
@@ -152,9 +157,8 @@ function finding(
     !textArray(value.evidence) || value.evidence.length === 0 || !isText(value.recommendation) ||
     !textArray(value.criterionIds) || new Set(value.criterionIds).size !== value.criterionIds.length ||
     (value.origin !== undefined && value.origin !== "introduced" && value.origin !== "pre-existing") ||
-    (value.origin === "pre-existing" ? value.blocking !== false :
-      (value.severity === "critical" && value.blocking !== true) ||
-      (value.severity === "minor" && value.blocking !== false))) {
+    (value.origin === "pre-existing" ? value.blocking !== false : notes === undefined &&
+      ((value.severity === "critical" && !value.blocking) || (value.severity === "minor" && value.blocking)))) {
     invalid(errors, path, "INVALID_FINDING", "Finding is invalid.");
     return undefined;
   }
@@ -162,23 +166,56 @@ function finding(
   if (locations.some((item) => item === undefined)) {
     return undefined;
   }
+  // Critical always blocks and minor never does. A fresh reviewer answer that
+  // mislabels one finding is normalized, not rejected, so the rest survives.
+  let severity: ReviewFinding["severity"] = value.severity;
+  let blocking = value.blocking;
+  let criterionIds: readonly string[] = value.criterionIds;
+  // A blocking finding may link only FAIL criteria: a normalized blocker drops
+  // its PASS links instead of tripping that rule and losing the review.
+  const dropPassLinks = (): string => {
+    const kept = criterionIds.filter((id) => !passed.has(id));
+    const note = kept.length === criterionIds.length ? "" : `; dropped PASS criteria ${criterionIds.filter((id) => passed.has(id)).join(", ")}`;
+    criterionIds = kept;
+    return note;
+  };
+  if (notes === undefined || value.origin === "pre-existing") {
+    // Strict, or never blocks at any severity: checked above.
+  } else if (severity === "critical" && !blocking) {
+    blocking = true;
+    notes.push(`${path}: critical with blocking false recorded as blocking true${dropPassLinks()}.`);
+  } else if (severity === "minor" && blocking) {
+    // The FAIL result is the reviewer's verdict: keep a blocker it may need.
+    if (criterionIds.some((id) => failed.has(id))) {
+      severity = "important";
+      notes.push(`${path}: minor with blocking true on a FAIL criterion recorded as important${dropPassLinks()}.`);
+    } else {
+      blocking = false;
+      notes.push(`${path}: minor with blocking true recorded as blocking false.`);
+    }
+  }
   return {
-    severity: value.severity,
-    blocking: value.blocking,
+    severity,
+    blocking,
     title: value.title,
     details: value.details,
     locations: locations as ReviewFindingLocation[],
     evidence: [...value.evidence],
     recommendation: value.recommendation,
-    criterionIds: [...value.criterionIds],
+    criterionIds: [...criterionIds],
     ...(value.origin === undefined ? {} : { origin: value.origin as NonNullable<ReviewFinding["origin"]> })
   };
 }
 
+/**
+ * Strict by default, so a stored, sealed or followup report is checked as
+ * written. Only a fresh reviewer answer passes `normalize: true`.
+ */
 export function validateReviewReport(
   value: unknown,
   requestedCriterionIds: readonly string[],
-  changedFiles?: readonly string[]
+  changedFiles?: readonly string[],
+  options: { readonly normalize?: boolean } = {}
 ): ReviewReportValidation {
   const errors: ReviewValidationError[] = [];
   if (!isRecord(value) || !exactFields(value, [
@@ -196,7 +233,11 @@ export function validateReviewReport(
     return { ok: false, errors };
   }
   const results = value.results.map((item, index) => reportCriterion(item, `$.results[${index}]`, errors));
-  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors));
+  const failedIds = new Set(results.flatMap((item) => item?.status === "FAIL" ? [item.criterionId] : []));
+  const passedIds = new Set(results.flatMap((item) => item?.status === "PASS" ? [item.criterionId] : []));
+  const notes: string[] = [];
+  const findings = value.findings.map((item, index) =>
+    finding(item, `$.findings[${index}]`, errors, failedIds, passedIds, options.normalize === true ? notes : undefined));
   if (results.some((item) => item === undefined) || findings.some((item) => item === undefined)) {
     return { ok: false, errors };
   }
@@ -257,7 +298,8 @@ export function validateReviewReport(
       residualRisks: [...value.residualRisks],
       changedFilesInspected: [...value.changedFilesInspected],
       supportingFilesInspected: [...value.supportingFilesInspected]
-    }
+    },
+    notes
   };
 }
 

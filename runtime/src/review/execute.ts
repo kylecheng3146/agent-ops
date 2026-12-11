@@ -967,7 +967,8 @@ async function attemptTarget(
       : validateReviewReport(
           payload,
           request.expectedCriterionIds,
-          request.changedFiles
+          request.changedFiles,
+          { normalize: true }
         );
     if (parsed === undefined || !parsed.ok) {
       const reason: ReviewUnavailableReason = parsed?.errors.some(
@@ -1058,10 +1059,12 @@ async function attemptTarget(
               : validateReviewReport(
                   answer,
                   request.expectedCriterionIds,
-                  request.changedFiles
+                  request.changedFiles,
+                  { normalize: true }
                 );
             if (checked?.ok) {
               recovered = checked.value;
+              logNormalized(options, target, checked.notes);
             }
           }
         }
@@ -1090,6 +1093,7 @@ async function attemptTarget(
         ...(lostTurn ? { transient: true } : {})
       };
     }
+    logNormalized(options, target, parsed.notes);
     return {
       kind: "verdict",
       report: parsed.value,
@@ -1098,6 +1102,16 @@ async function attemptTarget(
     };
   } finally {
     await removeTemporary(attemptDirectory);
+  }
+}
+
+function logNormalized(
+  options: { readonly onProgress?: (message: string) => void },
+  target: string,
+  notes: readonly string[]
+): void {
+  for (const note of notes) {
+    options.onProgress?.(`${target}: normalized finding ${note}`);
   }
 }
 
