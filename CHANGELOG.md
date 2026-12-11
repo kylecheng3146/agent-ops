@@ -10,9 +10,10 @@ All notable changes to the project are documented here.
   (`minor` with `blocking: true`, or `critical` with `blocking: false`) is no
   longer discarded as NOT_RUN `unparseable-output`. The validator normalizes
   the finding and keeps every other one: critical becomes blocking; minor stops
-  blocking, or becomes `important` when every criterion it links FAILs, so a
-  FAIL keeps its blocker. Each normalization is printed as a review progress
-  note. Pre-existing findings still never block. Both reviewer prompts now state
+  blocking, or becomes `important` when it links a FAIL criterion, so a FAIL
+  keeps its blocker. A finding normalized to blocking drops its links to PASS
+  criteria, which a blocker may not reference. Each normalization is printed
+  as a review progress note. Pre-existing findings still never block. Both reviewer prompts now state
   the severity/blocking mapping.
 
 ## [1.4.9] - 2026-12-03

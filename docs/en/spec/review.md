@@ -136,8 +136,8 @@ followup ledger.
   `blocking: true` at any severity, including critical. A finding without
   `origin` means introduced. An introduced finding whose severity and blocking
   disagree is normalized with a progress note, not rejected: critical becomes
-  blocking; minor stops blocking, or becomes important when every criterion it
-  links FAILs. Nonblocking findings of a delivered PASS reach followup as before.
+  blocking; minor stops blocking, or becomes important when it links a FAIL
+  criterion. A finding normalized to blocking drops its links to PASS criteria. Nonblocking findings of a delivered PASS reach followup as before.
 - Positive: `A critical injection in an untouched helper is reported as pre-existing, nonblocking, and collected into followup.`
 - Negative: `A caller in an unchanged file breaks because of this change and is marked pre-existing because its lines were not edited.`
 

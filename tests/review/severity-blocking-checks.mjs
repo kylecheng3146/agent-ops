@@ -20,15 +20,19 @@ export const severityBlockingChecks = {
     // minor+blocking as the only blocker of a FAIL criterion, minor+blocking on a PASS criterion,
     // critical+nonblocking on a FAIL criterion, and one consistent finding.
     const answer = report([result('a', 'FAIL'), result('b', 'PASS')], [
-      finding('minor', true, ['a']), finding('minor', true, ['b']), finding('critical', false, ['a']), finding('important', false, [])
+      finding('minor', true, ['a']), finding('minor', true, ['b']), finding('critical', false, ['a']), finding('important', false, []),
+      // A normalized blocker may not link a PASS criterion: those links are dropped instead of rejecting the review.
+      finding('critical', false, ['b']), finding('minor', true, ['a', 'b'])
     ]);
     const parsed = validateReviewReport(answer, ids, ['source.ts']);
     assert.equal(parsed.ok, true, `review parses: ${JSON.stringify(parsed.errors)}`);
-    assert.deepEqual(parsed.value.findings.map(({severity, blocking}) => ({severity, blocking})), [
-      {severity: 'important', blocking: true}, {severity: 'minor', blocking: false},
-      {severity: 'critical', blocking: true}, {severity: 'important', blocking: false}
+    assert.deepEqual(parsed.value.findings.map(({severity, blocking, criterionIds}) => ({severity, blocking, criterionIds})), [
+      {severity: 'important', blocking: true, criterionIds: ['a']}, {severity: 'minor', blocking: false, criterionIds: ['b']},
+      {severity: 'critical', blocking: true, criterionIds: ['a']}, {severity: 'important', blocking: false, criterionIds: []},
+      {severity: 'critical', blocking: true, criterionIds: []}, {severity: 'important', blocking: true, criterionIds: ['a']}
     ], 'every finding is kept, normalized to a consistent pair');
-    assert.equal(parsed.notes.length, 3, 'each normalization is reported');
+    assert.equal(parsed.notes.length, 5, 'each normalization is reported');
+    assert.equal(parsed.notes.filter(note => note.includes('dropped PASS criteria b')).length, 2);
     assert.equal(reviewReportStatus(parsed.value), 'FAIL');
     const again = validateReviewReport(parsed.value, ids, ['source.ts']);
     assert.deepEqual(again.value, parsed.value, 're-validating a normalized report changes nothing');

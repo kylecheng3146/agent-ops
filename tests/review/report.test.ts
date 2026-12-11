@@ -75,6 +75,13 @@ test("severity/blocking conflicts are normalized and every finding is kept", () 
   const passing = validateReviewReport({ ...reportFor(criteria), findings: [finding("minor", true, "Nit.")] }, ["tests"]);
   assert.equal(passing.ok && passing.value.findings[0]!.blocking, false, "minor on a PASS criterion stops blocking");
   assert.equal(passing.ok && reviewReportStatus(passing.value), "PASS");
+
+  const criticalOnPass = validateReviewReport({ ...reportFor(criteria), findings: [finding("critical", false, "Critical.")] }, ["tests"]);
+  assert.equal(criticalOnPass.ok, true, "a critical finding on a PASS criterion keeps the review");
+  if (criticalOnPass.ok) {
+    assert.deepEqual(criticalOnPass.value.findings[0]!.criterionIds, [], "its PASS link is dropped so it may block");
+    assert.equal(reviewReportStatus(criticalOnPass.value), "FAIL");
+  }
 });
 
 test("finding origin: pre-existing is never blocking, absent is normalized like introduced", () => {

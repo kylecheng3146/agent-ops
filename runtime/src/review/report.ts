@@ -141,6 +141,7 @@ function finding(
   path: string,
   errors: ReviewValidationError[],
   failed: ReadonlySet<string>,
+  passed: ReadonlySet<string>,
   notes: string[]
 ): ReviewFinding | undefined {
   if (!isRecord(value) || !exactFields(value, [
@@ -167,16 +168,25 @@ function finding(
   // finding is normalized, not rejected, so the rest of its review survives.
   let severity: ReviewFinding["severity"] = value.severity;
   let blocking = value.blocking;
+  let criterionIds: readonly string[] = value.criterionIds;
+  // A blocking finding may link only FAIL criteria: a normalized blocker drops
+  // its PASS links instead of tripping that rule and losing the review.
+  const dropPassLinks = (): string => {
+    const kept = criterionIds.filter((id) => !passed.has(id));
+    const note = kept.length === criterionIds.length ? "" : `; dropped PASS criteria ${criterionIds.filter((id) => passed.has(id)).join(", ")}`;
+    criterionIds = kept;
+    return note;
+  };
   if (value.origin === "pre-existing") {
     // Never blocks at any severity: checked above.
   } else if (severity === "critical" && !blocking) {
     blocking = true;
-    notes.push(`${path}: critical with blocking false recorded as blocking true.`);
+    notes.push(`${path}: critical with blocking false recorded as blocking true${dropPassLinks()}.`);
   } else if (severity === "minor" && blocking) {
     // The FAIL result is the reviewer's verdict: keep a blocker it may need.
-    if (value.criterionIds.length > 0 && value.criterionIds.every((id) => failed.has(id))) {
+    if (criterionIds.some((id) => failed.has(id))) {
       severity = "important";
-      notes.push(`${path}: minor with blocking true on FAIL criteria recorded as important.`);
+      notes.push(`${path}: minor with blocking true on a FAIL criterion recorded as important${dropPassLinks()}.`);
     } else {
       blocking = false;
       notes.push(`${path}: minor with blocking true recorded as blocking false.`);
@@ -190,7 +200,7 @@ function finding(
     locations: locations as ReviewFindingLocation[],
     evidence: [...value.evidence],
     recommendation: value.recommendation,
-    criterionIds: [...value.criterionIds],
+    criterionIds: [...criterionIds],
     ...(value.origin === undefined ? {} : { origin: value.origin as NonNullable<ReviewFinding["origin"]> })
   };
 }
@@ -217,8 +227,9 @@ export function validateReviewReport(
   }
   const results = value.results.map((item, index) => reportCriterion(item, `$.results[${index}]`, errors));
   const failedIds = new Set(results.flatMap((item) => item?.status === "FAIL" ? [item.criterionId] : []));
+  const passedIds = new Set(results.flatMap((item) => item?.status === "PASS" ? [item.criterionId] : []));
   const notes: string[] = [];
-  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors, failedIds, notes));
+  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors, failedIds, passedIds, notes));
   if (results.some((item) => item === undefined) || findings.some((item) => item === undefined)) {
     return { ok: false, errors };
   }
