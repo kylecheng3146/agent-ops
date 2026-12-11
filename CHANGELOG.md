@@ -13,7 +13,9 @@ All notable changes to the project are documented here.
   blocking, or becomes `important` when it links a FAIL criterion, so a FAIL
   keeps its blocker. A finding normalized to blocking drops its links to PASS
   criteria, which a blocker may not reference. Each normalization is printed
-  as a review progress note. Pre-existing findings still never block. Both reviewer prompts now state
+  as a review progress note. Only fresh reviewer answers are normalized:
+  stored reports, receipts and followup clarifications are still validated
+  strictly. Pre-existing findings still never block. Both reviewer prompts now state
   the severity/blocking mapping.
 
 ## [1.4.9] - 2026-12-03

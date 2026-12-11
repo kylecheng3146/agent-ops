@@ -6,6 +6,7 @@ import {
   validateReviewReport
 } from "../../runtime/src/review/report.js";
 import { validateFollowupFinding } from "../../runtime/src/followup/store.js";
+import type { ReviewFinding } from "../../runtime/src/review/report.js";
 import { reportFor } from "./report-fixture.js";
 
 const criteria = [{ id: "tests" }];
@@ -43,7 +44,8 @@ test("rejects duplicate criteria, unlinked failures, and invalid finding severit
     recommendation: "Fix.",
     criterionIds: []
   }];
-  const normalized = validateReviewReport(critical, ["tests"]);
+  assert.equal(validateReviewReport(critical, ["tests"]).ok, false, "stored reports stay strict by default");
+  const normalized = validateReviewReport(critical, ["tests"], undefined, { normalize: true });
   assert.equal(normalized.ok, true, "a critical nonblocking finding is normalized, not rejected");
   if (normalized.ok) {
     assert.equal(normalized.value.findings[0]!.blocking, true);
@@ -60,7 +62,7 @@ test("severity/blocking conflicts are normalized and every finding is kept", () 
   const report = { ...reportFor(criteria, "FAIL"), findings: [
     finding("minor", true, "Minor blocker."), finding("critical", false, "Critical."), finding("important", true, "Clean.")
   ] };
-  const checked = validateReviewReport(report, ["tests"]);
+  const checked = validateReviewReport(report, ["tests"], undefined, { normalize: true });
   assert.equal(checked.ok, true);
   if (!checked.ok) return;
   assert.deepEqual(checked.value.findings.map(({ title, severity, blocking }) => ({ title, severity, blocking })), [
@@ -72,26 +74,28 @@ test("severity/blocking conflicts are normalized and every finding is kept", () 
   const again = validateReviewReport(checked.value, ["tests"]);
   assert.deepEqual(again.ok && { value: again.value, notes: again.notes }, { value: checked.value, notes: [] });
 
-  const passing = validateReviewReport({ ...reportFor(criteria), findings: [finding("minor", true, "Nit.")] }, ["tests"]);
+  const passing = validateReviewReport({ ...reportFor(criteria), findings: [finding("minor", true, "Nit.")] }, ["tests"], undefined, { normalize: true });
   assert.equal(passing.ok && passing.value.findings[0]!.blocking, false, "minor on a PASS criterion stops blocking");
   assert.equal(passing.ok && reviewReportStatus(passing.value), "PASS");
 
-  const criticalOnPass = validateReviewReport({ ...reportFor(criteria), findings: [finding("critical", false, "Critical.")] }, ["tests"]);
+  const criticalOnPass = validateReviewReport({ ...reportFor(criteria), findings: [finding("critical", false, "Critical.")] }, ["tests"], undefined, { normalize: true });
   assert.equal(criticalOnPass.ok, true, "a critical finding on a PASS criterion keeps the review");
   if (criticalOnPass.ok) {
     assert.deepEqual(criticalOnPass.value.findings[0]!.criterionIds, [], "its PASS link is dropped so it may block");
     assert.equal(reviewReportStatus(criticalOnPass.value), "FAIL");
   }
+  assert.equal(validateFollowupFinding(finding("critical", false, "Critical.") as ReviewFinding), false,
+    "a followup clarification is stored as written, so a conflicting pair is refused");
 });
 
 test("finding origin: pre-existing is never blocking, absent is normalized like introduced", () => {
-  const withFinding = (finding: Record<string, unknown>) => {
+  const withFinding = (finding: Record<string, unknown>, normalize = true) => {
     const report = reportFor(criteria) as unknown as Record<string, unknown>;
     report.findings = [{
       severity: "critical", blocking: false, title: "Old bug.", details: "Present at base.", locations: [],
       evidence: ["source"], recommendation: "Fix later.", criterionIds: [], ...finding
     }];
-    return validateReviewReport(report, ["tests"]);
+    return validateReviewReport(report, ["tests"], undefined, { normalize });
   };
   const preExisting = withFinding({ origin: "pre-existing" });
   assert.equal(preExisting.ok, true, "critical pre-existing may be non-blocking");
@@ -109,6 +113,7 @@ test("finding origin: pre-existing is never blocking, absent is normalized like 
     assert.equal(introduced.ok && introduced.value.findings[0]!.origin, origin, "origin is kept as given");
   }
   assert.equal(preExisting.ok && preExisting.notes.length, 0, "pre-existing is never normalized");
+  assert.equal(withFinding({}, false).ok, false, "strict validation keeps critical=>blocking for stored reports");
   const legacy = withFinding({ blocking: true });
   assert.equal(legacy.ok, true);
   assert.equal(legacy.ok && "origin" in legacy.value.findings[0]!, false, "absent origin stays absent");

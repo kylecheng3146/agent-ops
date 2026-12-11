@@ -142,7 +142,8 @@ function finding(
   errors: ReviewValidationError[],
   failed: ReadonlySet<string>,
   passed: ReadonlySet<string>,
-  notes: string[]
+  /** Undefined = strict, for stored reports: a severity/blocking conflict is rejected. */
+  notes: string[] | undefined
 ): ReviewFinding | undefined {
   if (!isRecord(value) || !exactFields(value, [
     "severity", "blocking", "title", "details", "locations", "evidence", "recommendation", "criterionIds",
@@ -156,7 +157,8 @@ function finding(
     !textArray(value.evidence) || value.evidence.length === 0 || !isText(value.recommendation) ||
     !textArray(value.criterionIds) || new Set(value.criterionIds).size !== value.criterionIds.length ||
     (value.origin !== undefined && value.origin !== "introduced" && value.origin !== "pre-existing") ||
-    (value.origin === "pre-existing" && value.blocking !== false)) {
+    (value.origin === "pre-existing" ? value.blocking !== false : notes === undefined &&
+      ((value.severity === "critical" && !value.blocking) || (value.severity === "minor" && value.blocking)))) {
     invalid(errors, path, "INVALID_FINDING", "Finding is invalid.");
     return undefined;
   }
@@ -164,8 +166,8 @@ function finding(
   if (locations.some((item) => item === undefined)) {
     return undefined;
   }
-  // Critical always blocks and minor never does. A reviewer that mislabels one
-  // finding is normalized, not rejected, so the rest of its review survives.
+  // Critical always blocks and minor never does. A fresh reviewer answer that
+  // mislabels one finding is normalized, not rejected, so the rest survives.
   let severity: ReviewFinding["severity"] = value.severity;
   let blocking = value.blocking;
   let criterionIds: readonly string[] = value.criterionIds;
@@ -177,8 +179,8 @@ function finding(
     criterionIds = kept;
     return note;
   };
-  if (value.origin === "pre-existing") {
-    // Never blocks at any severity: checked above.
+  if (notes === undefined || value.origin === "pre-existing") {
+    // Strict, or never blocks at any severity: checked above.
   } else if (severity === "critical" && !blocking) {
     blocking = true;
     notes.push(`${path}: critical with blocking false recorded as blocking true${dropPassLinks()}.`);
@@ -205,10 +207,15 @@ function finding(
   };
 }
 
+/**
+ * Strict by default, so a stored, sealed or followup report is checked as
+ * written. Only a fresh reviewer answer passes `normalize: true`.
+ */
 export function validateReviewReport(
   value: unknown,
   requestedCriterionIds: readonly string[],
-  changedFiles?: readonly string[]
+  changedFiles?: readonly string[],
+  options: { readonly normalize?: boolean } = {}
 ): ReviewReportValidation {
   const errors: ReviewValidationError[] = [];
   if (!isRecord(value) || !exactFields(value, [
@@ -229,7 +236,8 @@ export function validateReviewReport(
   const failedIds = new Set(results.flatMap((item) => item?.status === "FAIL" ? [item.criterionId] : []));
   const passedIds = new Set(results.flatMap((item) => item?.status === "PASS" ? [item.criterionId] : []));
   const notes: string[] = [];
-  const findings = value.findings.map((item, index) => finding(item, `$.findings[${index}]`, errors, failedIds, passedIds, notes));
+  const findings = value.findings.map((item, index) =>
+    finding(item, `$.findings[${index}]`, errors, failedIds, passedIds, options.normalize === true ? notes : undefined));
   if (results.some((item) => item === undefined) || findings.some((item) => item === undefined)) {
     return { ok: false, errors };
   }

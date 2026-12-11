@@ -24,7 +24,9 @@ export const severityBlockingChecks = {
       // A normalized blocker may not link a PASS criterion: those links are dropped instead of rejecting the review.
       finding('critical', false, ['b']), finding('minor', true, ['a', 'b'])
     ]);
-    const parsed = validateReviewReport(answer, ids, ['source.ts']);
+    const strict = validateReviewReport(answer, ids, ['source.ts']);
+    assert.equal(!strict.ok && strict.errors[0].code, 'INVALID_FINDING', 'stored reports stay strict by default');
+    const parsed = validateReviewReport(answer, ids, ['source.ts'], {normalize: true});
     assert.equal(parsed.ok, true, `review parses: ${JSON.stringify(parsed.errors)}`);
     assert.deepEqual(parsed.value.findings.map(({severity, blocking, criterionIds}) => ({severity, blocking, criterionIds})), [
       {severity: 'important', blocking: true, criterionIds: ['a']}, {severity: 'minor', blocking: false, criterionIds: ['b']},
@@ -38,12 +40,15 @@ export const severityBlockingChecks = {
     assert.deepEqual(again.value, parsed.value, 're-validating a normalized report changes nothing');
     assert.equal(again.notes.length, 0);
     // All criteria PASS: a minor+blocking finding becomes nonblocking and the review passes, as the reviewer judged.
-    const pass = validateReviewReport(report([result('a', 'PASS'), result('b', 'PASS')], [finding('minor', true, ['a'])]), ids, ['source.ts']);
+    const pass = validateReviewReport(report([result('a', 'PASS'), result('b', 'PASS')], [finding('minor', true, ['a'])]), ids, ['source.ts'], {normalize: true});
     assert.equal(pass.ok && reviewReportStatus(pass.value), 'PASS');
     // Pre-existing findings never block: that stays a contract error, not a normalization.
     const old = validateReviewReport(report([result('a', 'FAIL'), result('b', 'PASS')],
-      [finding('important', true, ['a']), finding('minor', true, [], {origin: 'pre-existing'})]), ids, ['source.ts']);
+      [finding('important', true, ['a']), finding('minor', true, [], {origin: 'pre-existing'})]), ids, ['source.ts'], {normalize: true});
     assert.equal(old.ok, false);
+    // A followup clarification is stored as written, so a conflicting pair is still refused there.
+    const {validateFollowupFinding} = await load('runtime/src/followup/store.js');
+    assert.equal(validateFollowupFinding(finding('critical', false, ['a'])), false);
   },
   'review-prompt-states-severity-blocking': async () => {
     const {buildReviewPrompt, buildAdversarialPrompt} = await load('runtime/src/review/runner.js');
