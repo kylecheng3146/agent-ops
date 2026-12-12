@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-58400fbf-353d-4674-b280-1ccf10d0dc1a: P0: Token coverage and outcomes in escapes
+criteria:
+- detail-local: Add escapes usageDetails array grouped by role/provider/model/effort/outcome for the same project events as usage. QA uses host and outcome, advisory uses status. Include UsageSummary fields and tokens keyed by inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalTokens with {known,subtotal} per field. Zero is known, missing subtotal null. Never infer totals.
+- detail-archives: Include same rows for archivedUsage events after existing validation and dedup. Review uses attempt target/status. Learning uses trial settings and call outcome failed (failure present) or returned, independent of trial adoption. Show identified supported model pins such as codex gpt-6.2-sol medium.
+- detail-safety: Render detail groups and token coverage in text. Unknown dimensions use unknown. Restrict model labels to recognized provider pin formats and effort enum, never print raw failures or malformed labels. Only nonnegative safe integer token counts with safe subtotal count. Empty details are []. Preserve prior summaries.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-ffdf2f169150b83f06ea8e49647aad5fb0acbcfe.json
+receipt-sha256: a91430cddd916f22f301dc7036b5397729ffd0b50cf1a4cda37953fad159353f
