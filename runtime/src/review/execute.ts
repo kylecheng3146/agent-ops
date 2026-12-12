@@ -10,6 +10,7 @@ import {
   type ProcessFailureClass,
   type VerificationProcessRunner
 } from "../verify/spawn.js";
+import { nativeProviderLimit } from "../run/provider-wait.js";
 import { redactSecrets } from "../security/redact.js";
 import {
   answeredNothing, conversationIdOf, deniedToolsOf, extractFinalMessage, extractJsonObject,
@@ -339,17 +340,43 @@ export function firstComplaint(...streams: readonly string[]): string | undefine
   return undefined;
 }
 
+/** Only failed calls may supply prose diagnostics. Successful output can contain arbitrary model text. */
+export function providerRejection(output: string, passed: boolean): {reason: ReviewUnavailableReason; resetAt: string | null} {
+  let limit: ReturnType<typeof nativeProviderLimit> = null;
+  const diagnostics: string[] = [];
+  for (const line of output.split("\n")) {
+    if (line.trimStart().startsWith("{")) {
+      try {
+        const event = JSON.parse(line);
+        const hit = nativeProviderLimit(event);
+        if (hit && (!limit || (hit.resetAt && !limit.resetAt))) limit = hit;
+        // Token counts and durations can be 401; only HTTP status and diagnostic fields indicate login failure.
+        if (!passed) {
+          for (const field of ["api_error_status", "status", "status_code", "statusCode", "error", "api_error", "api_error_type",
+            "message", "result", "code", "type", "detail", "stderr", "diagnostic", "error_description"]) {
+            if (event[field] !== undefined) diagnostics.push(JSON.stringify(event[field]));
+          }
+        }
+        continue;
+      } catch { /* A non-JSON complaint may still carry a plain-text diagnostic. */ }
+    }
+    if (!passed) diagnostics.push(line);
+  }
+  const message = diagnostics.join("\n");
+  if (/\b(?:permission[ _-]denied|access[ _-]denied|permission_error|operation not permitted|EACCES|EPERM|forbidden|403)\b/iu.test(message))
+    return {reason: "permission-denied", resetAt: null};
+  if (isNetworkFailure(message)) return {reason: "network-unreachable", resetAt: null};
+  if (isLoginFailure(message) || /\b(?:authentication_error|invalid_api_key|invalid_token)\b/iu.test(message))
+    return {reason: "login-required", resetAt: null};
+  const quota = /\b(?:quota|rate limit|usage limit)(?: has been| is)? (?:exceeded|exhausted|reached)\b/iu;
+  const hit = /\b(?:exceeded|exhausted|reached|hit) (?:your |the )?(?:quota|rate limit|usage limit)\b/iu;
+  if (limit || quota.test(message) || hit.test(message) || /\btoo many requests\b|^(?:error: )?(?:rate|usage) limit[.!]?$/imu.test(message))
+    return {reason: "quota-exhausted", resetAt: limit?.resetAt ?? null};
+  return {reason: "capability-unavailable", resetAt: null};
+}
+
 export function rejectedCallReason(output: string): ReviewUnavailableReason {
-  if (/\b(?:quota|rate limit|usage limit|too many requests)\b/iu.test(output)) {
-    return "quota-exhausted";
-  }
-  if (isNetworkFailure(output)) {
-    return "network-unreachable";
-  }
-  if (isLoginFailure(output)) {
-    return "login-required";
-  }
-  return "capability-unavailable";
+  return providerRejection(output, false).reason;
 }
 
 interface StallWatch {

@@ -15,12 +15,10 @@ import { SCENARIO_DIMENSIONS } from "../surface/schema.js";
 import { canonicalBindings } from "../verify/acceptance-protocol.js";
 import { runVerificationCommand, type VerificationProcessRunner } from "../verify/spawn.js";
 import type { CriteriaReviewView } from "../review/criteria.js";
-import { isolatedReviewEnvironment } from "../review/execute.js";
+import { isolatedReviewEnvironment, providerRejection } from "../review/execute.js";
 import { answeredNothing, deniedToolsOf, extractReviewObject } from "../review/extract.js";
 import { buildTargetInvocation } from "../review/invocation.js";
 import { extractUsage } from "../review/usage.js";
-import { nativeProviderLimit } from "../run/provider-wait.js";
-import { rejectedCallReason } from "../review/execute.js";
 import { claimQaControl, cloneQaCheckout, qaSession, qaSessionOutcome, registerQaProcess, releaseQaControl, reportQaSession, selectQaHost,
   QaProviderLimitError, type QaHostChoice, type QaLimitedHost, type QaProcessProbe, type QaSessionReport, type QaSessionSink } from "./session.js";
 import { qaEnvironmentBlocks } from "./policy.js";
@@ -202,18 +200,6 @@ function usageOf(target: ReviewTargetId, stdout: string, stderr: string): QaUsag
   return {inputTokens: u?.inputTokens ?? null, outputTokens: u?.outputTokens ?? null, totalTokens: u?.totalTokens ?? null, costUsd: u?.costUsd ?? null};
 }
 
-/** A structured provider error in any JSON line, else the review classification of a failed call's output; prose in a PASS never counts. */
-function plannerProviderLimit(stdout: string, stderr: string, passed: boolean): QaLimitedHost["resetAt"] | undefined {
-  for (const line of `${stdout}\n${stderr}`.split("\n")) {
-    if (!line.trimStart().startsWith("{")) continue;
-    try {
-      const limit = nativeProviderLimit(JSON.parse(line));
-      if (limit !== null) return limit.resetAt;
-    } catch { /* not JSON */ }
-  }
-  return !passed && rejectedCallReason(`${stdout}\n${stderr}`) === "quota-exhausted" ? null : undefined;
-}
-
 /**
  * Independent read-only planning at the first QA run, consuming the data-only criteria advisory. The result is a stored plan
  * and a control state; it never becomes an attestation, so it cannot be mistaken for executed proof. A provider-limited
@@ -303,12 +289,12 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
     diagnostic = {stdout: Buffer.from(redactSecrets(result.stdout)).subarray(0, 32768).toString("utf8"),
       stderr: Buffer.from(redactSecrets(result.stderr)).subarray(0, 32768).toString("utf8"), failureClass: result.failureClass};
     if (result.failureClass === "aborted") throw new AgentOpsError("QA_PLAN_CANCELLED", "QA planning was cancelled; no plan was saved.");
-    const resetAt = plannerProviderLimit(result.stdout, result.stderr, result.status === "PASS");
-    if (resetAt !== undefined) throw new QaProviderLimitError(
-      `The QA planner on ${session.host} hit a provider limit${resetAt === null ? " with an unknown reset" : ` until ${resetAt}`}.`, resetAt);
     const denied = deniedToolsOf(session.host, result.stdout);
     if (denied.length > 0) throw new AgentOpsError("QA_NATIVE_DENIED",
       `The native host denied QA planning tools (${redactSecrets(denied.join(", ")).slice(0, 512)}); automatic continuation is disabled.`);
+    const {reason, resetAt} = providerRejection(`${result.stdout}\n${result.stderr}`, result.status === "PASS");
+    if (reason === "quota-exhausted") throw new QaProviderLimitError(
+      `The QA planner on ${session.host} hit a provider limit${resetAt === null ? " with an unknown reset" : ` until ${resetAt}`}.`, resetAt);
     if (result.status !== "PASS" || result.stdoutTruncated)
       throw new AgentOpsError("QA_PLAN_NOT_RUN", `The QA planner did not answer (${result.failureClass}); QA stays unverified.`);
     if (answeredNothing(session.host, result.stdout)) throw new AgentOpsError("QA_PLAN_NOT_RUN", "The QA planner ended its turn without answering; QA stays unverified.");
