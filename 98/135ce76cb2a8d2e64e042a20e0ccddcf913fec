@@ -1,0 +1,8 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-4eee2b20-032e-4481-8206-a01be33965e2: P0: Project usage coverage in escapes
+criteria:
+- usage-coverage: Report per-role planner, author and criteria advisory retained local event counts, duration, known USD subtotal (null if none), known and unknown cost counts in escapes JSON and text including unsuccessful events, explicit zero and partial usage.
+- usage-scope: Only include events for project task IDs (existing ledger, task state, receipts plus Git common QA control filenames), never include foreign tasks even when no project IDs are known. Preserve existing report sections and read-only behavior.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-98135ce76cb2a8d2e64e042a20e0ccddcf913fec.json
+receipt-sha256: b6db6d7823c2f9e84f7d1fffec12d8652f3e051d7f4aecc3246a600eabf4edce
