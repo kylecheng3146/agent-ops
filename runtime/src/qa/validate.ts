@@ -82,6 +82,12 @@ function usage(v: unknown): boolean {
     [v.inputTokens, v.outputTokens, v.totalTokens].every(n => n === null || integer(n)) &&
     (v.costUsd === null || (typeof v.costUsd === "number" && Number.isFinite(v.costUsd) && v.costUsd >= 0));
 }
+export function validPlanningDiagnostic(v: unknown, file: string): v is {observedAt: string; usage: {costUsd: number | null}} {
+  return record(v) && v.schemaVersion === 1 && validQaVersion(v.version) && date(v.observedAt) && usage(v.usage) &&
+    record(v.session) && session(v.session) && v.session.writable === false && file === v.session.sessionId + ".json" &&
+    [v.stdout, v.stderr, v.error, v.failureClass].every(field => typeof field === "string");
+}
+
 function executionRun(v: unknown): boolean {
   if (!shape(v, ["protocolVersion", "executionId", "framework", "frameworkVersion", "phase", "results", "completed", "completionEvidence", "diagnostics"]) ||
       v.protocolVersion !== 1 || typeof v.completed !== "boolean" || !strings(v.completionEvidence) || !strings(v.diagnostics) || !list(v.results, result => shape(result,

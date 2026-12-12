@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
+import { buildQaHistory } from "../../../../runtime/src/qa/history.js";
 import { sha256 } from "../../../../runtime/src/fs/hash.js";
 import { isPinnedLearningModel } from "../../../../runtime/src/learning/setup.js";
 import { redactSecrets } from "../../../../runtime/src/security/redact.js";
@@ -53,6 +54,7 @@ function learningLabels(settings: unknown) {
 }
 
 export interface EscapesReport {
+  readonly qaHistory: Awaited<ReturnType<typeof buildQaHistory>>;
   readonly usageDetails: readonly UsageDetail[];
   readonly archivedUsage: Record<"review" | "learning", UsageSummary>;
   readonly usage: Record<"planner" | "author" | "advisory", UsageSummary>;
@@ -307,6 +309,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
+    qaHistory: await buildQaHistory(common),
     archivedUsage,
     usage: await projectUsage(common, taskIds, events, warnings, details),
     usageDetails: [...details.values()],
@@ -334,6 +337,9 @@ function render(report: EscapesReport): string {
   const line = (name: string, s: Section) => `${name}: n=${s.n}${s.status === "ok" ? "" : " (insufficient-data)"}` +
     `${s.window.first === null ? "" : ` ${s.window.first} .. ${s.window.last}`}` +
     `${Object.keys(s.counts).length === 0 ? "" : ` - ${Object.entries(s.counts).sort().map(([k, v]) => `${k} ${v}`).join(", ")}`}`;
+  const {attempts, planningDiagnostics, reports, skipped} = report.qaHistory;
+  const costLine = (row: typeof planningDiagnostics) =>
+    `${row.events} events, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`;
   const usageLine = (role: string, source: string, row: UsageSummary) =>
     `Usage (${role}, ${source}): ${row.events} events, ${row.durationMs} ms, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`;
   return [
@@ -357,6 +363,10 @@ function render(report: EscapesReport): string {
     ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
     `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
+    `QA history (all archives, overlaps local usage, ${skipped} skipped)`,
+    `QA attempts: ${costLine(attempts)}, ${attempts.sessions} sessions, ${attempts.durationMs} ms`,
+    `QA planning diagnostics: ${costLine(planningDiagnostics)}`,
+    `QA reports: ${reports.events}, PASS ${reports.PASS}, FAIL ${reports.FAIL}, UNKNOWN ${reports.UNKNOWN}`,
     ...Object.entries(report.usage).map(([role, row]) => usageLine(role, "retained local events", row)),
     ...Object.entries(report.archivedUsage).map(([role, row]) => usageLine(role, "project archives", row)),
     ...report.usageDetails.map(row => usageLine(row.role, [row.provider, row.model, row.effort, row.outcome].join(" / "), row) +
