@@ -2,6 +2,8 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { sha256 } from "../../../../runtime/src/fs/hash.js";
+import { isPinnedLearningModel } from "../../../../runtime/src/learning/setup.js";
+import { redactSecrets } from "../../../../runtime/src/security/redact.js";
 import { digest, object } from "../../../../runtime/src/learning/data.js";
 import { gitCommonDir, LEDGER_DIRECTORY, type EscapeRecord } from "../../../../runtime/src/escape/link.js";
 import { loadLessons } from "../../../../runtime/src/escape/lessons.js";
@@ -44,10 +46,9 @@ function label(value: unknown, allowed: string[]): string {
 function learningLabels(settings: unknown) {
   const {target, model, effort} = object(settings) ? settings : {};
   const provider = label(target, ["agy", "claude", "codex"]);
-  const pinned = typeof model === "string" && model.length <= 64 &&
-    ((provider === "codex" && !/-(?:auto|default|latest|minimal|low|medium|high|xhigh)$/u.test(model) && /^gpt-\d+(?:\.\d+)*-[a-z]+$/u.test(model)) ||
-    (provider === "claude" && /^claude-(?:opus|sonnet|haiku)-\d+(?:-\d+)*$/u.test(model)) ||
-    (provider === "agy" && /^gemini-\d+(?:\.\d+)*-(?:flash|pro)-(?:low|medium|high)$/u.test(model)));
+  const pinned = provider !== "unknown" && typeof model === "string" && model.length <= 256 &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:[@:]v?\d+)?$/u.test(model) && redactSecrets(model) === model &&
+    isPinnedLearningModel({target: provider, model});
   return {provider, model: pinned ? model : "unknown", effort: label(effort, ["minimal", "low", "medium", "high", "xhigh", "max"])};
 }
 

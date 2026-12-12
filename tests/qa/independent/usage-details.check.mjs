@@ -67,13 +67,24 @@ export const checks = {
     assert.ok(learn.every(r => r.provider === 'codex' && r.model === 'gpt-6.2-sol' && r.effort === 'medium'));
     assert.match(text, /gpt-6\.2-sol.*returned.*totalTokens.*8.*1\/1/);
     assert.doesNotMatch(text, /private-detail/);
+    const pins = [['claude', 'claude-fable-5-2'], ['codex', 'gpt-6.2-sol-2026-11-01'], ['codex', 'o5-20261101'],
+      ['agy', 'gemini-3.8-flash-lite-high'], ['claude', 'claude-sonnet@v2'], ['claude', 'claude-sonnet:2']];
+    for (const [target, model] of pins) {
+      await store.archive('trials', {schemaVersion: 1, settings: {target, model}, calls: [{result: {durationMs: 3}}]});
+    }
+    const updated = await report();
+    for (const [target, model] of pins) assert.ok(updated.usageDetails.some(r => r.provider === target && r.model === model));
   }),
   'detail-safety': () => fixture(async ({report, store}) => {
     assert.deepEqual((await report()).usageDetails, []);
     await store.archive('trials', {schemaVersion: 1, settings: {target: 'private-detail', model: 'private-detail', effort: 'private-detail'},
       calls: [{result: {durationMs: 3, usage: {inputTokens: -1, totalTokens: 2.5, cacheReadTokens: 'private-detail'}}}]});
+    for (const model of ['private-detail @v2', 'gpt-latest-20261101', 'gpt-6.2-high']) {
+      await store.archive('trials', {schemaVersion: 1, settings: {target: 'codex', model}, calls: [{result: {durationMs: 1}}]});
+    }
     const result = await report();
-    const [row] = result.usageDetails;
+    assert.ok(result.usageDetails.every(r => r.model === 'unknown'));
+    const row = result.usageDetails.find(r => r.provider === 'unknown');
     assert.deepEqual([row.provider, row.model, row.effort], ['unknown', 'unknown', 'unknown']);
     assert.ok(Object.values(row.tokens).every(t => t.known === 0 && t.subtotal === null));
     assert.doesNotMatch(JSON.stringify(result), /private-detail/);

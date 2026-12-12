@@ -5,6 +5,18 @@ import {candidateAuthorSnapshot, validateHistoricalAdvice, type CandidateRecord}
 import type {LearningSettings} from "./experiment.js";
 import {readCompletedCase, type LearningSource} from "./intake.js";
 
+export function isPinnedLearningModel(settings: {target: string; model: string}): boolean {
+  // agy and Codex list no dated snapshots; their exact catalog ids are the strongest pin they offer:
+  // agy is version digit + tier (gemini-3.8-flash-high), Codex is gpt-<version>-<name> (gpt-6.2-sol), never an effort word;
+  // Claude is claude-<family>-<major>[-<minor>] (claude-sonnet-5-5).
+  const pinned = /(?:\d{8}|\d{4}-\d{2}(?:-\d{2})?|[@:]v?\d+)$/u.test(settings.model) ||
+    (settings.target === "agy" && /\d/u.test(settings.model) && /-(?:low|medium|high)$/u.test(settings.model)) ||
+    (settings.target === "codex" && /^gpt-\d+(?:\.\d+)*-[a-z]+$/u.test(settings.model) &&
+      !/-(?:minimal|low|medium|high|xhigh)$/u.test(settings.model)) ||
+    (settings.target === "claude" && /^claude-[a-z]+-\d+(?:-\d+)?$/u.test(settings.model));
+  return pinned && !/(?:^|[-_:])(?:auto|default|latest)(?:$|[-_:])/iu.test(settings.model);
+}
+
 const boundedPath = (v: unknown): boolean => text(v, 256) && !v.startsWith("/") && !/[\\\r\n:*?]/u.test(v) &&
   v.split("/").every(p => p !== "" && p !== "." && p !== "..");
 export function validLearningConfig(v: unknown): v is LearningConfig {
@@ -39,15 +51,7 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
   if (!validLearningConfig(registration)) return wait("SETUP_INVALID");
   if (!registration.humanConfirmed || !registration.independentlyLabelled) return wait("SUITE_UNCONFIRMED");
   const {settings} = registration;
-  // agy and Codex list no dated snapshots; their exact catalog ids are the strongest pin they offer:
-  // agy is version digit + tier (gemini-3.8-flash-high), Codex is gpt-<version>-<name> (gpt-6.2-sol), never an effort word;
-  // Claude is claude-<family>-<major>[-<minor>] (claude-sonnet-5-5).
-  const pinned = /(?:\d{8}|\d{4}-\d{2}(?:-\d{2})?|[@:]v?\d+)$/u.test(settings.model) ||
-    (settings.target === "agy" && /\d/u.test(settings.model) && /-(?:low|medium|high)$/u.test(settings.model)) ||
-    (settings.target === "codex" && /^gpt-\d+(?:\.\d+)*-[a-z]+$/u.test(settings.model) &&
-      !/-(?:minimal|low|medium|high|xhigh)$/u.test(settings.model)) ||
-    (settings.target === "claude" && /^claude-[a-z]+-\d+(?:-\d+)?$/u.test(settings.model));
-  if (!pinned || /(?:^|[-_:])(?:auto|default|latest)(?:$|[-_:])/iu.test(settings.model)) return wait("MODEL_NOT_FIXED");
+  if (!isPinnedLearningModel(settings)) return wait("MODEL_NOT_FIXED");
   // Any configured role's target is an authorized, trusted CLI; learn list notes when it is not the advisory target.
   if (!options.config.reviewRoles?.some(r => r.targets.includes(settings.target))) return wait("TARGET_UNCONFIGURED");
   if (registration.suitePath === "tests/learning/scenarios.json") return wait("SYNTHETIC_SUITE");
