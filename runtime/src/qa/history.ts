@@ -24,6 +24,7 @@ interface Observation {
 
 function rerunCounts(rows: Observation[]) {
   const previous = new Map<string, Observation>();
+  const repeated = new Set<string>();
   const counts = {tasks: 0, repeatReports: 0, failedCases: 0, toPass: 0, toFail: 0, toUnknown: 0,
     absent: 0, pending: 0, reusedEvidence: 0};
   // Stable sort preserves the digest file order on timestamp ties.
@@ -32,6 +33,7 @@ function rerunCounts(rows: Observation[]) {
     previous.set(row.task, row);
     for (const result of row.cases.values()) if (result.status === "FAIL") counts.failedCases++;
     if (!prior) continue;
+    repeated.add(row.task);
     counts.repeatReports++;
     for (const [id, result] of prior.cases) {
       if (result.status !== "FAIL") continue;
@@ -43,7 +45,7 @@ function rerunCounts(rows: Observation[]) {
       if (result.evidence && result.evidence === next.evidence) counts.reusedEvidence++;
     }
   }
-  counts.tasks = previous.size;
+  counts.tasks = repeated.size;
   counts.pending = counts.failedCases - counts.toPass - counts.toFail - counts.toUnknown - counts.absent;
   return counts;
 }

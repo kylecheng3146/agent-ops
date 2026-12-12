@@ -55,25 +55,43 @@ export const checks = {
     assert.match(result.text, /Review.*upheld 1.*refuted 1.*primary failed 1.*50%/);
     assert.doesNotMatch(JSON.stringify(result), /private-detail/);
   }),
+  'single-report': () => fixture(async ({store, report}) => {
+    assert.equal((await report()).qaHistory.reruns.tasks, 0);
+    await save(store, 'one', 10, [['a', 'FAIL']]);
+    await save(store, 'two', 11, [['a', 'PASS']]);
+    const {reruns} = (await report()).qaHistory;
+    assert.deepEqual([reruns.tasks, reruns.repeatReports, reruns.failedCases, reruns.pending], [0, 0, 1, 1]);
+  }),
+  'corrupt-report': () => fixture(async ({store, report}) => {
+    await save(store, 'one', 10, [['a', 'FAIL']]);
+    await save(store, 'one', 12, [['a', 'PASS']]);
+    await save(store, 'two', 10, [['a', 'FAIL']]);
+    const bad = await save(store, 'two', 11, [['a', 'PASS']]);
+    await writeFile(store.artifactPath(bad), '{}');
+    const {reruns, reports, skipped} = (await report()).qaHistory;
+    assert.deepEqual([reruns.tasks, reruns.toPass, reruns.pending, reports.events, skipped], [1, 1, 1, 3, 1]);
+  }),
   'qa-transitions': () => fixture(async ({store, report, window}) => {
     await save(store, 'one', 20, [['b', 'PASS'], ['d', 'PASS']]);
     await save(store, 'two', 11, [['a', 'FAIL']]);
     await save(store, 'one', 10, ['a', 'b', 'c', 'd'].map(id => [id, 'FAIL']));
     await save(store, 'one', 12, [['a', 'PASS'], ['b', 'FAIL'], ['c', 'UNKNOWN']]);
     const result = await report();
-    assert.deepEqual(result.qaHistory.reruns, {tasks: 2, repeatReports: 2, failedCases: 6, toPass: 2, toFail: 1,
+    assert.deepEqual(result.qaHistory.reruns, {tasks: 1, repeatReports: 2, failedCases: 6, toPass: 2, toFail: 1,
       toUnknown: 1, absent: 1, pending: 1, reusedEvidence: 0});
     const {reruns} = await window();
-    assert.deepEqual([reruns.toPass, reruns.pending, reruns.repeatReports], [1, 2, 1]);
+    assert.deepEqual([reruns.tasks, reruns.toPass, reruns.pending, reruns.repeatReports], [1, 1, 2, 1]);
     assert.match(result.text, /QA reruns.*absent 1.*pending 1/);
   }),
   'qa-reuse': () => fixture(async ({store, report}) => {
     await save(store, 'one', 10, [['a', 'FAIL', ['a', 'b']], ['b', 'FAIL', ['a']], ['c', 'FAIL']]);
     await save(store, 'one', 11, [['a', 'FAIL', ['b', 'a']], ['b', 'PASS', ['a', 'b']], ['c', 'UNKNOWN']]);
+    await save(store, 'two', 12, [['a', 'FAIL', ['b', 'a']]]);
     await writeFile(join(store.directory, 'report', hash + '.json'), '{}');
     const result = await report();
     assert.equal(result.qaHistory.reruns?.reusedEvidence, 1);
-    assert.deepEqual(result.qaHistory.reports, {events: 2, PASS: 1, FAIL: 4, UNKNOWN: 1});
+    assert.equal(result.qaHistory.reruns.tasks, 1);
+    assert.deepEqual(result.qaHistory.reports, {events: 3, PASS: 1, FAIL: 5, UNKNOWN: 1});
     assert.equal(result.qaHistory.skipped, 1);
     assert.match(result.text, /reused evidence 1/);
     assert.doesNotMatch(JSON.stringify(result), /private-detail/);
