@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-311b0b49-79ae-4f8d-a28a-c39d8e969561: P0: Measure Learn trial outcomes, adoption and experience citations
+criteria:
+- learn-trials: Add escapes learningOutcomes.trials over the same digest-verified trial archives as archivedUsage.learning. Count events, PASS, RETAIN_BASELINE, NOT_RUN, UNKNOWN status once per trial, including zero calls. Count TARGET_FAILED only for NOT_RUN and NO_HOLDOUT_HEADROOM only for RETAIN_BASELINE. Show counts in text. Preserve call totals and never echo raw reasons.
+- learn-actions: Report learningOutcomes.actions with adopt, rollback, retire history counts and active boolean from FileLearningStore.current() separately from trial status. No state means zeros and inactive. Invalid or unreadable state or active version yields null actions and generic warning. Render in text, no raw state or reason.
+- learn-citations: Report learningOutcomes.experience for digest-verified loaded experience use records separately from loadedHistory. For COMPLETED records count records, loaded and cited distinct strategy id/revision pairs per record, cited only if loaded. rate=cited/loaded or null. Count NOT_RUN/CANCELLED as incomplete outside denominator. Show text and preserve historical case metrics. Skip malformed or linked use data safely without printing recommendation contents.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-7a2a1a27bf1d562e2e3b6588cbd6f3935568572f.json
+receipt-sha256: e655b2a57f7f1bdf3fc92f7116c9fb71283248cf0166d9c2116b66fb269d54b0
