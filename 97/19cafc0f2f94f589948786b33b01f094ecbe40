@@ -1,0 +1,11 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-5bacea16-28da-4482-b89b-73bd477bb709: P1: Distinguish structured quota failures from denial, login and network errors
+criteria:
+- structured-rejection: For nonzero Review calls classify JSON or JSONL signals supported by nativeProviderLimit (including Claude api_error usage_limit_reached and nested rate_limit_error) as quota-exhausted. Preserve explicit legacy provider limit messages and ordinary unknown failures. No Review fallback or change to verdict logic.
+- rejection-priority: In rejectedCallReason, explicit permission denied, existing isLoginFailure and isNetworkFailure diagnostic signals outrank quota text or structured limits. Return permission-denied, login-required or network-unreachable respectively. A bare mention of quota (e.g. failed to read quota settings) is insufficient.
+- planner-denial: QA planner must handle agy denied_actions before any limit (QA_NATIVE_DENIED, continuation false). Login or network failure alongside a limit on rejected calls must not trigger host switching. Preserve cancellation, real quota failover and native resetAt. Ignore plain quota prose on successful calls.
+- transcript-limit: Failed Review classifiers must ignore transcript source tokens before structured limits and Codex ERROR usage limit lines, including a regex literal containing getaddrinfo, a backtick-quoted getaddrinfo word, rg line numbers, and non-error JSON assistant events. Preserve genuine explicit errors.
+- planner-transcript: Independent QA must exercise runQaPlanning failover in the presence of transcript source (network regex literal and backtick-quoted getaddrinfo, 401 and 403) before real Codex prose and native structured quota failures. Check both eligible hosts are tried. Include these cases in the sealed plan with explicit expected observations.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-9719cafc0f2f94f589948786b33b01f094ecbe40.json
+receipt-sha256: a8c7da6450e8c68321b9b99a482731a0fbf45a19f6a34ce0493501fbe867bbc0
