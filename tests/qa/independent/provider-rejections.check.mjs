@@ -9,7 +9,8 @@ const load = path => import(pathToFileURL(resolve(process.env.AGENT_OPS_DEBUG_TE
 const resetAt = '2099-01-01T00:00:00.000Z';
 const limited = {type: 'result', is_error: true, api_error_status: 429, api_error: 'usage_limit_reached'};
 
-async function plan(output, stderr = '', exitCode = 1) {
+const codexLimit = "ERROR: You've hit your usage limit. Try again later.";
+async function plan(output, stderr = '', exitCode = 1, available = ['agy', 'claude']) {
   const {runQaPlanning} = await load('runtime/src/qa/planning.js');
   const {FileQaStore} = await load('runtime/src/qa/store.js');
   const root = await realpath(await mkdtemp(join(tmpdir(), 'planner-rejection-')));
@@ -30,7 +31,7 @@ async function plan(output, stderr = '', exitCode = 1) {
     const error = await runQaPlanning({store, root, version, originalGoal: 'Check planning failures', scope: 'full', timing: 'late',
       tasks: [{id: taskId, title: 'Check planning', criteria: []}], runners: [], advisory: null, runner,
       probe: {identity: async pid => pid === process.pid ? 'fixture' : null, groupAlive: () => false, signalGroup: async () => {}},
-      available: ['agy', 'claude'], implementationHost: 'codex', implementationSessionId: 'dev', controllerId: 'test-controller'})
+      available, implementationHost: 'claude', implementationSessionId: 'dev', controllerId: 'test-controller'})
       .then(() => null, e => e);
     return {hosts, error, control: await store.readControl(taskId)};
   } finally {
@@ -51,6 +52,7 @@ export const checks = {
       'Checking ECONNRESET and permission denied', JSON.stringify({type: 'assistant', message: 'permission denied'}),
       JSON.stringify({result: 'diagnosing ECONNRESET at foo.ts:403:'})]) {
       assert.equal(rejectedCallReason(transcript + '\n' + JSON.stringify(limited)), 'quota-exhausted');
+      assert.equal(rejectedCallReason(transcript + '\n' + codexLimit), 'quota-exhausted');
     }
     assert.equal(rejectedCallReason('process failed'), 'capability-unavailable');
   },
@@ -79,6 +81,9 @@ export const checks = {
     const prose = await plan({message: 'quota exhausted'}, '', 0);
     assert.deepEqual(prose.hosts, ['agy']);
     assert.notEqual(prose.error?.code, 'QA_PROVIDER_LIMIT');
+    const codex = await plan({}, 'src/review.ts:401: forbidden ECONNRESET EPERM\n' + codexLimit, 1, ['codex', 'claude']);
+    assert.deepEqual(codex.hosts, ['codex', 'claude']);
+    assert.equal(codex.error?.code, 'QA_PROVIDER_LIMIT');
     const quota = await plan({...limited, resetsAt: resetAt}, 'src/review.ts:403: const token = "ECONNRESET";');
     assert.deepEqual(quota.hosts, ['agy', 'claude']);
     assert.equal(quota.error?.code, 'QA_PROVIDER_LIMIT');
