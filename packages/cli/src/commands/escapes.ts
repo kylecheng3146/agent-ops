@@ -1,6 +1,8 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
+import { sha256 } from "../../../../runtime/src/fs/hash.js";
+import { digest, object } from "../../../../runtime/src/learning/data.js";
 import { gitCommonDir, LEDGER_DIRECTORY, type EscapeRecord } from "../../../../runtime/src/escape/link.js";
 import { loadLessons } from "../../../../runtime/src/escape/lessons.js";
 import { reflectEscape, type ReflectorCall, type ReflectResult } from "../../../../runtime/src/escape/reflect.js";
@@ -23,6 +25,7 @@ interface UsageSummary {
 }
 
 export interface EscapesReport {
+  readonly archivedUsage: Record<"review" | "learning", UsageSummary>;
   readonly usage: Record<"planner" | "author" | "advisory", UsageSummary>;
   readonly misses: Section;
   readonly catches: Section;
@@ -101,6 +104,91 @@ async function history(common: string, warnings: string[]): Promise<HistorySecti
   return {n, status: status(n), loaded: total, used: usedTotal, rate: total === 0 ? null : usedTotal / total, cases};
 }
 
+const emptyUsage = (): UsageSummary => ({events: 0, durationMs: 0, knownCosts: 0, unknownCosts: 0, knownCostUsd: null});
+
+function addUsage(row: UsageSummary, durationMs: number, cost: number | undefined): void {
+  row.events++;
+  row.durationMs += durationMs;
+  if (cost === undefined) row.unknownCosts++;
+  else {
+    row.knownCosts++;
+    row.knownCostUsd = (row.knownCostUsd ?? 0) + cost;
+  }
+}
+
+function addMetrics(row: UsageSummary, metrics: unknown): void {
+  if (!object(metrics) || typeof metrics.durationMs !== "number" || !Number.isFinite(metrics.durationMs) || metrics.durationMs < 0 ||
+    (metrics.usage !== undefined && !object(metrics.usage))) throw new Error("Invalid metrics");
+  const cost = metrics.usage?.costUsd;
+  if (cost !== undefined && (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0)) throw new Error("Invalid cost");
+  if (!Number.isFinite(row.durationMs + metrics.durationMs) || !Number.isFinite((row.knownCostUsd ?? 0) + (cost ?? 0)))
+    throw new Error("Invalid usage subtotal");
+  addUsage(row, metrics.durationMs, cost);
+}
+
+// Historical seals cover the raw report string. Final seals cover the parsed report object.
+function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, row: UsageSummary): void {
+  if (!object(sealed) || sealed.value === undefined || sha256(JSON.stringify(sealed.value)) !== sealed.digest)
+    throw new Error("Invalid report seal");
+  if (historical && typeof sealed.value !== "string") throw new Error("Invalid historical report");
+  const report: unknown = typeof sealed.value === "string" && historical ? JSON.parse(sealed.value) : sealed.value;
+  if (!object(report) || report.status !== (historical ? "FAIL" : "PASS") ||
+    (report.attempts !== undefined && !Array.isArray(report.attempts))) throw new Error("Invalid report");
+  for (const attempt of report.attempts ?? []) {
+    if (!object(attempt) || typeof attempt.target !== "string" || !["claude", "codex", "agy"].includes(attempt.target))
+      throw new Error("Invalid review attempt");
+    if (attempt.sessionId === undefined || attempt.metrics === undefined) continue;
+    if (typeof attempt.sessionId !== "string" || !attempt.sessionId.trim()) throw new Error("Invalid session");
+    const key = `${attempt.target}:${attempt.sessionId}`;
+    if (seen.has(key)) continue;
+    addMetrics(row, attempt.metrics);
+    seen.add(key);
+  }
+}
+
+async function archives(common: string, taskIds: Set<string>, warnings: string[]): Promise<EscapesReport["archivedUsage"]> {
+  const review = emptyUsage(), learning = emptyUsage(), seen = new Set<string>();
+  for (const kind of ["receipts", "learning/trials"]) {
+    const directory = join(common, "agent-ops", kind);
+    try {
+      if (await realpath(directory) !== join(await realpath(common), "agent-ops", kind)) throw new Error("Linked archive");
+      for (const name of (await readdir(directory)).filter(n => n.endsWith(".json")).sort()) {
+        try {
+          const path = join(directory, name);
+          const stat = await lstat(path);
+          if (!stat.isFile() || (kind === "learning/trials" && stat.size > 4 * 1024 * 1024)) throw new Error("Invalid file");
+          const value: unknown = JSON.parse(await readFile(path, "utf8"));
+          if (!object(value)) throw new Error("Invalid archive");
+          if (kind === "learning/trials") {
+            if (value.schemaVersion !== 1 || name !== digest(value) + ".json" || !Array.isArray(value.calls)) throw new Error("Invalid trial");
+            for (const call of value.calls) {
+              try { addMetrics(learning, call?.result); }
+              catch { warnings.push("Skipped invalid archived learning metrics."); }
+            }
+          } else {
+            if (value.tasks !== undefined && !Array.isArray(value.tasks)) throw new Error("Invalid receipt tasks");
+            for (const t of value.tasks ?? []) {
+              if (typeof t?.task?.id === "string" && t.task.id.length > 0) taskIds.add(t.task.id);
+            }
+            for (const [key, historical] of [["reviews", false], ["historicalReviews", true]] as const) {
+              const reports = value[key];
+              if (reports === undefined) continue;
+              if (!object(reports)) throw new Error("Invalid reviews");
+              for (const entry of Object.values(reports)) {
+                try { reviewUsage(!historical && object(entry) ? entry.report : entry, historical, seen, review); }
+                catch { warnings.push("Skipped invalid archived review data."); }
+              }
+            }
+          }
+        } catch { warnings.push(`Skipped invalid ${kind} archive data.`); }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnings.push(`Cannot read ${kind} archives.`);
+    }
+  }
+  return {review, learning};
+}
+
 async function projectUsage(common: string, taskIds: ReadonlySet<string>, events: Awaited<ReturnType<typeof readLocalLog>>,
   warnings: string[]): Promise<EscapesReport["usage"]> {
   const ids = new Set(taskIds);
@@ -112,19 +200,11 @@ async function projectUsage(common: string, taskIds: ReadonlySet<string>, events
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnings.push("QA controls unreadable; usage coverage may be incomplete.");
   }
-  const empty = (): UsageSummary => ({events: 0, durationMs: 0, knownCosts: 0, unknownCosts: 0, knownCostUsd: null});
-  const usage = {planner: empty(), author: empty(), advisory: empty()};
+  const usage = {planner: emptyUsage(), author: emptyUsage(), advisory: emptyUsage()};
   for (const {event} of events) {
     if ((event.type !== "qa-session" && event.type !== "criteria-review") || !ids.has(event.taskId)) continue;
     const row = usage[event.type === "qa-session" ? event.role : "advisory"];
-    row.events++;
-    row.durationMs += event.durationMs;
-    const cost = event.usage === "unknown" ? undefined : event.usage.costUsd;
-    if (cost === undefined) row.unknownCosts++;
-    else {
-      row.knownCosts++;
-      row.knownCostUsd = (row.knownCostUsd ?? 0) + cost;
-    }
+    addUsage(row, event.durationMs, event.usage === "unknown" ? undefined : event.usage.costUsd);
   }
   return usage;
 }
@@ -144,15 +224,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
       .map(r => ({...(r.createdAt === undefined ? {} : {at: r.createdAt}), key: r.task?.origin?.kind ?? "undeclared"}));
   } catch { warnings.push("Task state unreadable; origin mix is empty."); }
   const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
-  try {
-    const receiptDir = join(common, "agent-ops", "receipts");
-    for (const name of (await readdir(receiptDir)).filter(n => n.endsWith(".json"))) {
-      try {
-        const receipt = JSON.parse(await readFile(join(receiptDir, name), "utf8")) as { tasks?: { task?: { id?: string } }[] };
-        for (const t of receipt.tasks ?? []) if (typeof t.task?.id === "string" && t.task.id.length > 0) taskIds.add(t.task.id);
-      } catch { /* ignore unreadable receipt */ }
-    }
-  } catch { /* receipts directory is optional */ }
+  const archivedUsage = await archives(common, taskIds, warnings);
   let rules: Awaited<ReturnType<typeof loadRules>> = [];
   try { rules = await loadRules(root); }
   catch (error) { warnings.push(`Rules unreadable: ${error instanceof Error ? error.message : "unknown error"}`); }
@@ -176,6 +248,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
+    archivedUsage,
     usage: await projectUsage(common, taskIds, events, warnings),
     misses: section(records.map(r => ({at: r.declaredAt, key: r.label}))),
     catches: section(events.flatMap(e => e.event.type === "gate-catch" && (taskIds.size === 0 || taskIds.has(e.event.taskId)) ? [{at: e.timestamp, key: e.event.code}] : [])),
@@ -201,6 +274,8 @@ function render(report: EscapesReport): string {
   const line = (name: string, s: Section) => `${name}: n=${s.n}${s.status === "ok" ? "" : " (insufficient-data)"}` +
     `${s.window.first === null ? "" : ` ${s.window.first} .. ${s.window.last}`}` +
     `${Object.keys(s.counts).length === 0 ? "" : ` - ${Object.entries(s.counts).sort().map(([k, v]) => `${k} ${v}`).join(", ")}`}`;
+  const usageLine = (role: string, source: string, row: UsageSummary) =>
+    `Usage (${role}, ${source}): ${row.events} events, ${row.durationMs} ms, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`;
   return [
     "Escape Loop report (advisory; raw counts; catches and rule fires come from this machine's local log)",
     line("Misses by gate (ledger)", report.misses),
@@ -222,8 +297,8 @@ function render(report: EscapesReport): string {
     ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
     `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
-    ...Object.entries(report.usage).map(([role, row]) =>
-      `Usage (${role}, retained local events): ${row.events} events, ${row.durationMs} ms, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`),
+    ...Object.entries(report.usage).map(([role, row]) => usageLine(role, "retained local events", row)),
+    ...Object.entries(report.archivedUsage).map(([role, row]) => usageLine(role, "project archives", row)),
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";
 }
