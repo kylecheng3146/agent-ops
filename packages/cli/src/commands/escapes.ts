@@ -24,7 +24,35 @@ interface UsageSummary {
   knownCostUsd: number | null;
 }
 
+const tokenFields = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens"] as const;
+interface Dimensions {
+  role: "planner" | "author" | "advisory" | "review" | "learning";
+  provider: string;
+  outcome: string;
+  model: string;
+  effort: string;
+}
+interface UsageDetail extends UsageSummary, Dimensions {
+  tokens: Record<typeof tokenFields[number], {known: number; subtotal: number | null}>;
+}
+type Details = Map<string, UsageDetail>;
+
+function label(value: unknown, allowed: string[]): string {
+  return typeof value === "string" && allowed.includes(value) ? value : "unknown";
+}
+
+function learningLabels(settings: unknown) {
+  const {target, model, effort} = object(settings) ? settings : {};
+  const provider = label(target, ["agy", "claude", "codex"]);
+  const pinned = typeof model === "string" && model.length <= 64 &&
+    ((provider === "codex" && !/-(?:auto|default|latest|minimal|low|medium|high|xhigh)$/u.test(model) && /^gpt-\d+(?:\.\d+)*-[a-z]+$/u.test(model)) ||
+    (provider === "claude" && /^claude-(?:opus|sonnet|haiku)-\d+(?:-\d+)*$/u.test(model)) ||
+    (provider === "agy" && /^gemini-\d+(?:\.\d+)*-(?:flash|pro)-(?:low|medium|high)$/u.test(model)));
+  return {provider, model: pinned ? model : "unknown", effort: label(effort, ["minimal", "low", "medium", "high", "xhigh", "max"])};
+}
+
 export interface EscapesReport {
+  readonly usageDetails: readonly UsageDetail[];
   readonly archivedUsage: Record<"review" | "learning", UsageSummary>;
   readonly usage: Record<"planner" | "author" | "advisory", UsageSummary>;
   readonly misses: Section;
@@ -116,18 +144,39 @@ function addUsage(row: UsageSummary, durationMs: number, cost: number | undefine
   }
 }
 
-function addMetrics(row: UsageSummary, metrics: unknown): void {
+function recordUsage(row: UsageSummary, details: Details, dimensions: Dimensions, durationMs: number,
+  usage: Record<string, unknown> | undefined, cost: number | undefined): void {
+  const key = JSON.stringify(dimensions);
+  let group = details.get(key);
+  if (!group) {
+    const tokens = Object.fromEntries(tokenFields.map(field => [field, {known: 0, subtotal: null}])) as UsageDetail["tokens"];
+    group = {...dimensions, ...emptyUsage(), tokens};
+    details.set(key, group);
+  }
+  addUsage(row, durationMs, cost);
+  addUsage(group, durationMs, cost);
+  for (const field of tokenFields) {
+    const n = usage?.[field], token = group.tokens[field];
+    if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) continue;
+    const sum = (token.subtotal ?? 0) + n;
+    if (!Number.isSafeInteger(sum)) continue;
+    token.known++;
+    token.subtotal = sum;
+  }
+}
+
+function addMetrics(row: UsageSummary, metrics: unknown, details: Details, dimensions: Dimensions): void {
   if (!object(metrics) || typeof metrics.durationMs !== "number" || !Number.isFinite(metrics.durationMs) || metrics.durationMs < 0 ||
     (metrics.usage !== undefined && !object(metrics.usage))) throw new Error("Invalid metrics");
   const cost = metrics.usage?.costUsd;
   if (cost !== undefined && (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0)) throw new Error("Invalid cost");
   if (!Number.isFinite(row.durationMs + metrics.durationMs) || !Number.isFinite((row.knownCostUsd ?? 0) + (cost ?? 0)))
     throw new Error("Invalid usage subtotal");
-  addUsage(row, metrics.durationMs, cost);
+  recordUsage(row, details, dimensions, metrics.durationMs, metrics.usage, cost);
 }
 
 // Historical seals cover the raw report string. Final seals cover the parsed report object.
-function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, row: UsageSummary): void {
+function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, row: UsageSummary, details: Details): void {
   if (!object(sealed) || sealed.value === undefined || sha256(JSON.stringify(sealed.value)) !== sealed.digest)
     throw new Error("Invalid report seal");
   if (historical && typeof sealed.value !== "string") throw new Error("Invalid historical report");
@@ -141,12 +190,13 @@ function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, ro
     if (typeof attempt.sessionId !== "string" || !attempt.sessionId.trim()) throw new Error("Invalid session");
     const key = `${attempt.target}:${attempt.sessionId}`;
     if (seen.has(key)) continue;
-    addMetrics(row, attempt.metrics);
+    addMetrics(row, attempt.metrics, details, {role: "review", provider: attempt.target, model: "unknown", effort: "unknown",
+      outcome: label(attempt.status, ["PASS", "FAIL", "NOT_RUN"])});
     seen.add(key);
   }
 }
 
-async function archives(common: string, taskIds: Set<string>, warnings: string[]): Promise<EscapesReport["archivedUsage"]> {
+async function archives(common: string, taskIds: Set<string>, warnings: string[], details: Details): Promise<EscapesReport["archivedUsage"]> {
   const review = emptyUsage(), learning = emptyUsage(), seen = new Set<string>();
   for (const kind of ["receipts", "learning/trials"]) {
     const directory = join(common, "agent-ops", kind);
@@ -161,9 +211,12 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
           if (!object(value)) throw new Error("Invalid archive");
           if (kind === "learning/trials") {
             if (value.schemaVersion !== 1 || name !== digest(value) + ".json" || !Array.isArray(value.calls)) throw new Error("Invalid trial");
+            const labels = learningLabels(value.settings);
             for (const call of value.calls) {
-              try { addMetrics(learning, call?.result); }
-              catch { warnings.push("Skipped invalid archived learning metrics."); }
+              try {
+                addMetrics(learning, call?.result, details, {role: "learning", ...labels,
+                  outcome: call?.result?.failure === undefined ? "returned" : "failed"});
+              } catch { warnings.push("Skipped invalid archived learning metrics."); }
             }
           } else {
             if (value.tasks !== undefined && !Array.isArray(value.tasks)) throw new Error("Invalid receipt tasks");
@@ -175,7 +228,7 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
               if (reports === undefined) continue;
               if (!object(reports)) throw new Error("Invalid reviews");
               for (const entry of Object.values(reports)) {
-                try { reviewUsage(!historical && object(entry) ? entry.report : entry, historical, seen, review); }
+                try { reviewUsage(!historical && object(entry) ? entry.report : entry, historical, seen, review, details); }
                 catch { warnings.push("Skipped invalid archived review data."); }
               }
             }
@@ -190,7 +243,7 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
 }
 
 async function projectUsage(common: string, taskIds: ReadonlySet<string>, events: Awaited<ReturnType<typeof readLocalLog>>,
-  warnings: string[]): Promise<EscapesReport["usage"]> {
+  warnings: string[], details: Details): Promise<EscapesReport["usage"]> {
   const ids = new Set(taskIds);
   // Worktree-only QA tasks may have neither main-checkout state nor a finish receipt.
   try {
@@ -203,8 +256,12 @@ async function projectUsage(common: string, taskIds: ReadonlySet<string>, events
   const usage = {planner: emptyUsage(), author: emptyUsage(), advisory: emptyUsage()};
   for (const {event} of events) {
     if ((event.type !== "qa-session" && event.type !== "criteria-review") || !ids.has(event.taskId)) continue;
-    const row = usage[event.type === "qa-session" ? event.role : "advisory"];
-    addUsage(row, event.durationMs, event.usage === "unknown" ? undefined : event.usage.costUsd);
+    const role = event.type === "qa-session" ? event.role : "advisory";
+    const metrics = event.usage === "unknown" ? undefined : event.usage;
+    recordUsage(usage[role], details, {role, model: "unknown", effort: "unknown",
+      provider: event.type === "qa-session" ? event.host : "unknown",
+      outcome: event.type === "qa-session" ? event.outcome : label(event.status, ["RUNNING", "COMPLETED", "NOT_RUN", "CANCELLED"])},
+      event.durationMs, metrics, metrics?.costUsd);
   }
   return usage;
 }
@@ -224,7 +281,8 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
       .map(r => ({...(r.createdAt === undefined ? {} : {at: r.createdAt}), key: r.task?.origin?.kind ?? "undeclared"}));
   } catch { warnings.push("Task state unreadable; origin mix is empty."); }
   const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
-  const archivedUsage = await archives(common, taskIds, warnings);
+  const details: Details = new Map();
+  const archivedUsage = await archives(common, taskIds, warnings, details);
   let rules: Awaited<ReturnType<typeof loadRules>> = [];
   try { rules = await loadRules(root); }
   catch (error) { warnings.push(`Rules unreadable: ${error instanceof Error ? error.message : "unknown error"}`); }
@@ -249,7 +307,8 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
     archivedUsage,
-    usage: await projectUsage(common, taskIds, events, warnings),
+    usage: await projectUsage(common, taskIds, events, warnings, details),
+    usageDetails: [...details.values()],
     misses: section(records.map(r => ({at: r.declaredAt, key: r.label}))),
     catches: section(events.flatMap(e => e.event.type === "gate-catch" && (taskIds.size === 0 || taskIds.has(e.event.taskId)) ? [{at: e.timestamp, key: e.event.code}] : [])),
     origins: section(origins),
@@ -299,6 +358,11 @@ function render(report: EscapesReport): string {
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
     ...Object.entries(report.usage).map(([role, row]) => usageLine(role, "retained local events", row)),
     ...Object.entries(report.archivedUsage).map(([role, row]) => usageLine(role, "project archives", row)),
+    ...report.usageDetails.map(row => usageLine(row.role, [row.provider, row.model, row.effort, row.outcome].join(" / "), row) +
+      ", " + tokenFields.map(field => {
+        const token = row.tokens[field];
+        return `${field} ${token.subtotal ?? "UNKNOWN"} (${token.known}/${row.events})`;
+      }).join(", ")),
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";
 }
