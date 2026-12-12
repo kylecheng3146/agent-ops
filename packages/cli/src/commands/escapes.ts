@@ -5,7 +5,8 @@ import { buildQaHistory } from "../../../../runtime/src/qa/history.js";
 import { sha256 } from "../../../../runtime/src/fs/hash.js";
 import { isPinnedLearningModel } from "../../../../runtime/src/learning/setup.js";
 import { redactSecrets } from "../../../../runtime/src/security/redact.js";
-import { digest, object } from "../../../../runtime/src/learning/data.js";
+import { FileLearningStore } from "../../../../runtime/src/learning/store.js";
+import { digest, hash, object } from "../../../../runtime/src/learning/data.js";
 import { gitCommonDir, LEDGER_DIRECTORY, type EscapeRecord } from "../../../../runtime/src/escape/link.js";
 import { loadLessons } from "../../../../runtime/src/escape/lessons.js";
 import { reflectEscape, type ReflectorCall, type ReflectResult } from "../../../../runtime/src/escape/reflect.js";
@@ -54,6 +55,11 @@ function learningLabels(settings: unknown) {
 }
 
 export interface EscapesReport {
+  readonly learningOutcomes: {
+    trials: ReturnType<typeof emptyTrials>;
+    actions: Awaited<ReturnType<typeof learningActions>>;
+    experience: ExperienceCounts & {rate: number | null};
+  };
   readonly qaHistory: Awaited<ReturnType<typeof buildQaHistory>>;
   readonly usageDetails: readonly UsageDetail[];
   readonly archivedUsage: Record<"review" | "learning", UsageSummary>;
@@ -105,21 +111,72 @@ async function ledger(root: string, warnings: string[]): Promise<EscapeRecord[]>
   return records;
 }
 
+const emptyTrials = () => ({events: 0, PASS: 0, RETAIN_BASELINE: 0, NOT_RUN: 0, UNKNOWN: 0,
+  TARGET_FAILED: 0, NO_HOLDOUT_HEADROOM: 0});
+
+async function learningActions(common: string, warnings: string[]) {
+  try {
+    const {state} = await new FileLearningStore(common).current();
+    const counts = {adopt: 0, rollback: 0, retire: 0, active: state.active !== null};
+    for (const {action} of state.history) {
+      if (typeof action !== "string") throw new Error("Invalid action");
+      counts[action]++;
+    }
+    return counts;
+  } catch {
+    warnings.push("Learning state or active version unreadable; actions unknown.");
+    return null;
+  }
+}
+
+interface ExperienceCounts {records: number; incomplete: number; loaded: number; cited: number}
+
+function countExperience(value: Record<string, unknown>, name: string, counts: ExperienceCounts): void {
+  if (name !== digest(value) + ".json" || !Array.isArray(value.loaded) || !Array.isArray(value.modelReportedUses))
+    throw new Error("Invalid experience record");
+  const key = (row: unknown) => {
+    if (!object(row) || typeof row.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/u.test(row.id) || !hash(row.revision))
+      throw new Error("Invalid strategy reference");
+    return row.id + "@" + row.revision;
+  };
+  const loaded = new Set(value.loaded.map(key)), cited = new Set(value.modelReportedUses.map(key));
+  if (value.status === "NOT_RUN" || value.status === "CANCELLED") {
+    counts.incomplete++;
+    return;
+  }
+  if (value.status !== "COMPLETED") throw new Error("Invalid experience status");
+  counts.records++;
+  counts.loaded += loaded.size;
+  for (const id of cited) if (loaded.has(id)) counts.cited++;
+}
+
 /**
  * Learning use records that carry loadedHistory (one per criteria advisory that loaded history cases).
  * Experience use records have no loadedHistory and are skipped; loaded and used count records, not mentions.
  */
-async function history(common: string, warnings: string[]): Promise<HistorySection> {
+async function history(common: string, warnings: string[], experience: ExperienceCounts): Promise<HistorySection> {
   const directory = join(common, "agent-ops", "learning", "uses");
   let names: string[] = [];
-  try { names = (await readdir(directory)).filter(n => n.endsWith(".json")).sort(); } catch { /* no uses yet */ }
+  try {
+    if (await realpath(directory) !== join(await realpath(common), "agent-ops", "learning", "uses")) throw new Error("Linked archive");
+    names = (await readdir(directory)).filter(n => n.endsWith(".json")).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnings.push("Cannot read learning use records.");
+  }
   const loaded = new Map<string, number>(), used = new Map<string, number>();
   const bump = (map: Map<string, number>, ids: Set<string>) => { for (const id of ids) map.set(id, (map.get(id) ?? 0) + 1); };
   let n = 0;
   for (const name of names) {
     try {
-      if (!(await lstat(join(directory, name))).isFile()) throw new Error("not a regular file");
-      const value = JSON.parse(await readFile(join(directory, name), "utf8")) as { loadedHistory?: unknown; modelReportedUses?: unknown };
+      const path = join(directory, name), stat = await lstat(path);
+      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw new Error("Invalid use file");
+      const value: unknown = JSON.parse(await readFile(path, "utf8"));
+      if (!object(value)) throw new Error("Invalid use record");
+      if ("loaded" in value) {
+        if ("loadedHistory" in value) throw new Error("Ambiguous use record");
+        countExperience(value, name, experience);
+        continue;
+      }
       if (!Array.isArray(value.loadedHistory)) continue;
       n++;
       const ids = (rows: unknown, key: string) => new Set(Array.isArray(rows) ? rows.flatMap(row =>
@@ -199,7 +256,8 @@ function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, ro
   }
 }
 
-async function archives(common: string, taskIds: Set<string>, warnings: string[], details: Details): Promise<EscapesReport["archivedUsage"]> {
+async function archives(common: string, taskIds: Set<string>, warnings: string[], details: Details,
+  trials: ReturnType<typeof emptyTrials>): Promise<EscapesReport["archivedUsage"]> {
   const review = emptyUsage(), learning = emptyUsage(), seen = new Set<string>();
   for (const kind of ["receipts", "learning/trials"]) {
     const directory = join(common, "agent-ops", kind);
@@ -214,6 +272,12 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
           if (!object(value)) throw new Error("Invalid archive");
           if (kind === "learning/trials") {
             if (value.schemaVersion !== 1 || name !== digest(value) + ".json" || !Array.isArray(value.calls)) throw new Error("Invalid trial");
+            trials.events++;
+            const {status, reason} = value;
+            if (status === "PASS" || status === "RETAIN_BASELINE" || status === "NOT_RUN") trials[status]++;
+            else trials.UNKNOWN++;
+            if (status === "NOT_RUN" && reason === "TARGET_FAILED") trials.TARGET_FAILED++;
+            if (status === "RETAIN_BASELINE" && reason === "NO_HOLDOUT_HEADROOM") trials.NO_HOLDOUT_HEADROOM++;
             const labels = learningLabels(value.settings);
             for (const call of value.calls) {
               try {
@@ -285,7 +349,8 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   } catch { warnings.push("Task state unreadable; origin mix is empty."); }
   const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
   const details: Details = new Map();
-  const archivedUsage = await archives(common, taskIds, warnings, details);
+  const trials = emptyTrials();
+  const archivedUsage = await archives(common, taskIds, warnings, details, trials);
   let rules: Awaited<ReturnType<typeof loadRules>> = [];
   try { rules = await loadRules(root); }
   catch (error) { warnings.push(`Rules unreadable: ${error instanceof Error ? error.message : "unknown error"}`); }
@@ -304,11 +369,14 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
     return {id: lesson.id, label: lesson.label, fires: fired.length, applies: fired.filter(e => e.answer === "applies").length,
       na: fired.filter(e => e.answer === "na").length, status: status(fired.length)};
   });
-  const historySection = await history(common, warnings);
+  const experience = {records: 0, incomplete: 0, loaded: 0, cited: 0};
+  const historySection = await history(common, warnings, experience);
   const links = section(records.map(r => ({at: r.declaredAt, key: r.link.state})));
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
+    learningOutcomes: {trials, actions: await learningActions(common, warnings),
+      experience: {...experience, rate: experience.loaded === 0 ? null : experience.cited / experience.loaded}},
     qaHistory: await buildQaHistory(common),
     archivedUsage,
     usage: await projectUsage(common, taskIds, events, warnings, details),
@@ -337,6 +405,7 @@ function render(report: EscapesReport): string {
   const line = (name: string, s: Section) => `${name}: n=${s.n}${s.status === "ok" ? "" : " (insufficient-data)"}` +
     `${s.window.first === null ? "" : ` ${s.window.first} .. ${s.window.last}`}` +
     `${Object.keys(s.counts).length === 0 ? "" : ` - ${Object.entries(s.counts).sort().map(([k, v]) => `${k} ${v}`).join(", ")}`}`;
+  const {trials, actions, experience} = report.learningOutcomes;
   const {attempts, planningDiagnostics, reports, skipped} = report.qaHistory;
   const costLine = (row: typeof planningDiagnostics) =>
     `${row.events} events, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`;
@@ -363,6 +432,12 @@ function render(report: EscapesReport): string {
     ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
     `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
+    `Learn trials (all archives): ${trials.events}, PASS ${trials.PASS}, RETAIN_BASELINE ${trials.RETAIN_BASELINE}, ` +
+      `NOT_RUN ${trials.NOT_RUN}, UNKNOWN ${trials.UNKNOWN}, TARGET_FAILED ${trials.TARGET_FAILED}, NO_HOLDOUT_HEADROOM ${trials.NO_HOLDOUT_HEADROOM}`,
+    actions === null ? "Learn actions: UNKNOWN" :
+      `Learn actions: adopt ${actions.adopt}, rollback ${actions.rollback}, retire ${actions.retire}, active ${actions.active}`,
+    `Learn experience (model citations): completed ${experience.records}, incomplete ${experience.incomplete}, ` +
+      `loaded ${experience.loaded}, cited ${experience.cited}, rate ${experience.rate === null ? "UNKNOWN" : Math.round(experience.rate * 100) + "%"}`,
     `QA history (all archives, overlaps local usage, ${skipped} skipped)`,
     `QA attempts: ${costLine(attempts)}, ${attempts.sessions} sessions, ${attempts.durationMs} ms`,
     `QA planning diagnostics: ${costLine(planningDiagnostics)}`,
