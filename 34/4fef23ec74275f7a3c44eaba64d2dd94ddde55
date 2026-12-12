@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-85facd5d-bfe6-4066-8664-667aed5304fe: P0: Archived Review and Learn usage in escapes
+criteria:
+- archive-review: Add escapes archivedUsage.review using final sealed review attempts and sealed historical FAIL reports in project receipts. Count attempts with sessionId and metrics once per target/session across copies; reject bad seals. Report events, durationMs, knownCosts, unknownCosts and nullable knownCostUsd.
+- archive-learning: Expose archivedUsage.learning from this Git common dir digest-verified learning trials. Count each recorded call including failed calls. Missing cost stays unknown; zero counts as known. Same summary fields as review.
+- archive-safe: Show both archived summaries in text separately from retained events. Empty, malformed or corrupt sources must not break the report, leak content, or invent cost; warn on invalid artifacts. Preserve existing usage JSON and read-only behavior.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-344fef23ec74275f7a3c44eaba64d2dd94ddde55.json
+receipt-sha256: d87c4c8a3d888408bf3d9a9904ca322f8586a6b08b3a49b97548897d36b4895b
