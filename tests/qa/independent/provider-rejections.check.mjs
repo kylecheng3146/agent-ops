@@ -47,6 +47,11 @@ export const checks = {
     }
     for (const error of ['Error: quota exhausted.', 'API Error: 429 Too Many Requests', 'Individual quota reached.', 'You’ve hit your usage limit.', 'Rate limit'])
       assert.equal(rejectedCallReason(error), 'quota-exhausted');
+    for (const transcript of ['src/main.ts:403: forbidden', 'file.ts:401: login required', '  401 const code = "EPERM";',
+      'Checking ECONNRESET and permission denied', JSON.stringify({type: 'assistant', message: 'permission denied'}),
+      JSON.stringify({result: 'diagnosing ECONNRESET at foo.ts:403:'})]) {
+      assert.equal(rejectedCallReason(transcript + '\n' + JSON.stringify(limited)), 'quota-exhausted');
+    }
     assert.equal(rejectedCallReason('process failed'), 'capability-unavailable');
   },
   'rejection-priority': async () => {
@@ -74,7 +79,7 @@ export const checks = {
     const prose = await plan({message: 'quota exhausted'}, '', 0);
     assert.deepEqual(prose.hosts, ['agy']);
     assert.notEqual(prose.error?.code, 'QA_PROVIDER_LIMIT');
-    const quota = await plan({...limited, resetsAt: resetAt});
+    const quota = await plan({...limited, resetsAt: resetAt}, 'src/review.ts:403: const token = "ECONNRESET";');
     assert.deepEqual(quota.hosts, ['agy', 'claude']);
     assert.equal(quota.error?.code, 'QA_PROVIDER_LIMIT');
     assert.ok(quota.error.message.includes(resetAt));
