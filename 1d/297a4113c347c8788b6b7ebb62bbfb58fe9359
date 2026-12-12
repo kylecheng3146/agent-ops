@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-c83e5bd0-1698-4215-aa54-51423ecdb1b4: P0: Reproduce historical QA cost and outcome baselines
+criteria:
+- history-attempts: Add escapes qaHistory.attempts over all valid finished FileQaStore attempts. Include events, durationMs, sessions, knownCosts, unknownCosts (events minus known), nullable knownCostUsd. Count first reported cost per host/session in finishedAt order, including zero, even after missing values. Export runtime/src/qa/history.ts buildQaHistory(commonDir, fromMs?, toMs?) with optional epoch ms [from,to) by finishedAt.
+- history-planning: Expose qaHistory.planningDiagnostics with events, knownCosts, unknownCosts and nullable knownCostUsd for valid saved private planning-diagnostics by observedAt in same window. Validate session filename and QA version/session/usage. Keep separate from successful plans and overlapping local usage. Render both cost summaries in escapes text.
+- history-reports: Expose qaHistory.reports with events, PASS, FAIL, UNKNOWN case counts from verified reports by createdAt and show in text. Read only Git common directory. Empty or corrupt sources must not disrupt escapes. Skip bad artifacts, count unreadable or invalid sources in qaHistory.skipped without outputting private data. Preserve existing sections.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-1d297a4113c347c8788b6b7ebb62bbfb58fe9359.json
+receipt-sha256: 021d0e632ac04ccb6e9fcabeecee22b92adb14e08e5c109f2858ddbdb8233884
