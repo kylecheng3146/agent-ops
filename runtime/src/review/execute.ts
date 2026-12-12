@@ -363,8 +363,10 @@ export function providerRejection(output: string, passed: boolean): {reason: Rev
     if (!passed) diagnostics.push(line);
   }
   const message = diagnostics.join("\n");
-  if (/\b(?:permission[ _-]denied|access[ _-]denied|permission_error|operation not permitted|EACCES|EPERM|forbidden|403)\b/iu.test(message))
+  if (/\b(?:permission[ _-]denied|access[ _-]denied|permission_error|forbidden|403)\b/iu.test(message))
     return {reason: "permission-denied", resetAt: null};
+  if (/\b(?:operation not permitted|EACCES|EPERM)\b/iu.test(message))
+    return {reason: "capability-unavailable", resetAt: null};
   if (isNetworkFailure(message)) return {reason: "network-unreachable", resetAt: null};
   if (isLoginFailure(message) || /\b(?:authentication_error|invalid_api_key|invalid_token)\b/iu.test(message))
     return {reason: "login-required", resetAt: null};

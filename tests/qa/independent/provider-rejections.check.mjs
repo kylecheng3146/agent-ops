@@ -55,6 +55,9 @@ export const checks = {
       ['permission denied', 'permission-denied']]) {
       assert.equal(rejectedCallReason(cause + ' while checking quota\n' + JSON.stringify(limited)), reason);
     }
+    assert.equal(rejectedCallReason('Operation not permitted (os error 1) while checking quota'), 'capability-unavailable');
+    assert.equal(rejectedCallReason('quota exceeded: HTTP 403 Forbidden'), 'permission-denied');
+    assert.equal(rejectedCallReason(JSON.stringify({...limited, error: {type: 'permission_error'}})), 'permission-denied');
     assert.equal(rejectedCallReason('failed to read quota settings'), 'capability-unavailable');
     assert.equal(rejectedCallReason(JSON.stringify({...limited, usage: {input_tokens: 401}})), 'quota-exhausted');
   },
