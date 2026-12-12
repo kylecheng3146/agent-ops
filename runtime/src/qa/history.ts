@@ -16,11 +16,44 @@ function count(row: ReturnType<typeof costs>, usd: number | null): void {
   }
 }
 
+interface Observation {
+  time: number;
+  task: string;
+  cases: Map<string, {status: "PASS" | "FAIL" | "UNKNOWN"; evidence: string}>;
+}
+
+function rerunCounts(rows: Observation[]) {
+  const previous = new Map<string, Observation>();
+  const counts = {tasks: 0, repeatReports: 0, failedCases: 0, toPass: 0, toFail: 0, toUnknown: 0,
+    absent: 0, pending: 0, reusedEvidence: 0};
+  // Stable sort preserves the digest file order on timestamp ties.
+  for (const row of rows.sort((a, b) => a.time - b.time)) {
+    const prior = previous.get(row.task);
+    previous.set(row.task, row);
+    for (const result of row.cases.values()) if (result.status === "FAIL") counts.failedCases++;
+    if (!prior) continue;
+    counts.repeatReports++;
+    for (const [id, result] of prior.cases) {
+      if (result.status !== "FAIL") continue;
+      const next = row.cases.get(id);
+      if (!next) { counts.absent++; continue; }
+      if (next.status === "PASS") counts.toPass++;
+      else if (next.status === "FAIL") counts.toFail++;
+      else counts.toUnknown++;
+      if (result.evidence && result.evidence === next.evidence) counts.reusedEvidence++;
+    }
+  }
+  counts.tasks = previous.size;
+  counts.pending = counts.failedCases - counts.toPass - counts.toFail - counts.toUnknown - counts.absent;
+  return counts;
+}
+
 /** Independent archive windows [fromMs, toMs). These records overlap retained session telemetry. */
 export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs = Infinity) {
   const store = new FileQaStore(commonDir);
   const attempts = {...costs(), durationMs: 0, sessions: 0}, planningDiagnostics = costs();
   const reports = {events: 0, PASS: 0, FAIL: 0, UNKNOWN: 0};
+  const observations: Observation[] = [];
   const sessions = new Map<string, {time: number; cost: number | null}>();
   const included = (ms: number) => ms >= fromMs && ms < toMs;
   let skipped = 0;
@@ -45,9 +78,15 @@ export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs
             if (prior) count(attempts, null);
           } else if (kind === "report") {
             const report = await store.get({kind, digest});
-            if (!included(Date.parse(report.createdAt))) continue;
+            const time = Date.parse(report.createdAt);
+            if (!included(time)) continue;
+            const cases: Observation["cases"] = new Map();
             reports.events++;
-            for (const result of report.results) reports[result.status]++;
+            for (const result of report.results) {
+              reports[result.status]++;
+              cases.set(result.caseId, {status: result.status, evidence: result.executions.map(ref => ref.digest).sort().join(",")});
+            }
+            observations.push({time, task: report.version.taskId, cases});
           } else {
             const path = join(dir, file), stat = await lstat(path);
             if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Invalid diagnostic");
@@ -63,5 +102,5 @@ export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs
   }
   attempts.sessions = sessions.size;
   for (const {cost} of sessions.values()) count(attempts, cost);
-  return {attempts, planningDiagnostics, reports, skipped};
+  return {attempts, planningDiagnostics, reports, reruns: rerunCounts(observations), skipped};
 }

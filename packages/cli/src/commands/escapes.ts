@@ -54,7 +54,10 @@ function learningLabels(settings: unknown) {
   return {provider, model: pinned ? model : "unknown", effort: label(effort, ["minimal", "low", "medium", "high", "xhigh", "max"])};
 }
 
+interface ReviewCounts {upheld: number; refuted: number; primaryFailed: number}
+
 export interface EscapesReport {
+  readonly reviewOutcomes: ReviewCounts & {refutationRate: number | null};
   readonly learningOutcomes: {
     trials: ReturnType<typeof emptyTrials>;
     actions: Awaited<ReturnType<typeof learningActions>>;
@@ -235,14 +238,37 @@ function addMetrics(row: UsageSummary, metrics: unknown, details: Details, dimen
   recordUsage(row, details, dimensions, metrics.durationMs, metrics.usage, cost);
 }
 
+function countVerdict(report: Record<string, unknown>, seen: Set<string>, counts: ReviewCounts): void {
+  const {attempts, adversarial, status} = report;
+  if (!Array.isArray(attempts) || ![1, 2].includes(attempts.length) ||
+    !attempts.every(a => object(a) && typeof a.sessionId === "string" && a.sessionId.trim() &&
+      typeof a.target === "string" && ["claude", "codex", "agy"].includes(a.target))) return;
+  const [first, second] = attempts;
+  let outcome: keyof ReviewCounts;
+  if (!second) {
+    if (status !== "FAIL" || first.status !== "FAIL" || adversarial !== undefined) return;
+    outcome = "primaryFailed";
+  } else {
+    if (first.status !== "PASS" || first.sessionId === second.sessionId || second.status !== status ||
+      !object(adversarial) || adversarial.target !== second.target || adversarial.refuted !== (status === "FAIL")) return;
+    outcome = status === "FAIL" ? "refuted" : "upheld";
+  }
+  const key = JSON.stringify(attempts.map(a => [a.target, a.sessionId]));
+  if (seen.has(key)) return;
+  seen.add(key);
+  counts[outcome]++;
+}
+
 // Historical seals cover the raw report string. Final seals cover the parsed report object.
-function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, row: UsageSummary, details: Details): void {
+function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, row: UsageSummary, details: Details,
+  verdicts: Set<string>, counts: ReviewCounts): void {
   if (!object(sealed) || sealed.value === undefined || sha256(JSON.stringify(sealed.value)) !== sealed.digest)
     throw new Error("Invalid report seal");
   if (historical && typeof sealed.value !== "string") throw new Error("Invalid historical report");
   const report: unknown = typeof sealed.value === "string" && historical ? JSON.parse(sealed.value) : sealed.value;
   if (!object(report) || report.status !== (historical ? "FAIL" : "PASS") ||
     (report.attempts !== undefined && !Array.isArray(report.attempts))) throw new Error("Invalid report");
+  countVerdict(report, verdicts, counts);
   for (const attempt of report.attempts ?? []) {
     if (!object(attempt) || typeof attempt.target !== "string" || !["claude", "codex", "agy"].includes(attempt.target))
       throw new Error("Invalid review attempt");
@@ -257,7 +283,8 @@ function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, ro
 }
 
 async function archives(common: string, taskIds: Set<string>, warnings: string[], details: Details,
-  trials: ReturnType<typeof emptyTrials>): Promise<EscapesReport["archivedUsage"]> {
+  trials: ReturnType<typeof emptyTrials>, counts: ReviewCounts): Promise<EscapesReport["archivedUsage"]> {
+  const verdicts = new Set<string>();
   const review = emptyUsage(), learning = emptyUsage(), seen = new Set<string>();
   for (const kind of ["receipts", "learning/trials"]) {
     const directory = join(common, "agent-ops", kind);
@@ -295,7 +322,7 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
               if (reports === undefined) continue;
               if (!object(reports)) throw new Error("Invalid reviews");
               for (const entry of Object.values(reports)) {
-                try { reviewUsage(!historical && object(entry) ? entry.report : entry, historical, seen, review, details); }
+                try { reviewUsage(!historical && object(entry) ? entry.report : entry, historical, seen, review, details, verdicts, counts); }
                 catch { warnings.push("Skipped invalid archived review data."); }
               }
             }
@@ -350,7 +377,9 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const common = await gitCommonDir(gitRunner(root), root).catch(() => join(root, ".git"));
   const details: Details = new Map();
   const trials = emptyTrials();
-  const archivedUsage = await archives(common, taskIds, warnings, details, trials);
+  const counts = {upheld: 0, refuted: 0, primaryFailed: 0};
+  const archivedUsage = await archives(common, taskIds, warnings, details, trials, counts);
+  const pairs = counts.upheld + counts.refuted;
   let rules: Awaited<ReturnType<typeof loadRules>> = [];
   try { rules = await loadRules(root); }
   catch (error) { warnings.push(`Rules unreadable: ${error instanceof Error ? error.message : "unknown error"}`); }
@@ -375,6 +404,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
+    reviewOutcomes: {...counts, refutationRate: pairs === 0 ? null : counts.refuted / pairs},
     learningOutcomes: {trials, actions: await learningActions(common, warnings),
       experience: {...experience, rate: experience.loaded === 0 ? null : experience.cited / experience.loaded}},
     qaHistory: await buildQaHistory(common),
@@ -406,7 +436,8 @@ function render(report: EscapesReport): string {
     `${s.window.first === null ? "" : ` ${s.window.first} .. ${s.window.last}`}` +
     `${Object.keys(s.counts).length === 0 ? "" : ` - ${Object.entries(s.counts).sort().map(([k, v]) => `${k} ${v}`).join(", ")}`}`;
   const {trials, actions, experience} = report.learningOutcomes;
-  const {attempts, planningDiagnostics, reports, skipped} = report.qaHistory;
+  const {upheld, refuted, primaryFailed, refutationRate} = report.reviewOutcomes;
+  const {attempts, planningDiagnostics, reports, skipped, reruns} = report.qaHistory;
   const costLine = (row: typeof planningDiagnostics) =>
     `${row.events} events, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`;
   const usageLine = (role: string, source: string, row: UsageSummary) =>
@@ -438,10 +469,15 @@ function render(report: EscapesReport): string {
       `Learn actions: adopt ${actions.adopt}, rollback ${actions.rollback}, retire ${actions.retire}, active ${actions.active}`,
     `Learn experience (model citations): completed ${experience.records}, incomplete ${experience.incomplete}, ` +
       `loaded ${experience.loaded}, cited ${experience.cited}, rate ${experience.rate === null ? "UNKNOWN" : Math.round(experience.rate * 100) + "%"}`,
+    `Review (sealed archives): upheld ${upheld}, refuted ${refuted}, primary failed ${primaryFailed}, ` +
+      `refutation rate ${refutationRate === null ? "UNKNOWN" : Number((refutationRate * 100).toFixed(2)) + "%"}`,
     `QA history (all archives, overlaps local usage, ${skipped} skipped)`,
     `QA attempts: ${costLine(attempts)}, ${attempts.sessions} sessions, ${attempts.durationMs} ms`,
     `QA planning diagnostics: ${costLine(planningDiagnostics)}`,
     `QA reports: ${reports.events}, PASS ${reports.PASS}, FAIL ${reports.FAIL}, UNKNOWN ${reports.UNKNOWN}`,
+    `QA reruns (next report by case ID): ${reruns.tasks} tasks, ${reruns.repeatReports} repeat reports, ` +
+      `${reruns.failedCases} FAIL observations, to PASS ${reruns.toPass}, to FAIL ${reruns.toFail}, to UNKNOWN ${reruns.toUnknown}, ` +
+      `absent ${reruns.absent}, pending ${reruns.pending}, reused evidence ${reruns.reusedEvidence} (overlaps transitions)`,
     ...Object.entries(report.usage).map(([role, row]) => usageLine(role, "retained local events", row)),
     ...Object.entries(report.archivedUsage).map(([role, row]) => usageLine(role, "project archives", row)),
     ...report.usageDetails.map(row => usageLine(row.role, [row.provider, row.model, row.effort, row.outcome].join(" / "), row) +
