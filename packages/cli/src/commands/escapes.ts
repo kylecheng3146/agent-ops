@@ -14,7 +14,16 @@ export const MIN_SAMPLE = 10;
 
 type Window = { readonly first: string | null; readonly last: string | null };
 interface Section { readonly n: number; readonly status: "ok" | "insufficient-data"; readonly window: Window; readonly counts: Record<string, number> }
+interface UsageSummary {
+  events: number;
+  durationMs: number;
+  knownCosts: number;
+  unknownCosts: number;
+  knownCostUsd: number | null;
+}
+
 export interface EscapesReport {
+  readonly usage: Record<"planner" | "author" | "advisory", UsageSummary>;
   readonly misses: Section;
   readonly catches: Section;
   readonly origins: Section;
@@ -92,6 +101,34 @@ async function history(common: string, warnings: string[]): Promise<HistorySecti
   return {n, status: status(n), loaded: total, used: usedTotal, rate: total === 0 ? null : usedTotal / total, cases};
 }
 
+async function projectUsage(common: string, taskIds: ReadonlySet<string>, events: Awaited<ReturnType<typeof readLocalLog>>,
+  warnings: string[]): Promise<EscapesReport["usage"]> {
+  const ids = new Set(taskIds);
+  // Worktree-only QA tasks may have neither main-checkout state nor a finish receipt.
+  try {
+    for (const file of await readdir(join(common, "agent-ops", "qa", "control"), {withFileTypes: true})) {
+      if (file.isFile() && file.name.endsWith(".json")) ids.add(file.name.slice(0, -5));
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnings.push("QA controls unreadable; usage coverage may be incomplete.");
+  }
+  const empty = (): UsageSummary => ({events: 0, durationMs: 0, knownCosts: 0, unknownCosts: 0, knownCostUsd: null});
+  const usage = {planner: empty(), author: empty(), advisory: empty()};
+  for (const {event} of events) {
+    if ((event.type !== "qa-session" && event.type !== "criteria-review") || !ids.has(event.taskId)) continue;
+    const row = usage[event.type === "qa-session" ? event.role : "advisory"];
+    row.events++;
+    row.durationMs += event.durationMs;
+    const cost = event.usage === "unknown" ? undefined : event.usage.costUsd;
+    if (cost === undefined) row.unknownCosts++;
+    else {
+      row.knownCosts++;
+      row.knownCostUsd = (row.knownCostUsd ?? 0) + cost;
+    }
+  }
+  return usage;
+}
+
 /** Advisory, read-only and fail-open: every source that cannot be read becomes a warning. */
 export async function buildEscapesReport(root: string, home?: string): Promise<EscapesReport> {
   const warnings: string[] = [];
@@ -139,6 +176,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
   return {
+    usage: await projectUsage(common, taskIds, events, warnings),
     misses: section(records.map(r => ({at: r.declaredAt, key: r.label}))),
     catches: section(events.flatMap(e => e.event.type === "gate-catch" && (taskIds.size === 0 || taskIds.has(e.event.taskId)) ? [{at: e.timestamp, key: e.event.code}] : [])),
     origins: section(origins),
@@ -184,6 +222,8 @@ function render(report: EscapesReport): string {
     ...report.history.cases.map(c => `- ${c.id}: loaded ${c.loaded}, used ${c.used}${c.status === "ok" ? "" : " (insufficient-data)"}`),
     `History noise candidates: ${report.historyNoiseCandidates.length === 0 ? "none" :
       report.historyNoiseCandidates.map(c => `${c.id} (${c.reason})`).join("; ")}`,
+    ...Object.entries(report.usage).map(([role, row]) =>
+      `Usage (${role}, retained local events): ${row.events} events, ${row.durationMs} ms, known subtotal USD ${row.knownCostUsd ?? "UNKNOWN"} (${row.knownCosts} known, ${row.unknownCosts} unknown)`),
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";
 }
