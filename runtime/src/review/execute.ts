@@ -342,9 +342,9 @@ export function firstComplaint(...streams: readonly string[]): string | undefine
 
 // agy and Codex can print source and tool transcripts before a structured error.
 function explicitComplaint(line: string): boolean {
+  if (/^(?:(?:connect|read|write|getaddrinfo) )?E[A-Z]+(?::|\s|$)/u.test(line) && isNetworkFailure(line)) return true;
   return /^(?:(?:api |network |authentication )?error[: ]|fatal:|(?:http(?:\/[\d.]+)?|status)[: ]+\d{3}\b|401 unauthorized|403 forbidden|permission denied|access denied|operation not permitted|EACCES|EPERM)/iu.test(line) ||
-    isNetworkFailure(line.split(/\s+/u, 1)[0]!) ||
-    /^(?:(?:connect|read|write) E[A-Z]+|dial tcp|fetch failed|network is unreachable|could not resolve host|no such host)\b/iu.test(line) ||
+    /^(?:dial tcp|fetch failed|network is unreachable|could not resolve host|no such host)\b/iu.test(line) ||
     /^(?:(?:claude ai |individual )?(?:quota|rate limit|usage limit)|too many requests|you[’']ve hit|you have (?:hit|exceeded|reached))\b/iu.test(line) ||
     /^(?:not logged in|login required|log in to|authentication required|unauthenticated|unauthorized|(?:invalid|expired) (?:api key|token|credential))\b/iu.test(line);
 }
@@ -362,11 +362,12 @@ export function providerRejection(output: string, passed: boolean): {reason: Rev
         const hit = nativeProviderLimit(event);
         if (hit && (!limit || (hit.resetAt && !limit.resetAt))) limit = hit;
         if (!passed) {
+          if (event.type && event.type !== "error" && event.is_error !== true && !event.error && !hit &&
+            event.is_api_error_message !== true && event.api_error_status === undefined) continue;
           for (const field of ["api_error_status", "status", "status_code", "statusCode", "error", "api_error", "api_error_type", "code"]) {
             const value = event[field];
             if (value !== undefined) diagnostics.push(field + ": " + (typeof value === "string" ? value : JSON.stringify(value)));
           }
-          if (event.type && event.type !== "error" && event.is_error !== true && !event.error && !hit) continue;
           for (const field of ["message", "result", "detail", "stderr", "diagnostic", "error_description"]) {
             const value = event[field];
             if (typeof value === "string") for (const part of value.split("\n")) prose.push(part.trim());
@@ -378,7 +379,7 @@ export function providerRejection(output: string, passed: boolean): {reason: Rev
     if (!passed) prose.push(line);
   }
   // Codex may report its limit only in a final ERROR line after a transcript.
-  const mixed = limit || (prose.length > 1 && /\b(?:quota|rate limit|usage limit|too many requests)\b/iu.test(output));
+  const mixed = limit || prose.length > 1;
   const message = [...diagnostics, ...(mixed ? prose.filter(explicitComplaint) : prose)].join("\n");
   const httpStatus = /\b(?:HTTP(?:\/[\d.]+)?|status|status_code|statusCode|api_error_status|code)[: ]+403\b|\b403 forbidden\b/iu;
   if (/\b(?:permission[ _-]denied|access[ _-]denied|permission_error|forbidden)\b/iu.test(message) || httpStatus.test(message))

@@ -39,7 +39,32 @@ async function plan(output, stderr = '', exitCode = 1, available = ['agy', 'clau
   }
 }
 
+const sourceLines = [
+  String.raw`/\b(?:ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)\b|getaddrinfo|fetch failed|dial tcp/iu;`,
+  '`getaddrinfo` in the troubleshooting guide',
+  'src/host.ts:401: const code = "forbidden";',
+  'src/host.ts:403: const code = "ECONNRESET";',
+  JSON.stringify({type: 'assistant', message: 'permission denied', code: 401})
+];
+
 export const checks = {
+  'transcript-limit': async () => {
+    const {rejectedCallReason} = await load('runtime/src/review/execute.js');
+    for (const line of sourceLines) {
+      for (const error of [codexLimit, JSON.stringify(limited)])
+        assert.equal(rejectedCallReason(line + '\n' + error), 'quota-exhausted');
+    }
+    assert.equal(rejectedCallReason('src/file.ts:403: forbidden\nprocess failed'), 'capability-unavailable');
+    assert.equal(rejectedCallReason('getaddrinfo ENOTFOUND api.example.invalid\n' + codexLimit), 'network-unreachable');
+  },
+  'planner-transcript': async () => {
+    const noise = sourceLines.join('\n');
+    for (const [output, stderr] of [[{}, noise + '\n' + codexLimit], [limited, noise]]) {
+      const failed = await plan(output, stderr, 1, ['codex', 'claude']);
+      assert.deepEqual(failed.hosts, ['codex', 'claude']);
+      assert.equal(failed.error?.code, 'QA_PROVIDER_LIMIT');
+    }
+  },
   'structured-rejection': async () => {
     const {rejectedCallReason} = await load('runtime/src/review/execute.js');
     for (const data of [limited, {error: {type: 'rate_limit_error'}}, {error: {codexErrorInfo: {code: 'usage_limit_reached'}}},
