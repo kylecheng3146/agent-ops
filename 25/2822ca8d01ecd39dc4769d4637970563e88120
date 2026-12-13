@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-a27f2a10-91cd-4a0d-9777-21cfacfa787d: P1: Remember QA planner limits across task retries
+criteria:
+- planner-retry-window: Across runQaPlanning calls, skip a previously limited planner until its future native reset, otherwise use consecutive 5, 15, 30, 60, 120 minute delays capped at 120 from observation. Eligible at equality on next real work. Use injected now. Preserve original unknown reset in first failure.
+- planner-scope: With unconfirmed account identity isolate private planner cooldown by repository common dir, local user, QA task, provider, model and effort. Persist across FileQaStore instances. Skip only cooling hosts, keep current eligible order and implementation independence. No session report or provider call for skipped hosts, no timers. Exhaustion remains QA_PROVIDER_LIMIT.
+- planner-recovery: Only genuine planner quota errors increment cooldown. A valid stored plan clears that target streak. Nonquota errors do not schedule cooldown. Existing control lock and ownership fence concurrent probes and stale outcomes. Document manual per-task cache removal while idle. Preserve author and Run behavior.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-252822ca8d01ecd39dc4769d4637970563e88120.json
+receipt-sha256: f6c455ad409d0c9d7ffbce7c8a6b867d84cd21fed147087bb23e4b7aa237384c
