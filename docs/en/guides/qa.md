@@ -99,6 +99,20 @@ must still be eligible to resume. These grants apply only to QA. Formal review
 still uses `independent-review`. Check project trust after changing the lists.
 Updates and `--qa off` retain them for enrolled tasks.
 
+### Planner cooldowns
+
+A retry skips a limited planner until its reported future reset. Without one,
+consecutive limits delay the next attempt by 5, 15, 30, 60, then 120 minutes
+(maximum). A valid saved plan clears that planner’s count. QA tries other
+eligible hosts or stays blocked. It never schedules a background call.
+
+Linked worktrees share this private cache for the same OS user, task, planner
+host, model and effort. Provider account changes cannot be detected reliably.
+After switching accounts, wait for QA to be idle and move the task directory
+`agent-ops/qa/planner-cooldowns/<task-id>` out of the Git common directory
+(shown by `git rev-parse --git-common-dir`) to clear its planner cooldowns.
+This leaves the QA control record, author and Run sessions intact.
+
 Runners must be able to collect newly authored materials. This source repository
 provides `node tests/qa/acceptance.mjs`: it loads
 `tests/qa/independent/**/*.check.mjs` exporting a `checks` object of stable IDs and

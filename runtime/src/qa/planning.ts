@@ -224,7 +224,7 @@ export async function runQaPlanning(options: QaPlanningOptions): Promise<QaPlann
     } catch (error) {
       await report(qaSessionOutcome(error));
       if (!(error instanceof QaProviderLimitError)) throw error;
-      limited.push({host: choice.host, resetAt: error.resetAt});
+      limited.push({host: choice.host, resetAt: error.resetAt, ...(error.retryAt ? {retryAt: error.retryAt} : {})});
     }
   }
 }
@@ -235,7 +235,10 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
   const taskId = options.version.taskId;
   const session = qaSession(choice, {sessionId: randomUUID(), implementationSessionId: options.implementationSessionId,
     implementationHost: options.implementationHost, writable: false});
-  const claimed = await claimQaControl(options.store, {taskId, controllerId: options.controllerId, session, state: "planning",
+  // No verified provider account/pool identity: restrict reuse to this user, common directory and task.
+  const plannerKey = sha256(canonicalJson({uid: process.getuid?.() ?? null, host: choice.host,
+    model: options.model ?? null, effort: options.effort ?? null}));
+  const claimed = await claimQaControl(options.store, {taskId, plannerKey, controllerId: options.controllerId, session, state: "planning",
     explicit: options.explicit, now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
   // ponytail: the read-only planner runs inside this controller, so the controller is the owner whose death is checked.
   const held = await registerQaProcess(options.store, claimed, process.pid, now(), options.probe).catch(async error => {
@@ -312,11 +315,16 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
     const blockers = environment.filter(qaEnvironmentBlocks).map(e => `${e.name}: ${e.status}`);
     const state = blockers.length > 0 ? "blocked" : plan.questions.some(q => q.required) ? "awaiting-input" : "plan-ready";
     released = true;
-    await releaseQaControl(options.store, held, {state, plan: ref}, now());
+    await releaseQaControl(options.store, held, {state, plan: ref}, now(), {key: plannerKey, outcome: "success"});
     return {state, plan: ref, blockers, usage};
   } catch (error) {
-    if (!released) await releaseQaControl(options.store, held, {state: "blocked",
-      ...(error instanceof AgentOpsError && error.code === "QA_NATIVE_DENIED" ? {continuation: false, plan: null} : {})}, now()).catch(() => undefined);
+    if (!released) {
+      const release = releaseQaControl(options.store, held, {state: "blocked",
+        ...(error instanceof AgentOpsError && error.code === "QA_NATIVE_DENIED" ? {continuation: false, plan: null} : {})}, now(),
+        error instanceof QaProviderLimitError ? {key: plannerKey, outcome: {resetAt: error.resetAt}} : undefined);
+      if (error instanceof QaProviderLimitError) await release;
+      else await release.catch(() => undefined);
+    }
     if (diagnostic !== undefined) await writePrivateFile(join(options.store.directory, "planning-diagnostics", `${session.sessionId}.json`),
       `${canonicalJson({schemaVersion: 1, version: options.version, session, usage, observedAt: now(), ...diagnostic,
         error: redactSecrets(error instanceof Error ? error.message : String(error)).slice(0, 4096)})}\n`, options.store.commonDir).catch(() => {

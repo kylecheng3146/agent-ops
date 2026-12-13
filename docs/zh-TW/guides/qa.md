@@ -79,6 +79,19 @@ planner 可用 `agy`、`codex`、`claude`，author 只可用 `codex` 和 `claude
 這些設定只授權 QA，正式 review 仍只使用 `independent-review`。
 調整後請檢查專案信任狀態。更新或執行 `--qa off` 時會保留清單供已登記的任務使用。
 
+### Planner 冷卻
+
+重試時會跳過額度已用完的 planner，直到供應商回報的重置時間。
+若沒有未來的重置時間，連續遇限時依序冷卻 5、15、30、60、120 分鐘，最多 120 分鐘。
+成功儲存有效計畫後會清除該 planner 的計數。QA 會嘗試其他符合資格的主機，
+全部遇限就維持阻擋，不會在背景發出付費請求。
+
+同一作業系統使用者在相連的 worktree 中，只有任務、planner 主機、模型與推理強度
+都相同時才共用這份私有快取。系統無法可靠辨識供應商帳號是否已切換。
+若換帳號後要手動清除，請等 QA 閒置，用 `git rev-parse --git-common-dir`
+找出 Git 共用目錄，再把其中的 `agent-ops/qa/planner-cooldowns/<task-id>`
+移到共用目錄外。這只清除該任務的 planner 冷卻，會保留 QA 控制紀錄、author 和 Run 工作階段。
+
 ## 指令
 
 | 指令 | 作用 |

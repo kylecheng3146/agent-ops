@@ -29,14 +29,16 @@ export function configuredQaHosts(config: Pick<AgentOpsConfig, "reviewRoles" | "
 export interface QaHostChoice { readonly host: ReviewTargetId; readonly fallbackReason: string | null }
 /** One session hit a provider limit; resetAt is the provider's reported reset, null when unknown. */
 export class QaProviderLimitError extends AgentOpsError {
-  constructor(message: string, readonly resetAt: string | null, options?: {recoveryPaths?: readonly string[]}) {
+  readonly retryAt?: string;
+  constructor(message: string, readonly resetAt: string | null, options?: {recoveryPaths?: readonly string[]; retryAt?: string}) {
     super("QA_PROVIDER_LIMIT", message, options);
+    if (options?.retryAt !== undefined) this.retryAt = options.retryAt;
   }
 }
-/** A host whose session in this QA step hit a provider limit; QA never waits for its reset. */
-export interface QaLimitedHost { readonly host: ReviewTargetId; readonly resetAt: string | null }
+/** A local retry deadline is not a provider-reported reset. */
+export interface QaLimitedHost { readonly host: ReviewTargetId; readonly resetAt: string | null; readonly retryAt?: string }
 const resets = (limited: readonly QaLimitedHost[]) =>
-  limited.map(l => `${l.host} ${l.resetAt === null ? "with an unknown reset" : `until ${l.resetAt}`}`).join(", ");
+  limited.map(l => l.retryAt ? `${l.host} cooling down until ${l.retryAt}` : `${l.host} ${l.resetAt === null ? "with an unknown reset" : `until ${l.resetAt}`}`).join(", ");
 /**
  * Prefer a host other than the implementer's; a same-host session is allowed only with its reason recorded.
  * Provider-limited hosts are skipped in configured order; with none left QA stops blocked and reports the resets.
@@ -113,6 +115,7 @@ export interface QaClaim {
   readonly controllerId: string;
   readonly session: QaSession;
   readonly state: Extract<QaState, "planning" | "testing">;
+  readonly plannerKey?: string;
   /** A user-initiated command may restart after Stop; automatic continuation may not. */
   readonly explicit?: boolean;
   readonly now: string;
@@ -131,6 +134,12 @@ export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promis
   }
   if (current !== null && !current.continuation && claim.explicit !== true)
     throw new AgentOpsError("QA_CONTINUATION_DISABLED", "QA was stopped for this task; only an explicit QA command may continue it.");
+  // The revision CAS below rejects races with any intervening claim or release.
+  if (claim.plannerKey !== undefined) {
+    const cooldown = await store.plannerCooldown(claim.taskId, claim.plannerKey);
+    if (cooldown && cooldown.retryAt > Date.parse(claim.now))
+      throw new QaProviderLimitError("The QA planner is cooling down.", null, {retryAt: new Date(cooldown.retryAt).toISOString()});
+  }
   return await store.updateControl(claim.taskId, current?.revision ?? 0, saved => ({schemaVersion: 1, taskId: claim.taskId,
     revision: (saved?.revision ?? 0) + 1, generation: (saved?.generation ?? 0) + 1, state: claim.state, continuation: true,
     owner: {controllerId: claim.controllerId, session: claim.session, processId: null, processIdentity: null},
@@ -160,11 +169,17 @@ export async function registerQaProcess(store: FileQaStore, held: QaControl, pid
 }
 /** Releases only the exact generation and owner that claimed it; anything else is a stale result. */
 export async function releaseQaControl(store: FileQaStore, held: QaControl,
-  patch: Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native">>, now: string): Promise<QaControl> {
-  return await store.updateControl(held.taskId, held.revision, current => {
+  patch: Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native">>, now: string,
+  planner?: {key: string; outcome: "success" | {resetAt: string | null}}): Promise<QaControl> {
+  let cacheError: unknown;
+  const released = await store.updateControl(held.taskId, held.revision, async current => {
     if (!owns(current, held)) throw new AgentOpsError("QA_STALE_WRITER", "QA control moved to another owner, generation or stop; this session's result is rejected.");
+    // Never strand a live controller if the private cache cannot be written.
+    if (planner) await store.recordPlannerOutcome(held.taskId, planner.key, now, planner.outcome).catch(error => {cacheError = error;});
     return {...current, ...patch, revision: current.revision + 1, owner: null, updatedAt: now};
   }).catch(stale);
+  if (cacheError) throw cacheError;
+  return released;
 }
 
 async function waitDead(owner: QaOwner, probe: QaProcessProbe): Promise<boolean> {
