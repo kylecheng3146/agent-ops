@@ -454,6 +454,29 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "plannerTargets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "agy",
+              "claude",
+              "codex"
+            ]
+          }
+        },
+        "authorTargets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          }
         }
       }
     }

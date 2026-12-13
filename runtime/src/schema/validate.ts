@@ -737,7 +737,7 @@ export function validateConfig(value: unknown): ValidationResult<AgentOpsConfig>
     return failure("INVALID_LEARNING_SETUP", "$.learning", "Learning registration requires bounded suite identity, confirmation flags and explicit settings.");
   }
   if (root.qa !== undefined && !validQaConfig(root.qa))
-    return failure("INVALID_QA_CONFIG", "$.qa", "QA requires an explicit enabled boolean and no execution overrides.");
+    return failure("INVALID_QA_CONFIG", "$.qa", "QA requires an enabled boolean. Optional plannerTargets and authorTargets must be nonempty unique host lists (Claude or Codex, plus agy for planning only).");
 
   return success(root as unknown as AgentOpsConfig);
 }

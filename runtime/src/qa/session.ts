@@ -13,9 +13,17 @@ const exec = promisify(execFile);
 /** Agy keeps its read-only reviewer uses; it is never a writable QA author. */
 const WRITABLE: readonly ReviewTargetId[] = ["claude", "codex"];
 
-/** QA authors may need explicitly configured writable hosts outside the final review chain. */
-export function configuredQaHosts(config: Pick<AgentOpsConfig, "reviewRoles">): ReviewTargetId[] {
-  return [...new Set(config.reviewRoles?.flatMap(role => role.targets) ?? [])];
+/** Resolve each role independently before combining the CLI pool, so a grant never leaks to the other role. */
+export function configuredQaHosts(config: Pick<AgentOpsConfig, "reviewRoles" | "qa">, role?: "planner" | "author",
+  available?: readonly ReviewTargetId[]): ReviewTargetId[] {
+  const {plannerTargets, authorTargets} = config.qa ?? {};
+  // Legacy delivery callers may supply their own pool in place of reviewRoles.
+  const legacy = available !== undefined && plannerTargets === undefined && authorTargets === undefined
+    ? available : config.reviewRoles?.flatMap(entry => entry.targets) ?? [];
+  const planner = plannerTargets ?? legacy;
+  const author = (authorTargets ?? legacy).filter(host => WRITABLE.includes(host));
+  const targets = role === "planner" ? planner : role === "author" ? author : [...planner, ...author];
+  return [...new Set(targets)].filter(host => available === undefined || available.includes(host));
 }
 
 export interface QaHostChoice { readonly host: ReviewTargetId; readonly fallbackReason: string | null }

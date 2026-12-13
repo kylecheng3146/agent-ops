@@ -18,7 +18,7 @@ import { storeQaMaterials } from "./materials.js";
 import { runQaPlanning } from "./planning.js";
 import { qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
 import { changedQaMaterial, currentQaAttestation, executeQaAttempt, qaContractsMatch, qaUsageSum, sealQaAttestation } from "./proof.js";
-import { claimQaControl, releaseQaControl, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
+import { claimQaControl, configuredQaHosts, releaseQaControl, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
 import type { FileQaStore } from "./store.js";
 import type { QaAuthorResponse, QaControl, QaPlan, QaReference, QaState, QaUsage, QaVersion } from "./types.js";
 
@@ -155,7 +155,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       ...(surface !== undefined && "included" in surface ? {surfaceIds: surface.included.map(s => s.id)} : {}),
       runners: options.config.verification.acceptanceRunners ?? [], advisory: options.advisory,
       ...(root.createdSourceCommit === undefined ? {} : {baselineCommit: root.createdSourceCommit}),
-      available: options.available, implementationHost: options.implementationHost, implementationSessionId: options.implementationSessionId,
+      available: configuredQaHosts(options.config, "planner", options.available), implementationHost: options.implementationHost, implementationSessionId: options.implementationSessionId,
       controllerId: options.controllerId, ...(options.explicit === undefined ? {} : {explicit: options.explicit}),
       ...(options.planningRunner === undefined ? {} : {runner: options.planningRunner}), ...(options.signal === undefined ? {} : {signal: options.signal}),
       now, ...(options.probe === undefined ? {} : {probe: options.probe}),
@@ -192,11 +192,12 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   } else {
     if (options.spend === false) return await sessionRequired();
     const startedAt = now();
+    const available = configuredQaHosts(options.config, "author", options.available);
     let authored: QaAuthorResult;
     let parent: string | undefined;
     if (control.native !== undefined && control.state === "blocked") {
       log(`QA author for ${taskId}: resuming the paused native session.`);
-      authored = await resumeQaAuthor({store, version: current, plan: planRef, controllerId: options.controllerId, host: options.host,
+      authored = await resumeQaAuthor({available, store, version: current, plan: planRef, controllerId: options.controllerId, host: options.host,
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),
         ...(options.explicit === undefined ? {} : {explicit: options.explicit}), ...(options.signal === undefined ? {} : {signal: options.signal}),
         now, ...(options.probe === undefined ? {} : {probe: options.probe}),
@@ -205,7 +206,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       log(`QA author for ${taskId}: one fresh isolated writable session.`);
       parent = await mkdtemp(join(options.checkouts ?? tmpdir(), `agent-ops-qa-${taskId.slice(0, 40)}-`));
       authored = await runQaAuthor({store, root: options.root, version: current, plan: planRef, checkout: join(parent, "checkout"),
-        available: options.available, implementationHost: options.implementationHost, implementationSessionId: options.implementationSessionId,
+        available, implementationHost: options.implementationHost, implementationSessionId: options.implementationSessionId,
         controllerId: options.controllerId, host: options.host, ...(options.explicit === undefined ? {} : {explicit: options.explicit}),
         ...(options.signal === undefined ? {} : {signal: options.signal}), now, ...(options.probe === undefined ? {} : {probe: options.probe}),
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),

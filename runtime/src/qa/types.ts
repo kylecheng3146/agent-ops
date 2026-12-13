@@ -3,7 +3,11 @@ import type { AcceptanceRun } from "../verify/acceptance-protocol.js";
 import type { ScenarioId, SurfaceScenario } from "../surface/schema.js";
 
 export const QA_SCHEMA_VERSION = 1 as const;
-export interface QaConfig { readonly enabled: boolean }
+export interface QaConfig {
+  readonly enabled: boolean;
+  readonly plannerTargets?: readonly ReviewTargetId[];
+  readonly authorTargets?: readonly Exclude<ReviewTargetId, "agy">[];
+}
 export interface QaPolicyBinding {
   readonly schemaVersion: 1;
   readonly required: true;

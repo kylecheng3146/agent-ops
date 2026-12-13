@@ -315,6 +315,7 @@ async function authorOnce(options: QaAuthorOptions, choice: QaHostChoice, checko
 }
 
 export interface QaResumeOptions extends Pick<QaAuthorOptions, "store" | "version" | "plan" | "controllerId" | "host" | "signal" | "now" | "probe" | "onSession" | "idleMs"> {
+  readonly available?: readonly ReviewTargetId[];
   /** A user command; automatic continuation waits for a known provider reset and never follows a denial. */
   readonly explicit?: boolean;
 }
@@ -327,6 +328,8 @@ export async function resumeQaAuthor(options: QaResumeOptions): Promise<QaAuthor
   const taskId = options.version.taskId;
   const native = (await options.store.readControl(taskId))?.native;
   if (native === undefined) throw new AgentOpsError("QA_RESUME_UNAVAILABLE", "No paused native QA session is saved for this task.");
+  if (native.session.host === "agy" || (options.available !== undefined && !options.available.includes(native.session.host)))
+    throw new AgentOpsError("QA_RESUME_UNAVAILABLE", "The paused QA session host is no longer an eligible author.");
   if (options.explicit !== true && native.reason === "provider-limit" && (native.resetAt === null || Date.parse(now()) < Date.parse(native.resetAt)))
     throw new AgentOpsError("QA_PROVIDER_WAIT", "The provider limit has no known reset yet; no blind retry is made.");
   const held = await claimQaControl(options.store, {taskId, controllerId: options.controllerId, session: native.session, state: "testing",

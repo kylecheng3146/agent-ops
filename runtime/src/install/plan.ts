@@ -285,7 +285,7 @@ function buildConfig(
     securityExceptions: existing?.securityExceptions ?? [],
     ...(reviewRoles === undefined ? {} : { reviewRoles: [...reviewRoles] }),
     ...(effectiveWorktree === undefined ? {} : { worktree: effectiveWorktree }),
-    ...(qaEnabled === undefined ? (existing?.qa === undefined ? {} : {qa: existing.qa}) : {qa: {enabled: qaEnabled}})
+    ...(qaEnabled === undefined ? (existing?.qa === undefined ? {} : {qa: existing.qa}) : {qa: {...existing?.qa, enabled: qaEnabled}})
   };
 }
 

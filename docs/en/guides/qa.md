@@ -84,11 +84,20 @@ The planner and author prefer a configured host other than the implementer's;
 a same-host fresh session is allowed and its fallback reason is recorded. Only
 Claude and Codex may author materials; agy stays a read-only reviewer.
 
-QA chooses from the CLI targets explicitly registered across `reviewRoles`;
-formal reviews still use only `independent-review`. For two fresh agy review
-rounds with a writable Claude QA author, configure `independent-review` with
-`targets: ["agy"]` and the existing `implementation` role with
-`targets: ["claude"]`. No unconfigured host is added automatically.
+By default each role uses the targets across `reviewRoles` in first-seen order,
+subject to write capability. To give the planner and author separate ordered
+lists, set the project’s `qa` field, for example
+
+```json
+{"enabled": true, "plannerTargets": ["agy", "codex"], "authorTargets": ["claude"]}
+```
+
+Each optional list replaces that role’s defaults and must be nonempty with
+unique entries. The planner accepts `agy`, `codex` and `claude`. Authors can
+use only `codex` or `claude`. A limit cannot expand a list. A paused author
+must still be eligible to resume. These grants apply only to QA. Formal review
+still uses `independent-review`. Check project trust after changing the lists.
+Updates and `--qa off` retain them for enrolled tasks.
 
 Runners must be able to collect newly authored materials. This source repository
 provides `node tests/qa/acceptance.mjs`: it loads
