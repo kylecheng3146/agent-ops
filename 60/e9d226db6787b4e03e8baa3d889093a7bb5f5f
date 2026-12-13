@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-c8c9a95d-71b9-44be-9a21-9dc61383e481: P1: Scope QA providers by planner and author role
+criteria:
+- qa-role-config: Accept optional independent ordered qa.plannerTargets (agy, claude, codex) and qa.authorTargets (claude, codex) as nonempty duplicate-free lists in runtime and JSON schema. Reject unknown keys and preserve legacy enabled-only config. Retain lists on update and QA toggle. Bind explicit lists to trust even when disabled.
+- qa-role-order: configuredQaHosts(config, role) resolves planner or author independently in explicit order or legacy reviewRoles order (author writable only). With no role return their union, preserving legacy order for old configs. Do not grant QA entries to other roles.
+- qa-role-boundary: QA delivery intersects role lists with available hosts in role order, keeps legacy injected availability when neither list set, and respects non-implementer preference and existing quota fallback within role. A paused author outside explicit QA policy must not resume. Keep trust gate and agy read-only.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-60e9d226db6787b4e03e8baa3d889093a7bb5f5f.json
+receipt-sha256: 01a9b0bc2b05a5b6777b2bf42f99d0b4b660fccb27b2b64431d042315557a908
