@@ -521,6 +521,8 @@ init/update 預設 ON。`--qa off` 寫入 `"qa": {"enabled": false}`，之後更
 例如 `{"claude":{"model":"sonnet"},"codex":{"effort":"medium"}}` 會在每次執行時依主機套用設定，遇到額度限制切換時也一樣。
 Claude 和 Codex 可指定 model、effort 或兩者，agy 只接受 model。
 識別碼長度為 1 至 128，限英數字與 `._:/-`，開頭須為英數字。冷卻時間依實際主機、模型和推理強度分開計算。
+即使關閉 QA，變更這些設定也會改變設定雜湊。新登記任務的政策雜湊會納入這些設定。
+已登記任務保留原有政策，但先前的 QA 計畫與驗收證明會失效，重新規劃與執行 QA 可能產生費用。
 正式 review 只使用 `independent-review`。QA 以受信任的
 `verification.acceptanceRunners` 執行案例；不新增 runner、
 相依套件或瀏覽器引擎。沒有設定 runner 時，新的交付不會登記（採用或先前已登記者回報

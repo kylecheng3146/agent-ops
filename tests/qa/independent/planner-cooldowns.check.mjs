@@ -63,6 +63,17 @@ export const checks = {
     assert.equal(calculateConfigHash({qa: {enabled: false}}), calculateConfigHash({}));
     assert.notEqual(calculateConfigHash({qa}), calculateConfigHash({}));
     assert.deepEqual(configuredQaHosts({qa}), []);
+
+    const {qaConfigHash} = await load('gate.js');
+    const {qaPolicyBinding} = await load('policy.js');
+    const {qaContractsMatch} = await load('proof.js');
+    const current = {qa: {...qa, enabled: true}, verification: {}};
+    const changed = {qa: {...current.qa, plannerSettings: {...plannerSettings, claude: {model: 'opus'}}}, verification: {}};
+    const policy = config => qaPolicyBinding(config, '2026-03-01T00:00:00Z', 'create', false, 'darwin').policyHash;
+    assert.notEqual(policy(current), policy(changed));
+    const frozen = {policyHash: policy(current), configHash: qaConfigHash(current)};
+    assert.equal(qaContractsMatch(frozen, {...frozen, configHash: qaConfigHash(changed)}), false);
+    assert.equal(qaContractsMatch(frozen, {...frozen, configHash: qaConfigHash(current)}), true);
   },
   'planner-settings-call': () => fixture(async ({limit, calls, hosts}) => {
     await limit({plannerSettings, available: ['claude', 'codex'], model: 'legacy', effort: 'low'});

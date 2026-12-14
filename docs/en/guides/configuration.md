@@ -602,6 +602,10 @@ For example, `{"claude":{"model":"sonnet"},"codex":{"effort":"medium"}}` selects
 settings on each attempt, including quota fallback. Claude and Codex accept model, effort or both.
 agy accepts only model. Use 1–128 ASCII letters, digits or `._:/-`, starting with a letter or digit.
 Cooldowns follow the selected host, model and effort.
+Changing these settings changes the configuration hash even when QA is disabled.
+New enrollments include the settings in the policy hash. Existing tasks keep their frozen
+policy, but their previous QA plans and attestations become stale. Replanning and rerunning
+QA may incur provider charges.
 Formal reviews use only `independent-review`. QA uses the
 trusted `verification.acceptanceRunners` to execute cases; it adds no runner,
 dependency or browser engine. Without a configured runner new deliveries are not
