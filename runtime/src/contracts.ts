@@ -125,9 +125,13 @@ export type ReviewRole =
  */
 export type ReviewTargetId = "agy" | "claude" | "codex";
 
+export type ReviewIndependencePolicy = "strict" | "exclude-implementer" | "prefer-independent";
+
 export interface ReviewRoleConfig {
   readonly role: ReviewRole;
-  /** Ordered fallback chain; the first target that runs produces the verdict. */
+  /** Only independent-review accepts a policy. Absence retains legacy target selection. */
+  readonly independence?: ReviewIndependencePolicy;
+  /** Ordered providers authorized for this role. */
   readonly targets: readonly ReviewTargetId[];
   readonly model?: string;
   readonly effort?: string;

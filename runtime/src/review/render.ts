@@ -155,9 +155,12 @@ export function renderReviewResult(result: ReviewRunResult): string {
     }
     if (result.reason === "host-identity-required") {
       lines.push(
-        "Three configured targets require AGENT_OPS_HOST=agy|claude|codex; " +
+        "This reviewer selection requires AGENT_OPS_HOST=agy|claude|codex; " +
         "the host identity was not guessed."
       );
+    }
+    if (result.reason === "independence-required") {
+      lines.push("The configured reviewers cannot meet the independence policy. Configure enough distinct non-host targets.");
     }
     if (result.reason === "checkpoint-invalid") {
       lines.push(

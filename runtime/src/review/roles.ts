@@ -1,5 +1,6 @@
 import type {
   AgentOpsConfig,
+  ReviewIndependencePolicy,
   ReviewRole,
   ReviewRoleConfig,
   ReviewTargetId
@@ -52,22 +53,31 @@ export function detectHostTarget(
   return undefined;
 }
 
-/**
- * Select exactly two reviewer invocations. Three configured targets require an
- * explicit host so the host can be excluded; two targets keep their configured
- * order; one target is deliberately invoked twice in fresh sessions.
- */
+/** Explicit policies rank non-host targets in configured order. Without a policy preserve legacy selection. */
 export interface ReviewTargetPlan {
   readonly targets: readonly ReviewTargetId[];
-  readonly reason?: "host-identity-required";
+  readonly reason?: "host-identity-required" | "independence-required";
 }
 
 export function planReviewTargets(
   targets: readonly ReviewTargetId[],
-  host: ReviewTargetId | undefined
+  host: ReviewTargetId | undefined,
+  independence?: ReviewIndependencePolicy
 ): ReviewTargetPlan {
   if (targets.length === 0) {
     return { targets: [] };
+  }
+  if (independence !== undefined) {
+    if (host === undefined) {
+      if (independence !== "prefer-independent" || targets.length > 2)
+        return {targets: [], reason: "host-identity-required"};
+    } else {
+      const [first, second] = [...new Set(targets.filter(target => target !== host))];
+      if (first && second) return {targets: [first, second]};
+      if (first && independence !== "strict") return {targets: [first, first]};
+      if (independence === "prefer-independent" && targets.includes(host)) return {targets: [host, host]};
+      return {targets: [], reason: "independence-required"};
+    }
   }
   if (targets.length === 1) {
     return { targets: [targets[0]!, targets[0]!] };

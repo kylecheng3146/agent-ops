@@ -458,10 +458,11 @@ persistence, while Agy runs in sandboxed plan mode. Codex and Agy preserve their
 existing login environment, so their context isolation is intentionally weaker
 than Claude's. `opencode` is not a review target.
 
-Exactly two fresh sessions are planned. With three configured targets, the
-explicit `AGENT_OPS_HOST` is excluded and `agy` is primary when available; with
-two targets both run in configured order; with one target the same CLI is run
-twice. The first session is the necessary review. Only its PASS starts the
+Review plans two fresh sessions. Set `AGENT_OPS_HOST` to the implementing CLI.
+New projects prefer two different non-host reviewers, then one non-host twice,
+then the host twice. The [independence policy](docs/en/guides/configuration.md#external-review-targets)
+can require stricter selection. Existing roles without a policy keep their original order rules.
+The first session is the necessary review. Only its PASS starts the
 second adversarial session, which receives the first full redacted report as
 untrusted data. The first FAIL or NOT_RUN stops; a second FAIL is final FAIL,
 and a missing second verdict is NOT_RUN. A same-target pair is still

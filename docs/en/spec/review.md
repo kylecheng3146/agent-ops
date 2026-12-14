@@ -51,10 +51,26 @@ the review command MUST NOT accept a per-run harness override.
 - Positive: `review --task <id> --yes` reports its configured `plannedTargets`.
 - Negative: `review --task <id> --yes --harness claude` changes the reviewer set.
 
-With three configured targets, `AGENT_OPS_HOST` MUST identify the current host;
-that target is excluded and `agy` is primary when available. With two targets,
-both run in configured order even if one is the host. With one target, it runs
-twice in fresh sessions.
+New project installs with review targets set `independence` on the
+`independent-review` role to `prefer-independent`. Set `AGENT_OPS_HOST`
+to the implementing CLI (`agy`, `claude` or `codex`). With an explicit policy
+and a known host, review picks the first two distinct non-host targets in
+configured order. If fewer than two qualify, the policy decides.
+
+- `strict` requires two distinct non-host targets.
+- `exclude-implementer` also allows one non-host target in two fresh sessions.
+- `prefer-independent` additionally allows the host twice if it is the only target.
+
+An unmet requirement returns `NOT_RUN` before either round. With an unknown
+host, only `prefer-independent` permits one or two configured targets under
+the legacy rules. This cannot guarantee host exclusion.
+
+Omitting the field preserves legacy selection, including on update. Three
+targets require a known host, exclude it and prefer `agy` first. Two run in
+configured order even if one is the host. One runs twice in fresh sessions.
+
+For explicit policies a checkpoint MUST also bind the policy, host identity
+and ordered target list. The legacy binding remains unchanged when omitted.
 
 ## REVIEW-READONLY-001
 

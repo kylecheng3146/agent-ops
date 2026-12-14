@@ -57,11 +57,25 @@ is required before a reviewer starts. Bare and partial reviews are not a
 complete task review and do not satisfy completion.
 
 `--review-target` belongs to `init` and configures that persistent chain.
-`review` does not accept target, criterion, or evidence overrides. Exactly two
-fresh sessions are planned: three configured targets require
-`AGENT_OPS_HOST=agy|claude|codex`, exclude that host, and prefer `agy` first;
-two targets run in configured order; one target runs twice. Review JSON includes
-`plannedTargets` in that actual order.
+`review` does not accept target, criterion, or evidence overrides. Review JSON lists the two planned sessions in `plannedTargets`.
+
+New project installs with review targets set `independence` on the
+`independent-review` role to `prefer-independent`. Set `AGENT_OPS_HOST`
+to the implementing CLI (`agy`, `claude` or `codex`). With an explicit policy
+and a known host, review picks the first two distinct non-host targets in
+configured order. If fewer than two qualify, the policy decides.
+
+- `strict` requires two distinct non-host targets.
+- `exclude-implementer` also allows one non-host target in two fresh sessions.
+- `prefer-independent` additionally allows the host twice if it is the only target.
+
+An unmet requirement returns `NOT_RUN` before either round. With an unknown
+host, only `prefer-independent` permits one or two configured targets under
+the legacy rules. This cannot guarantee host exclusion.
+
+Omitting the field preserves legacy selection, including on update. Three
+targets require a known host, exclude it and prefer `agy` first. Two run in
+configured order even if one is the host. One runs twice in fresh sessions.
 
 Every attempt starts from a fresh session and disposable repository clone with
 native read-only mode.

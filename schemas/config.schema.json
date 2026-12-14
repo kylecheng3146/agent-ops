@@ -70,6 +70,23 @@
           "timeoutMs": {
             "type": "integer",
             "minimum": 1
+          },
+          "independence": {
+            "enum": [
+              "strict",
+              "exclude-implementer",
+              "prefer-independent"
+            ]
+          }
+        },
+        "dependentSchemas": {
+          "independence": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "const": "independent-review"
+              }
+            }
           }
         }
       }

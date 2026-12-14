@@ -35,7 +35,8 @@ export async function productionFollowupContext(cwd: string) {
     return {
       root: checkouts.currentRoot, commonDir: checkouts.commonDir, itemId, targetBranch: branch.stdout.trim(),
       gitRunner: gitRunner(checkouts.currentRoot), loadConfig,
-      review: { targets: role?.targets ?? [], ...(role?.timeoutMs === undefined ? {} : { timeoutMs: role.timeoutMs }) },
+      review: { targets: role?.targets ?? [], ...(role?.independence === undefined ? {} : {independence: role.independence}),
+        ...(role?.timeoutMs === undefined ? {} : { timeoutMs: role.timeoutMs }) },
       ...(reviewOnlyReason === undefined ? {} : { reviewOnlyReason })
     };
   };

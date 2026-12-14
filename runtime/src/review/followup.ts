@@ -197,7 +197,7 @@ export async function assessFollowup(options: AssessFollowupOptions): Promise<{
     const packet = assessmentPacket(item, binding, options.reviewOnlyReason);
     const execute = createReviewExecutor({ ...options.review, cwd: binding.root, verifySourceFingerprint: unchanged });
     const host = detectHostTarget(options.review.env ?? process.env);
-    const planned = planReviewTargets(options.review.targets, host);
+    const planned = planReviewTargets(options.review.targets, host, options.review.independence);
     review = await runIndependentReview({ authorized: true, execute, invocation: {
       followupAssessment: true, harness: planned.targets[0] ?? options.review.targets[0] ?? "agy",
       plannedTargets: planned.targets, ...(host === undefined ? {} : { hostTarget: host }), model: options.review.model ?? "default",

@@ -387,10 +387,37 @@ test("managed rules start every change with the surface audit", () => {
   }
 });
 
+// Normalize only the two instructions changed by reviewer independence for the historical byte comparison.
+const HOST_RULE = [
+  "   `CODEX_SANDBOX_NETWORK_DISABLED` and set `AGENT_OPS_HOST` to the current",
+  "   CLI id for reviewer selection. The Codex shell form is"
+].join("\n");
+const HOST_BEFORE_POLICY = [
+  "   `CODEX_SANDBOX_NETWORK_DISABLED` and set `AGENT_OPS_HOST` when three",
+  "   targets are configured. The Codex shell form is"
+].join("\n");
+const REVIEW_RULE = [
+  "   Review runs exactly two fresh sessions. New projects prefer two distinct",
+  "   non-host providers, then one non-host twice, then the host twice.",
+  "   The independent-review role can require stricter independence. Legacy",
+  "   roles without independence keep their original target selection."
+].join("\n");
+const REVIEW_BEFORE_POLICY = [
+  "   Review runs exactly two fresh sessions: with three configured targets,",
+  "   set `AGENT_OPS_HOST` to the current CLI id so it is excluded; with two",
+  "   targets both run in configured order; with one target it runs twice."
+].join("\n");
+
 test("managed rules without auto-run are byte-identical to before the run profile", () => {
   for (const { context, digests } of RULES_BEFORE_RUN) {
     for (const [id, digest] of Object.entries(digests)) {
-      const content = managedRules(harnessDescriptor(id as never), context as never).replace(SURFACE_STEPS, STEPS_BEFORE_SURFACE).replace(DEBUG_RULE, "").replace(CRITERIA_ADVISORY, "").replace(WAIT_RULE, "");
+      const rules = managedRules(harnessDescriptor(id as never), context as never);
+      if (rules.includes("5. Obtain complete independent review")) {
+        assert.ok(rules.includes(HOST_RULE), id);
+        assert.ok(rules.includes(REVIEW_RULE), id);
+      }
+      const content = rules.replace(SURFACE_STEPS, STEPS_BEFORE_SURFACE).replace(DEBUG_RULE, "").replace(CRITERIA_ADVISORY, "")
+        .replace(WAIT_RULE, "").replace(HOST_RULE, HOST_BEFORE_POLICY).replace(REVIEW_RULE, REVIEW_BEFORE_POLICY);
       assert.equal(createHash("sha256").update(content).digest("hex"), digest, id);
     }
   }

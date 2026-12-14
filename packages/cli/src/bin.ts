@@ -850,6 +850,7 @@ process.exitCode = await runCli(
                 runner: registeredRunProofRunner(),
                 unlimitedWork: run !== null,
                 targets: configuredReviewTargets,
+                ...(reviewRole?.independence === undefined ? {} : {independence: reviewRole.independence}),
                 cwd: root,
                 ...(reviewRole?.model === undefined
                   ? {}

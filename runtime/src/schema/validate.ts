@@ -821,7 +821,7 @@ function validateReviewRole(
   }
   const unknown = unknownFieldFailure(
     value,
-    ["effort", "model", "role", "targets", "timeoutMs"],
+    ["effort", "independence", "model", "role", "targets", "timeoutMs"],
     path
   );
   if (unknown !== undefined) {
@@ -833,6 +833,11 @@ function validateReviewRole(
       `${path}.role`,
       `Unsupported review role: ${String(value.role)}`
     );
+  }
+  if (Object.hasOwn(value, "independence") && (value.role !== "independent-review" ||
+      (value.independence !== "strict" && value.independence !== "exclude-implementer" && value.independence !== "prefer-independent"))) {
+    return failure("INVALID_REVIEW_ROLE", `${path}.independence`,
+      "Only independent-review accepts independence: strict, exclude-implementer or prefer-independent.");
   }
   if (!Array.isArray(value.targets) || value.targets.length === 0) {
     return failure(

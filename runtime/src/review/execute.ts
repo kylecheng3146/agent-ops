@@ -1,4 +1,4 @@
-import type { ReviewTargetId } from "../contracts.js";
+import type { ReviewIndependencePolicy, ReviewTargetId } from "../contracts.js";
 import { randomUUID } from "node:crypto";
 import {
   chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile
@@ -108,6 +108,7 @@ const TRANSIENT_NETWORK =
 export const DEFAULT_REVIEW_CHAIN_TIMEOUT_MS = 2 * DEFAULT_REVIEW_TIMEOUT_MS;
 
 export interface ReviewExecutorOptions {
+  readonly independence?: ReviewIndependencePolicy;
   readonly targets: readonly ReviewTargetId[];
   readonly cwd: string;
   readonly model?: string;
@@ -1191,7 +1192,7 @@ export function createReviewExecutor(
 ): (request: ReviewExecutionRequest) => Promise<ReviewExecutionResult> {
   const report = options.onProgress ?? (() => {});
   const host = detectHostTarget(options.env ?? process.env);
-  const plan = planReviewTargets(options.targets, host);
+  const plan = planReviewTargets(options.targets, host, options.independence);
   const plannedTargets = plan.targets;
 
   const clock = options.now ?? (() => Date.now());
@@ -1212,7 +1213,8 @@ export function createReviewExecutor(
     });
     const outOfTime = (): boolean => remainingMs() <= 0;
     if (plan.reason !== undefined) {
-      report("host: three review targets require explicit AGENT_OPS_HOST");
+      report(plan.reason === "host-identity-required" ? "host: reviewer selection requires explicit AGENT_OPS_HOST"
+        : "host: insufficient non-host targets for the configured independence policy");
       return {
         status: "NOT_RUN",
         reason: plan.reason,
@@ -1248,7 +1250,9 @@ export function createReviewExecutor(
     const adversarialTarget = plannedTargets[1]!;
     const primaryPrompt = buildReviewPrompt({ ...request.invocation, harness: primaryTarget });
     const binding = sha256(JSON.stringify({ primaryPrompt, targets: [primaryTarget, adversarialTarget],
-      model: options.model ?? null, effort: options.effort ?? null }));
+      model: options.model ?? null, effort: options.effort ?? null,
+      ...(options.independence === undefined ? {} : {independence: options.independence, host: host ?? null,
+        configuredTargets: options.targets}) }));
     const journal = options.checkpoints;
     let saved: ReviewCheckpoint | null = null;
     if (journal !== undefined) {

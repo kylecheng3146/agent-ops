@@ -132,6 +132,7 @@ export type ReviewUnavailableReason =
   | "host-sandboxed"
   | "host-required"
   | "host-identity-required"
+  | "independence-required"
   | "evidence-write-failed"
   | "adversarial-review-missing"
   | "stalled"

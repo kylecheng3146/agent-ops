@@ -249,12 +249,15 @@ function buildConfig(
   completionGateEnabled = false,
   worktree?: WorktreeConfig | null,
   officeEnabled?: boolean,
-  qaEnabled?: boolean
+  qaEnabled?: boolean,
+  freshProject = false
 ): AgentOpsConfig {
   // Absent reviewRoles means external review is disabled; an empty selection
   // must therefore omit the field rather than write an empty array.
+  const independence = freshProject ? "prefer-independent"
+    : existing?.reviewRoles?.find(entry => entry.role === "independent-review")?.independence;
   const reviewRoles: readonly ReviewRoleConfig[] | undefined = reviewTargets.length > 0
-    ? [{ role: "independent-review", targets: [...reviewTargets] }]
+    ? [{ role: "independent-review", targets: [...reviewTargets], ...(independence === undefined ? {} : {independence}) }]
     : existing?.reviewRoles;
   const verification =
     existing?.verification !== undefined &&
@@ -302,7 +305,8 @@ async function planConfig(
   worktree?: WorktreeConfig | null,
   officeEnabled?: boolean,
   qaEnabled?: boolean,
-  defaultQaEnabled?: boolean
+  defaultQaEnabled?: boolean,
+  project = false
 ): Promise<{
   operation: FileOperation;
   record: ManagedPathRecord;
@@ -386,7 +390,8 @@ async function planConfig(
     completionGateEnabled,
     worktree,
     officeEnabled,
-    qaEnabled ?? existingConfig?.qa?.enabled ?? defaultQaEnabled
+    qaEnabled ?? existingConfig?.qa?.enabled ?? defaultQaEnabled,
+    project && existingManifest === null && existingConfig === undefined
   );
   const content = `${JSON.stringify(config, null, 2)}\n`;
   return {
@@ -858,7 +863,8 @@ export async function createInstallPlan(
     options.worktree,
     options.officeEnabled,
     options.qaEnabled,
-    options.scope === "project" && (options.platform ?? process.platform) === "darwin" ? true : undefined
+    options.scope === "project" && (options.platform ?? process.platform) === "darwin" ? true : undefined,
+    options.scope === "project"
   );
   resolved.capabilities = resolveCapabilities(config.config).capabilities;
   const existingOpencodePluginPath = existing?.manifest.artifacts.find(

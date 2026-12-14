@@ -53,9 +53,25 @@ task 建立回應呈現建議與私人報告位置。writer 自行判斷採納�
 - Positive: `review --task <id> --yes` 回報設定的 `plannedTargets`。
 - Negative: `review --task <id> --yes --harness claude` 改變 reviewer 集合。
 
-設定三個 target 時，`AGENT_OPS_HOST` MUST 指出目前 host；該 target 會被排除，
-若可用則 agy 為 primary。設定兩個時依順序執行，即使其中一個是 host；設定一個
-時，在全新 session 執行兩次。
+新專案安裝時若有指定審查目標，`independent-review` 角色的 `independence`
+預設為 `prefer-independent`。請將 `AGENT_OPS_HOST` 設為實作所用的 CLI
+（`agy`、`claude` 或 `codex`）。有指定政策且已知開發主機時，依設定順序
+選出前兩個不同的非開發主機。若不足兩個，依下列政策處理。
+
+- `strict` 要求兩個不同的非開發主機。
+- `exclude-implementer` 也允許同一非開發主機開兩個全新工作階段。
+- `prefer-independent` 另外允許僅設定開發主機時，由該主機開兩個全新工作階段。
+
+無法滿足要求時，審查會在第一輪前回報 `NOT_RUN`。若無法辨識開發主機，
+三種政策中只有 `prefer-independent` 允許在設定一或兩個目標時沿用舊規則，
+此時無法保證排除開發主機。
+
+省略此欄位時保留舊規則，更新也不會改變。設定三個目標時必須辨識並排除
+開發主機，優先選 `agy`。兩個目標依設定順序執行，即使其中之一是開發主機。
+一個目標會開兩個全新工作階段。
+
+明確設定政策時，checkpoint MUST 同時綁定政策、開發主機身分和有序的目標清單。
+未設定時沿用原本的綁定方式。
 
 ## REVIEW-READONLY-001
 

@@ -883,7 +883,7 @@ export async function runReviewCommand(
 ): Promise<CliEnvelope<ReviewCommandData>> {
   const role = resolveReviewRole(
     options.role ?? "independent-review",
-    options.roles ?? []
+    options.roles ?? options.config?.reviewRoles ?? []
   );
   const selectedHarness = harness(options.args.harness);
   const configuredTargets = role?.targets ?? [];
@@ -901,10 +901,11 @@ export async function runReviewCommand(
     : [selectedHarness];
   const targetPlan = planReviewTargets(
     configuredSelection,
-    detectHostTarget(options.env ?? process.env)
+    detectHostTarget(options.env ?? process.env),
+    role?.independence
   );
   const hostTarget = detectHostTarget(options.env ?? process.env);
-  const plannedTargets = targetPlan.reason === undefined
+  const plannedTargets = targetPlan.reason === undefined || role?.independence !== undefined
     ? targetPlan.targets
     : configuredSelection;
   const target = plannedTargets[0] ?? selectedHarness ?? "codex";
