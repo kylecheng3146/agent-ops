@@ -68,7 +68,7 @@ test("review routes an explicit task through real Git preflight", () => {
   }
 });
 
-test("review uses the configured pair and rejects target overrides", () => {
+test("new review projects prefer non-host targets and reject target overrides", () => {
   const { root, result: initialized } = runBuiltCli([
     "init", "--scope", "project", "--harness", "codex",
     "--profile", "core", "--review-target", "codex",
@@ -103,8 +103,15 @@ test("review uses the configured pair and rejects target overrides", () => {
       "review", "--task", taskId, "--yes", "--json"
     ], root, root, { AGENT_OPS_HOST: "codex" }).result;
     const explicitResult = JSON.parse(explicit.stdout).data.result;
-    assert.deepEqual(explicitResult.plannedTargets, ["codex", "claude"]);
+    assert.deepEqual(explicitResult.plannedTargets, ["claude", "claude"]);
     assert.equal(explicitResult.reason, "missing-verification-evidence");
+
+    const outside = runBuiltCli([
+      "review", "--task", taskId, "--yes", "--json"
+    ], root, root, { AGENT_OPS_HOST: "agy" }).result;
+    const outsideResult = JSON.parse(outside.stdout).data.result;
+    assert.deepEqual(outsideResult.plannedTargets, ["codex", "claude"]);
+    assert.equal(outsideResult.reason, "missing-verification-evidence");
 
     const rejected = runBuiltCli([
       "review", "--task", taskId, "--yes", "--harness", "agy", "--json"

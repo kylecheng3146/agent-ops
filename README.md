@@ -459,9 +459,14 @@ existing login environment, so their context isolation is intentionally weaker
 than Claude's. `opencode` is not a review target.
 
 Review plans two fresh sessions. Set `AGENT_OPS_HOST` to the implementing CLI.
-New projects prefer two different non-host reviewers, then one non-host twice,
-then the host twice. The [independence policy](docs/en/guides/configuration.md#external-review-targets)
-can require stricter selection. Existing roles without a policy keep their original order rules.
+New projects default to `prefer-independent`. This selects two distinct non-host
+reviewers, then one non-host twice, then the host twice if it is the only choice.
+Use `exclude-implementer` to forbid the host, or `strict` to require two distinct
+non-host reviewers. With an unknown host, these two policies return `NOT_RUN`.
+Without an explicit [independence policy](docs/en/guides/configuration.md#external-review-targets),
+legacy rules apply. Three targets require a known host, exclude it and prefer
+`agy` first. Two run in configured order and one runs twice. With an unknown host,
+`prefer-independent` uses these same legacy rules.
 The first session is the necessary review. Only its PASS starts the
 second adversarial session, which receives the first full redacted report as
 untrusted data. The first FAIL or NOT_RUN stops; a second FAIL is final FAIL,
