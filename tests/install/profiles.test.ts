@@ -221,6 +221,12 @@ test("managed rules authorize the independent review invocation", () => {
     profiles: ["core"],
     capabilities: ["rules", "review"]
   });
+  for (const id of ["claude", "agy", "codex"] as const) {
+    const instructions = managedRules(harnessDescriptor(id), {
+      scope: "project", profiles: ["core"], capabilities: ["rules", "review"]
+    }).replace(/\s+/gu, " ");
+    assert.ok(instructions.includes("On Claude, Agy and Codex, set `AGENT_OPS_HOST` for review to your own CLI id (`claude`, `agy` or `codex`)"), id);
+  }
   assert.match(content, /agent-ops review --task <task-id> --yes/);
   assert.match(content, /trusted outer host runner as its first/);
   assert.match(content, /sandbox_permissions: "require_escalated"/);
@@ -397,6 +403,9 @@ const HOST_BEFORE_POLICY = [
   "   targets are configured. The Codex shell form is"
 ].join("\n");
 const REVIEW_RULE = [
+  "   On Claude, Agy and Codex, set `AGENT_OPS_HOST` for review to your own",
+  "   CLI id (`claude`, `agy` or `codex`) so the policy can exclude the",
+  "   implementer. Never guess a host identity.",
   "   Review runs exactly two fresh sessions. New projects prefer two distinct",
   "   non-host providers, then one non-host twice, then the host twice.",
   "   The independent-review role can require stricter independence. Legacy",
