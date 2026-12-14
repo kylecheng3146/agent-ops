@@ -597,6 +597,11 @@ The field enrolls new delivery root tasks only: each one binds a frozen QA polic
 into its contract, so turning the project off later never removes an enrolled
 task's gate. Each QA role defaults to the targets in `reviewRoles`. Optional
 `qa.plannerTargets` and `qa.authorTargets` replace the respective lists.
+Optional `qa.plannerSettings` sets defaults for each eligible planner without granting access.
+For example, `{"claude":{"model":"sonnet"},"codex":{"effort":"medium"}}` selects the matching
+settings on each attempt, including quota fallback. Claude and Codex accept model, effort or both.
+agy accepts only model. Use 1–128 ASCII letters, digits or `._:/-`, starting with a letter or digit.
+Cooldowns follow the selected host, model and effort.
 Formal reviews use only `independent-review`. QA uses the
 trusted `verification.acceptanceRunners` to execute cases; it adds no runner,
 dependency or browser engine. Without a configured runner new deliveries are not

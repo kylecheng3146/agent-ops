@@ -19,12 +19,13 @@ async function fixture(test) {
     const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
     git('init', '-q', '-b', 'main');
     git('-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty');
-    const candidateCommit = git('rev-parse', 'HEAD'), hash = 'a'.repeat(64), hosts = [], reports = [];
+    const candidateCommit = git('rev-parse', 'HEAD'), hash = 'a'.repeat(64), hosts = [], calls = [], reports = [];
     let time = Date.parse('2026-03-01T00:00:00Z');
     const now = () => new Date(time).toISOString();
     async function plan({taskId = 'task-limit', mode = 'limit', resetsAt, during, ...extra} = {}) {
       const runner = {start(request) {
         hosts.push(request.command);
+        calls.push(request.args);
         const output = mode === 'ok' ? {structured_output: answer} : mode === 'network' ? {} :
           {type: 'result', is_error: true, error: {type: 'rate_limit_error', resetsAt}};
         return {pid: null, stdout: (async function* () {yield Buffer.from(JSON.stringify(output));})(),
@@ -43,11 +44,45 @@ async function fixture(test) {
         available: ['claude'], implementationHost: 'codex', implementationSessionId: 'dev', controllerId: 'test-controller', ...extra});
     }
     const limit = options => assert.rejects(plan(options), {code: 'QA_PROVIDER_LIMIT'});
-    await test({hosts, reports, limit, plan, advance: ms => {time += ms;}});
+    await test({hosts, calls, reports, limit, plan, advance: ms => {time += ms;}});
   } finally {await rm(root, {recursive: true, force: true});}
 }
 
+const plannerSettings = {claude: {model: 'sonnet', effort: 'high'}, codex: {model: 'gpt-6.2-sol', effort: 'medium'}};
 export const checks = {
+  async 'planner-settings-config'() {
+    const {validQaConfig} = await load('validate.js');
+    const {calculateConfigHash} = await load('../config/hash.js');
+    const {configuredQaHosts} = await load('session.js');
+    const qa = {enabled: false, plannerSettings};
+    assert.equal(validQaConfig(qa), true);
+    assert.equal(validQaConfig({...qa, plannerSettings: {agy: {model: 'vendor/m:1'}, claude: {effort: 'low'}}}), true);
+    for (const bad of [{}, null, [], {agy: {effort: 'low'}}, {other: {model: 'x'}}, {claude: {}},
+      {codex: {effort: 2}}, {claude: {args: 'x'}}, {codex: {model: '--help'}}, {claude: {model: 'a b'}}])
+      assert.equal(validQaConfig({...qa, plannerSettings: bad}), false);
+    assert.equal(calculateConfigHash({qa: {enabled: false}}), calculateConfigHash({}));
+    assert.notEqual(calculateConfigHash({qa}), calculateConfigHash({}));
+    assert.deepEqual(configuredQaHosts({qa}), []);
+  },
+  'planner-settings-call': () => fixture(async ({limit, calls, hosts}) => {
+    await limit({plannerSettings, available: ['claude', 'codex'], model: 'legacy', effort: 'low'});
+    assert.deepEqual(hosts, ['claude', 'codex']);
+    assert.ok(calls[0].includes('sonnet') && calls[0].includes('high'));
+    assert.ok(calls[1].includes('gpt-6.2-sol') && calls[1].includes('model_reasoning_effort=medium'));
+    await limit({plannerSettings: {claude: {model: 'opus'}}, effort: 'low'});
+    assert.ok(calls[2].includes('opus') && calls[2].includes('low'));
+    await limit({model: 'legacy'});
+    assert.ok(calls[3].includes('legacy'));
+  }),
+  'planner-settings-limit': () => fixture(async ({limit, hosts}) => {
+    await limit({plannerSettings});
+    await limit({plannerSettings: {claude: plannerSettings.claude}});
+    await limit({model: 'sonnet', effort: 'high'});
+    assert.equal(hosts.length, 1);
+    await limit({plannerSettings: {claude: {model: 'opus', effort: 'high'}}});
+    await limit({plannerSettings: {claude: {model: 'opus', effort: 'low'}}});
+    assert.equal(hosts.length, 3);
+  }),
   'planner-retry-window': () => fixture(async ({limit, advance, hosts}) => {
     for (const minutes of [5, 15, 30, 60, 120, 120]) {
       const before = hosts.length;

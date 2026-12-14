@@ -23,8 +23,17 @@ const strings = (v: unknown, check: (v: unknown) => boolean = text, min = 0): v 
 const oneOf = (v: unknown, values: readonly unknown[]) => values.includes(v);
 const kinds: readonly QaArtifactKind[] = ["plan", "attempt", "report", "execution", "decision", "attestation"];
 
+// These identifiers are passed to host CLIs as arguments or Codex config values.
+function validPlannerSettings(value: unknown): boolean {
+  return shape(value, [], ["claude", "codex", "agy"]) && Object.keys(value).length > 0 &&
+    Object.entries(value).every(([host, settings]) =>
+      shape(settings, [], host === "agy" ? ["model"] : ["model", "effort"]) && Object.keys(settings).length > 0 &&
+      Object.values(settings).every(id => typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/u.test(id)));
+}
+
 export function validQaConfig(v: unknown): v is QaConfig {
-  return shape(v, ["enabled"], ["plannerTargets", "authorTargets"]) && typeof v.enabled === "boolean" &&
+  return shape(v, ["enabled"], ["plannerTargets", "authorTargets", "plannerSettings"]) && typeof v.enabled === "boolean" &&
+    (!Object.hasOwn(v, "plannerSettings") || validPlannerSettings(v.plannerSettings)) &&
     (!Object.hasOwn(v, "plannerTargets") || strings(v.plannerTargets, host => oneOf(host, ["agy", "claude", "codex"]), 1)) &&
     (!Object.hasOwn(v, "authorTargets") || strings(v.authorTargets, host => oneOf(host, ["claude", "codex"]), 1));
 }

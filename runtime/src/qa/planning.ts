@@ -23,7 +23,7 @@ import { claimQaControl, cloneQaCheckout, qaSession, qaSessionOutcome, registerQ
   QaProviderLimitError, type QaHostChoice, type QaLimitedHost, type QaProcessProbe, type QaSessionReport, type QaSessionSink } from "./session.js";
 import { qaEnvironmentBlocks } from "./policy.js";
 import type { FileQaStore } from "./store.js";
-import type { QaCase, QaEnvironment, QaPlan, QaReference, QaState, QaUsage, QaVersion } from "./types.js";
+import type { QaCase, QaEnvironment, QaPlan, QaPlannerSettings, QaReference, QaState, QaUsage, QaVersion } from "./types.js";
 import { parseQaArtifact } from "./validate.js";
 import { qaHistory } from "./decisions.js";
 
@@ -84,6 +84,7 @@ export interface QaPlanningOptions {
   readonly implementationSessionId: string;
   readonly controllerId: string;
   readonly explicit?: boolean;
+  readonly plannerSettings?: QaPlannerSettings;
   readonly model?: string;
   readonly effort?: string;
   readonly runner?: VerificationProcessRunner;
@@ -236,8 +237,11 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
   const session = qaSession(choice, {sessionId: randomUUID(), implementationSessionId: options.implementationSessionId,
     implementationHost: options.implementationHost, writable: false});
   // No verified provider account/pool identity: restrict reuse to this user, common directory and task.
+  const settings = options.plannerSettings?.[choice.host];
+  const model = settings?.model ?? options.model;
+  const effort = settings?.effort ?? options.effort;
   const plannerKey = sha256(canonicalJson({uid: process.getuid?.() ?? null, host: choice.host,
-    model: options.model ?? null, effort: options.effort ?? null}));
+    model: model ?? null, effort: effort ?? null}));
   const claimed = await claimQaControl(options.store, {taskId, plannerKey, controllerId: options.controllerId, session, state: "planning",
     explicit: options.explicit, now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
   // ponytail: the read-only planner runs inside this controller, so the controller is the owner whose death is checked.
@@ -279,7 +283,7 @@ async function planOnce(options: QaPlanningOptions, choice: QaHostChoice, trace:
     // Independence: the planner sees the requirements and the pre-implementation baseline, not the developer's candidate.
     await cloneQaCheckout(options.root, repository, options.baselineCommit ?? options.version.candidateCommit);
     const invocation = buildTargetInvocation({target: session.host, prompt, responseSchema: schema, repositoryRoot: repository,
-      ...(options.model === undefined ? {} : {model: options.model}), ...(options.effort === undefined ? {} : {effort: options.effort})});
+      ...(model === undefined ? {} : {model}), ...(effort === undefined ? {} : {effort})});
     if (invocation === undefined) throw new AgentOpsError("QA_HOST_UNAVAILABLE", "The QA planner has no read-only invocation.");
     trace.startedAt = Date.now();
     const result = await runVerificationCommand({id: "qa-plan", command: invocation.command, args: [...invocation.args], cwd: ".",
