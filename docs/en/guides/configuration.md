@@ -102,8 +102,8 @@ Each retry uses a fresh read-only session within the original deadline. If the
 challenger hits quota, the primary PASS stays fixed and the source is checked
 again. Native recovery binds the original invocation, verification evidence,
 policy and model settings, then replays the replacement history to verify
-the actual reviewers. `quotaAttempts` records displaced calls separately from
-the two verdicts in `attempts`. The final pair appears in `plannedTargets`.
+the actual reviewers. `quotaAttempts` records all quota rejections, including the last one if no
+replacement qualifies. Only verdicts count toward a passing pair in `attempts`. The final pair appears in `plannedTargets`.
 A FAIL is final. Denial, login errors, malformed output, timeout and cancellation
 never authorize switching. Without a legal pair or without an explicit policy,
 a quota rejection ends in NOT_RUN.

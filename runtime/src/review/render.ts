@@ -50,7 +50,7 @@ export function renderReviewResult(result: ReviewRunResult): string {
   if (result.sessionIsolation !== undefined) {
     lines.push(`Session isolation: ${result.sessionIsolation}.`);
   }
-  if (result.quotaAttempts?.length) lines.push(`Replaced after quota exhaustion: ${result.quotaAttempts.map(a => a.target).join(", ")}.`);
+  if (result.quotaAttempts?.length) lines.push(`Quota rejections: ${result.quotaAttempts.map(a => a.target).join(", ")}.`);
   if (result.attempts !== undefined) {
     lines.push("Attempts:");
     for (const attempt of result.attempts) {

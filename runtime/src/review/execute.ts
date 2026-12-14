@@ -1332,14 +1332,16 @@ export function createReviewExecutor(
       if (!rejected || rejected.reason !== "quota-exhausted") return actual;
       const history = [...quotaAttempts, rejected];
       const next = reviewTargetsAfterQuota(options.targets, host, options.independence, history);
-      if (next.length !== 2 || (saved && next[0] !== saved.primary.target)) return actual;
+      const stopped = {...result, plannedTargets, harness: plannedTargets[0]!, quotaAttempts: history,
+        attempts: result.attempts!.slice(0, -1)};
+      if (next.length !== 2 || (saved && next[0] !== saved.primary.target)) return stopped;
       throwIfInterrupted(rejected.target, options);
-      if (clock() >= deadlineAt) return {...actual, status: "NOT_RUN", reason: "timeout"};
+      if (clock() >= deadlineAt) return {...stopped, reason: "timeout"};
       quotaAttempts = history;
       plannedTargets = next;
       if (saved) {
         try {await save(saved);}
-        catch {return {...actual, status: "NOT_RUN", reason: "evidence-write-failed"};}
+        catch {return {...stopped, reason: "evidence-write-failed"};}
       }
       report(`${rejected.target}: quota exhausted; continuing with ${next.join(" → ")}`);
     }

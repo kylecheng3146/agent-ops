@@ -47,6 +47,19 @@ export const checks = {
       assert.match(rules, /either FAIL is final/iu);
     }
   },
+  async 'quota-exhaustion'() {
+    const {calls, result} = await review([quota, quota], {independence: 'exclude-implementer',
+      targets: ['claude', 'agy', 'codex'], env: {AGENT_OPS_HOST: 'codex'}});
+    assert.deepEqual(calls, ['claude', 'agy']);
+    assert.equal(result.status, 'NOT_RUN');
+    assert.equal(result.reason, 'quota-exhausted');
+    assert.deepEqual(result.quotaAttempts?.map(a => a.target), calls);
+    assert.deepEqual(result.attempts, []);
+    const second = await review(['PASS', quota], {independence: 'strict'});
+    assert.equal(second.result.status, 'NOT_RUN');
+    assert.deepEqual(second.result.attempts.map(a => a.status), ['PASS']);
+    assert.deepEqual(second.result.quotaAttempts.map(a => a.target), ['claude']);
+  },
   async 'quota-primary'() {
     const {calls, result} = await review([quota, 'PASS', 'PASS']);
     assert.deepEqual(calls, ['codex', 'claude', 'claude']);
