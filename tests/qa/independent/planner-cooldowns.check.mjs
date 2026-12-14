@@ -69,7 +69,7 @@ export const checks = {
     const {qaContractsMatch} = await load('proof.js');
     const current = {qa: {...qa, enabled: true}, verification: {}};
     const changed = {qa: {...current.qa, plannerSettings: {...plannerSettings, claude: {model: 'opus'}}}, verification: {}};
-    const policy = config => qaPolicyBinding(config, '2026-03-01T00:00:00Z', 'create', false, 'darwin').policyHash;
+    const policy = config => qaPolicyBinding(config, '2026-03-01T00:00:00Z', 'new', false, 'darwin').policyHash;
     assert.notEqual(policy(current), policy(changed));
     const frozen = {policyHash: policy(current), configHash: qaConfigHash(current)};
     assert.equal(qaContractsMatch(frozen, {...frozen, configHash: qaConfigHash(changed)}), false);
