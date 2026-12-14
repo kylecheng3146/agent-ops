@@ -406,17 +406,23 @@ const REVIEW_RULE = [
   "   On Claude, Agy and Codex, set `AGENT_OPS_HOST` for review to your own",
   "   CLI id (`claude`, `agy` or `codex`) so the policy can exclude the",
   "   implementer. Never guess a host identity.",
-  "   Review requires two fresh verdicts. New projects prefer two distinct",
+  "   Review runs exactly two fresh sessions when both reviewers answer.",
+  "   Review requires two fresh verdicts to pass. New projects prefer two distinct",
   "   non-host providers, then one non-host twice, then the host twice.",
   "   The independent-review role can require stricter independence. Legacy",
   "   roles without independence keep their original target selection.",
   "   Only explicit policies allow replacing a reviewer after a quota",
-  "   rejection without an answer. The same independence policy applies."
+  "   rejection without an answer. The same independence policy applies.",
+  "   Replacement can require an extra session. Either FAIL is final.",
+  "   A necessary PASS requires an adversarial re-check carrying the",
+  "   first report. Without a qualified replacement, NOT_RUN stops review."
 ].join("\n");
 const REVIEW_BEFORE_POLICY = [
   "   Review runs exactly two fresh sessions: with three configured targets,",
   "   set `AGENT_OPS_HOST` to the current CLI id so it is excluded; with two",
-  "   targets both run in configured order; with one target it runs twice."
+  "   targets both run in configured order; with one target it runs twice.",
+  "   The first session is necessary; a PASS then requires an adversarial",
+  "   re-check carrying the first report. A first FAIL or NOT_RUN stops."
 ].join("\n");
 
 test("managed rules without auto-run are byte-identical to before the run profile", () => {

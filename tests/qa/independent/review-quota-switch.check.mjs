@@ -36,6 +36,17 @@ async function review(script, options = {}, input = invocation) {
 }
 
 export const checks = {
+  async 'quota-instructions'() {
+    const {harnessDescriptor, managedRules} = await load('../install/harness.js');
+    for (const host of ['codex', 'claude', 'agy']) {
+      const rules = managedRules(harnessDescriptor(host), {scope: 'project', profiles: ['core'],
+        capabilities: ['rules', 'task', 'verify', 'review']}).replace(/\s+/gu, ' ');
+      assert.match(rules, /two fresh sessions when both reviewers answer/i);
+      assert.match(rules, /only explicit policies allow replacing a reviewer after a quota rejection without an answer/i);
+      assert.match(rules, /replacement can require an extra session/i);
+      assert.match(rules, /either FAIL is final/iu);
+    }
+  },
   async 'quota-primary'() {
     const {calls, result} = await review([quota, 'PASS', 'PASS']);
     assert.deepEqual(calls, ['codex', 'claude', 'claude']);
@@ -66,6 +77,9 @@ export const checks = {
       assert.deepEqual(stopped.calls, ['codex']);
     }
     assert.equal((await review([quota, quota])).result.status, 'NOT_RUN');
+    const last = await review([quota, quota, 'PASS', 'PASS'], {targets: [...targets, 'agy']});
+    assert.deepEqual(last.calls, ['codex', 'claude', 'agy', 'agy']);
+    assert.equal(last.result.status, 'PASS');
   },
   async 'quota-challenger'() {
     const {calls, result} = await review(['PASS', quota, 'PASS']);
