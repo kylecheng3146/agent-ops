@@ -1,0 +1,10 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-547897b0-ba1e-4530-ab0c-c314706d940f: P1: Enforce configurable two-round review independence
+criteria:
+- review-policy-config: Validate optional independence only for independent-review in runtime and JSON schema (strict, exclude-implementer, prefer-independent). Fresh project installations with review targets default to prefer-independent. Managed updates preserve the policy or its absence.
+- review-policy-order: planReviewTargets(targets,host,independence) keeps legacy selection when absent. For explicit policy select first two distinct non-hosts in configured order. strict requires two. exclude-implementer permits one non-host twice. prefer-independent also permits the host twice only if no other provider is configured. Unknown host blocks strict, exclude-implementer and all three-target plans. With unknown host prefer-independent keeps one/two configured targets as in legacy.
+- review-policy-enforcement: Formal CLI review, followup and executor agree on policy. Insufficient eligible reviewers or required host identity missing returns NOT_RUN before any calls. Keep two fresh read-only rounds, FAIL final and no quota switching yet.
+- review-policy-checkpoint: For explicit independence, bind checkpoint identity to policy, host and ordered configured targets even when the planned pair is unchanged. Preserve legacy binding when absent. Stale checkpoints cannot satisfy changed policy.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-3247b36cb3dd3ff4eeb8e3fad86ca99772cf3db4.json
+receipt-sha256: 99d87c82ae7476931c628f044de322d625685daabcd4c81436be506719d4a0f6
