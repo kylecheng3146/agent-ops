@@ -101,6 +101,25 @@ export function planReviewTargets(
   };
 }
 
+/** Replay displaced calls in order. A new challenger cannot replace an already accepted primary. */
+export function reviewTargetsAfterQuota(targets: readonly ReviewTargetId[], host: ReviewTargetId | undefined,
+  policy: ReviewIndependencePolicy | undefined, displaced: readonly {target: ReviewTargetId; status: string; reason?: string; sessionId?: string}[]
+): readonly ReviewTargetId[] {
+  let pair = planReviewTargets(targets, host, policy).targets;
+  if (!Array.isArray(displaced) || displaced.length > targets.length) return [];
+  const limited = new Set<ReviewTargetId>();
+  let primary: ReviewTargetId | undefined;
+  for (const attempt of displaced) {
+    if (!policy || !attempt || typeof attempt.sessionId !== "string" || !attempt.sessionId.trim() || attempt.status !== "NOT_RUN" || attempt.reason !== "quota-exhausted" ||
+        !pair.includes(attempt.target) || limited.has(attempt.target)) return [];
+    if (attempt.target !== pair[0]) primary = pair[0];
+    limited.add(attempt.target);
+    pair = planReviewTargets(targets.filter(t => !limited.has(t)), host, policy).targets;
+    if (primary !== undefined && pair[0] !== primary) return [];
+  }
+  return pair;
+}
+
 /** @deprecated Use planReviewTargets().targets. */
 export function orderChain(
   targets: readonly ReviewTargetId[],

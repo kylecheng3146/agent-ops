@@ -128,6 +128,7 @@ export interface ReviewReportArtifact extends Partial<ReviewContractBinding> {
   readonly independence?: ReviewRunResult["independence"];
   readonly sessionIsolation?: "fresh";
   readonly attempts: readonly ReviewAttempt[];
+  readonly quotaAttempts?: readonly ReviewAttempt[];
   readonly preflight: readonly ReviewPreflightAttempt[];
   readonly reason?: string;
   readonly report?: ReviewReport;
@@ -220,6 +221,7 @@ function reportArtifact(
       ? {}
       : { sessionIsolation: result.sessionIsolation }),
     attempts: (result.attempts ?? []).map(safeAttempt),
+    ...(result.quotaAttempts === undefined ? {} : {quotaAttempts: result.quotaAttempts.map(safeAttempt)}),
     preflight: (result.preflight ?? []).map(safePreflight),
     ...(result.reason === undefined ? {} : { reason: safeText(result.reason) }),
     ...(result.report === undefined
@@ -265,6 +267,10 @@ function matchingReportArtifact(
     plannedTargets.length !== 2 ||
     plannedTargets[0] !== attestation.reviewTargets[0] ||
     plannedTargets[1] !== attestation.reviewTargets[1] ||
+    (record.quotaAttempts !== undefined && (!Array.isArray(record.quotaAttempts) || record.quotaAttempts.length > 2 ||
+      record.quotaAttempts.some(attempt => !attempt || attempt.status !== "NOT_RUN" || attempt.reason !== "quota-exhausted" ||
+        !isReviewTarget(attempt.target) || attestation.reviewTargets.includes(attempt.target) ||
+        typeof attempt.sessionId !== "string" || !SESSION_ID_PATTERN.test(attempt.sessionId)))) ||
     !Array.isArray(attempts) ||
     attempts.length !== 2 ||
     !attempts.every(

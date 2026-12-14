@@ -469,8 +469,9 @@ legacy rules apply. Three targets require a known host, exclude it and prefer
 `prefer-independent` uses these same legacy rules.
 The first session is the necessary review. Only its PASS starts the
 second adversarial session, which receives the first full redacted report as
-untrusted data. The first FAIL or NOT_RUN stops; a second FAIL is final FAIL,
-and a missing second verdict is NOT_RUN. A same-target pair is still
+untrusted data. Either FAIL is final. Only an explicit independence policy
+permits replacement after quota exhaustion without a verdict. The remaining
+providers must still satisfy that policy. A missing second verdict is NOT_RUN. A same-target pair is still
 independent because the sessions and clones are fresh.
 
 Host network or loopback restrictions return `REVIEW_NOT_RUN` before any
@@ -480,7 +481,7 @@ invocation; an in-sandbox retry is not an elevation. The result remains
 `NOT_RUN` if that host is unavailable. There is no repository-level permission
 bypass.
 Reviewer attempts and preflight diagnostics remain visible in JSON. `--yes` is
-required because a complete run spends provider quota twice.
+required because both rounds and replacement attempts can consume provider quota.
 
 After a complete PASS, the full redacted primary and adversarial reports are
 stored privately under `.agent-ops/reviews/`; the source-fingerprint attestation

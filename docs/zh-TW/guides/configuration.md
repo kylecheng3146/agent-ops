@@ -82,10 +82,17 @@ target、criterion 或 evidence override。審查 JSON 的 `plannedTargets` 列�
 | `claude` | `claude -p` | `--permission-mode plan --safe-mode` |
 
 第一個 session 是必要 reviewer。只有第一個 PASS 才會啟動第二個 adversarial
-session，並將第一份完整 redacted report 以不可信資料傳入。第一個 FAIL 或
-NOT_RUN 立即停止；第二個 FAIL 是終局 FAIL，第二個無法取得 verdict 則為
-NOT_RUN。同 target pair 仍因 session 與 clone 全新而具獨立性；不得 resume 開發
-session。
+session，並將第一份完整 redacted report 以不可信資料傳入。第二輪無法取得判定時回報
+NOT_RUN。相同主機的兩輪仍使用全新的 session 與 clone，不得恢復開發 session。
+
+明確設定 `independence` 時，只有供應商因額度不足拒絕呼叫且未收到審查答案，
+才可替換 reviewer。本次審查會排除已遇限的供應商，對剩餘目標套用原政策。
+每次替換都開全新的唯讀工作階段，沿用原截止時間。第二輪遇限時，保留第一輪
+PASS 並重新核對來源。原生恢復會綁定原始審查請求、驗證證據、政策與模型設定，
+再重播替換歷程核對實際 reviewer。`quotaAttempts` 另記被替換的呼叫，
+`attempts` 保留兩輪判定，`plannedTargets` 列出最終組合。
+FAIL 是終局結果。權限拒絕、登入錯誤、格式錯誤、逾時或取消都不能觸發替換。
+沒有符合政策的組合，或未明確設定政策時，遇限就回報 NOT_RUN。
 
 `opencode` **不是** review 目標，即使它是支援的 harness。它的 `--agent plan`
 會被判定為 subagent 而遭拒，並靜默退回可寫入的 agent，因此無法滿足唯讀前置

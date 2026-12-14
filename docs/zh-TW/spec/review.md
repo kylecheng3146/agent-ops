@@ -97,13 +97,21 @@ tree，不 fallback、不寫 attestation；timeout 保留獨立 NOT_RUN reason�
 agy 在生成期間可能完全沒有輸出。review 與接續回答 MUST NOT 僅因沒有輸出而
 被取消；設定的單輪 timeout 與呼叫者取消仍然有效。
 
-兩個規劃的 session MUST 依序為必要 reviewer 與 adversarial 複審。第一個
-session 遇到 FAIL 或 NOT_RUN MUST 立即停止；不會在該結果後 fallback。
+兩輪 MUST 依序為必要審查與反駁複審，兩輪都必須通過。有效 FAIL MUST 立即停止。
+
+明確設定 `independence` 時，只有供應商因額度不足拒絕呼叫且未收到審查答案，
+才可替換 reviewer。本次審查會排除已遇限的供應商，對剩餘目標套用原政策。
+每次替換都開全新的唯讀工作階段，沿用原截止時間。第二輪遇限時，保留第一輪
+PASS 並重新核對來源。原生恢復會綁定原始審查請求、驗證證據、政策與模型設定，
+再重播替換歷程核對實際 reviewer。`quotaAttempts` 另記被替換的呼叫，
+`attempts` 保留兩輪判定，`plannedTargets` 列出最終組合。
+FAIL 是終局結果。權限拒絕、登入錯誤、格式錯誤、逾時或取消都不能觸發替換。
+沒有符合政策的組合，或未明確設定政策時，遇限就回報 NOT_RUN。
 
 - Trigger: 第一個 target 不存在、未登入、不可用或回傳 malformed report。
 - Action: 回傳含第一個 attempt 診斷的 NOT_RUN，不啟動第二個 session。
 - Evidence: `attempts` 有第一個 diagnostic 且沒有第二個 attempt。
-- Positive: `primary NOT_RUN` 是終局 NOT_RUN。
+- Positive: `primary permission-denied` 是終局 NOT_RUN。
 - Negative: `必要 reviewer 沒跑成後仍啟動第二個 target`。
 
 ## REVIEW-ADVERSARIAL-001

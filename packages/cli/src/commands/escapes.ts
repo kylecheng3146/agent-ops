@@ -267,9 +267,10 @@ function reviewUsage(sealed: unknown, historical: boolean, seen: Set<string>, ro
   if (historical && typeof sealed.value !== "string") throw new Error("Invalid historical report");
   const report: unknown = typeof sealed.value === "string" && historical ? JSON.parse(sealed.value) : sealed.value;
   if (!object(report) || report.status !== (historical ? "FAIL" : "PASS") ||
+    (report.quotaAttempts !== undefined && !Array.isArray(report.quotaAttempts)) ||
     (report.attempts !== undefined && !Array.isArray(report.attempts))) throw new Error("Invalid report");
   countVerdict(report, verdicts, counts);
-  for (const attempt of report.attempts ?? []) {
+  for (const attempt of [...(report.attempts ?? []), ...(report.quotaAttempts ?? [])]) {
     if (!object(attempt) || typeof attempt.target !== "string" || !["claude", "codex", "agy"].includes(attempt.target))
       throw new Error("Invalid review attempt");
     if (attempt.sessionId === undefined || attempt.metrics === undefined) continue;

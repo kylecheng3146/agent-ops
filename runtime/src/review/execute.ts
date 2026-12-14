@@ -23,7 +23,7 @@ import {
   validateReviewReport,
   type ReviewReport
 } from "./report.js";
-import { detectHostTarget, planReviewTargets } from "./roles.js";
+import { detectHostTarget, planReviewTargets, reviewTargetsAfterQuota } from "./roles.js";
 import {
   detectHostRestriction,
   isLoginFailure,
@@ -172,9 +172,10 @@ export interface ReviewCheckpointRound {
 
 /** Bound to the primary prompt, the planned pair and the reviewer settings. */
 export interface ReviewCheckpoint {
+  readonly quotaAttempts?: readonly ReviewAttempt[];
   readonly binding: string;
   readonly primary: ReviewCheckpointRound;
-  /** Present once the second round answered; a refuted pair is never resumed. */
+  /** With an explicit policy a refuted pair replays only as FAIL. */
   readonly adversarial?: ReviewCheckpointRound;
 }
 
@@ -395,6 +396,20 @@ export function providerRejection(output: string, passed: boolean): {reason: Rev
   if (limit || quota.test(message) || hit.test(message) || /\btoo many requests\b|^(?:error: )?(?:rate|usage) limit[.!]?$/imu.test(message))
     return {reason: "quota-exhausted", resetAt: limit?.resetAt ?? null};
   return {reason: "capability-unavailable", resetAt: null};
+}
+
+function quotaOnlyOutput(text: string): boolean {
+  if (/"(?:structured_output|results|findings|summary|response)"\s*:/u.test(text)) return false;
+  return text.split("\n").every(raw => {
+    const line = raw.trim();
+    if (!line) return true;
+    if (!line.startsWith("{")) return explicitComplaint(line) && rejectedCallReason(line) === "quota-exhausted";
+    try {
+      const event = JSON.parse(line);
+      return nativeProviderLimit(event) !== null ||
+        ((event?.is_error === true || event?.type === "error") && rejectedCallReason(line) === "quota-exhausted");
+    } catch {return false;}
+  });
 }
 
 export function rejectedCallReason(output: string): ReviewUnavailableReason {
@@ -995,9 +1010,20 @@ async function attemptTarget(
     }
     if (spawned.failureClass === "nonzero-exit") {
       const output = `${spawned.stderr}\n${spawned.stdout}`;
+      const reason = rejectedCallReason(output);
+      if (options.independence !== undefined && reason === "quota-exhausted") {
+        const payload = extractReviewObject(target, spawned.stdout);
+        const checked = payload && validateReviewReport(payload, request.expectedCriterionIds, request.changedFiles, {normalize: true});
+        if (checked?.ok && reviewReportStatus(checked.value) === "FAIL")
+          return {kind: "verdict", report: checked.value, sessionId, metrics: metrics()};
+        // Only a provider rejection is replaceable. A broken answer or nonzero PASS is not.
+        const text = spawned.stdout.trim();
+        if (text && !quotaOnlyOutput(text)) return skip("unparseable-output", "Rejected call also returned review output.");
+        return skip(reason, "The provider rejected this review for quota exhaustion.");
+      }
       return {
         ...skip(
-          rejectedCallReason(output),
+          reason,
           firstComplaint(spawned.stderr, spawned.stdout) ??
             `the call was rejected with exit ${spawned.exitCode ?? "unknown"} and no output`
         ),
@@ -1010,6 +1036,9 @@ async function attemptTarget(
         `the reviewer exited after ${spawned.signal ?? "an unknown signal"}`
       );
     }
+    if (options.independence !== undefined && providerRejection(spawned.stdout, true).reason === "quota-exhausted" &&
+        quotaOnlyOutput(spawned.stdout) && rejectedCallReason(`${spawned.stderr}\n${spawned.stdout}`) === "quota-exhausted")
+      return skip("quota-exhausted", "The provider reported a native quota rejection.");
     const payload = extractReviewObject(target, spawned.stdout);
     const parsed = payload === undefined
       ? undefined
@@ -1193,25 +1222,13 @@ export function createReviewExecutor(
   const report = options.onProgress ?? (() => {});
   const host = detectHostTarget(options.env ?? process.env);
   const plan = planReviewTargets(options.targets, host, options.independence);
-  const plannedTargets = plan.targets;
 
   const clock = options.now ?? (() => Date.now());
 
   return async (request) => {
+    let plannedTargets = plan.targets;
     const deadlineAt = clock() +
       (options.unlimitedWork === true ? Infinity : options.chainTimeoutMs ?? DEFAULT_REVIEW_CHAIN_TIMEOUT_MS);
-    const remainingMs = (): number => deadlineAt - clock();
-    /**
-     * The options one stage runs under: its own timeout, or what is left of
-     * the chain's budget, whichever is smaller. A heartbeat keeps a stage
-     * alive against the stall detector but buys the chain no extra time.
-     */
-    const staged = (): ReviewExecutorOptions => ({
-      ...options,
-      deadlineAt,
-      now: clock
-    });
-    const outOfTime = (): boolean => remainingMs() <= 0;
     if (plan.reason !== undefined) {
       report(plan.reason === "host-identity-required" ? "host: reviewer selection requires explicit AGENT_OPS_HOST"
         : "host: insufficient non-host targets for the configured independence policy");
@@ -1246,51 +1263,105 @@ export function createReviewExecutor(
     const expectedCriterionIds = request.invocation.packet.criteria.map(
       (criterion) => criterion.id
     );
-    const primaryTarget = plannedTargets[0]!;
-    const adversarialTarget = plannedTargets[1]!;
-    const primaryPrompt = buildReviewPrompt({ ...request.invocation, harness: primaryTarget });
-    const binding = sha256(JSON.stringify({ primaryPrompt, targets: [primaryTarget, adversarialTarget],
+    const primaryPrompt = buildReviewPrompt({ ...request.invocation, harness: plannedTargets[0]! });
+    const binding = sha256(JSON.stringify({ primaryPrompt, targets: plannedTargets,
       model: options.model ?? null, effort: options.effort ?? null,
       ...(options.independence === undefined ? {} : {independence: options.independence, host: host ?? null,
-        configuredTargets: options.targets}) }));
+        configuredTargets: options.targets, invocation: request.invocation}) }));
     const journal = options.checkpoints;
     let saved: ReviewCheckpoint | null = null;
+    let quotaAttempts: readonly ReviewAttempt[] = [];
     if (journal !== undefined) {
       const valid = (round: ReviewCheckpointRound | undefined, target: ReviewTargetId): boolean =>
-        round !== undefined && round.target === target && typeof round.sessionId === "string" && round.sessionId.length > 0 &&
+        round != null && round.target === target && typeof round.sessionId === "string" && round.sessionId.length > 0 &&
         validateReviewReport(round.report, expectedCriterionIds, request.invocation.scope?.changedFiles).ok;
       try {
         saved = await journal.load(binding);
+        if (saved?.quotaAttempts !== undefined) {
+          quotaAttempts = saved.quotaAttempts;
+          plannedTargets = reviewTargetsAfterQuota(options.targets, host, options.independence, quotaAttempts);
+          if (plannedTargets.length !== 2) throw new Error("Invalid replacement history");
+        }
       } catch {
         report("checkpoint: the saved review checkpoint is unreadable or altered; stopping review");
         return { status: "NOT_RUN", reason: "checkpoint-invalid", attempts: [] };
       }
+      const [primaryTarget, adversarialTarget] = plannedTargets as readonly [ReviewTargetId, ReviewTargetId];
       if (saved !== null && (saved.binding !== binding || !valid(saved.primary, primaryTarget) ||
           reviewReportStatus(saved.primary.report) !== "PASS" ||
-          (saved.adversarial !== undefined && !valid(saved.adversarial, adversarialTarget)))) {
+          (saved.adversarial !== undefined && (!valid(saved.adversarial, adversarialTarget) || saved.primary.sessionId === saved.adversarial.sessionId)))) {
         report("checkpoint: the saved review checkpoint does not match this review; stopping review");
         return { status: "NOT_RUN", reason: "checkpoint-invalid", attempts: [] };
       }
-      if (saved?.adversarial !== undefined && reviewReportStatus(saved.adversarial.report) === "FAIL") saved = null;
+      if (options.independence === undefined && saved?.adversarial !== undefined &&
+          reviewReportStatus(saved.adversarial.report) === "FAIL") saved = null;
       if (saved?.adversarial !== undefined) {
+        if (options.independence && request.invocation.sourceFingerprint && options.verifySourceFingerprint &&
+            !await options.verifySourceFingerprint(request.invocation.sourceFingerprint, request.invocation.scope).catch(() => false))
+          return {status: "NOT_RUN", reason: "source-changed-during-review", attempts: []};
         report("checkpoint: both rounds already answered for this exact review; no reviewer is called");
         const { primary, adversarial } = saved;
+        const refuted = reviewReportStatus(adversarial.report) === "FAIL";
         return {
-          status: "PASS",
+          status: refuted ? "FAIL" : "PASS",
+          ...(quotaAttempts.length ? {quotaAttempts, plannedTargets} : {}),
           results: reviewReportResults(primary.report),
           report: primary.report,
           harness: primaryTarget,
           attempts: [
             { target: primaryTarget, status: "PASS", sessionId: primary.sessionId, metrics: primary.metrics },
-            { target: adversarialTarget, status: "PASS", sessionId: adversarial.sessionId, metrics: adversarial.metrics }
+            { target: adversarialTarget, status: refuted ? "FAIL" : "PASS", sessionId: adversarial.sessionId, metrics: adversarial.metrics }
           ],
           preflight: [],
           independence: primaryTarget === adversarialTarget ? "same-target" : "different-target",
           sessionIsolation: "fresh",
-          adversarial: { target: adversarialTarget, refuted: false, report: adversarial.report }
+          adversarial: { target: adversarialTarget, refuted, report: adversarial.report }
         };
       }
     }
+    const save = async (checkpoint: ReviewCheckpoint): Promise<void> => {
+      saved = quotaAttempts.length ? {...checkpoint, quotaAttempts} : checkpoint;
+      await journal?.save(saved);
+    };
+    for (;;) {
+      const result = await executePair(request, deadlineAt, plannedTargets, saved, binding, save);
+      const actual = quotaAttempts.length
+        ? {...result, plannedTargets, quotaAttempts, harness: plannedTargets[0]!} : result;
+      if (!options.independence || result.status !== "NOT_RUN" || result.reason !== "quota-exhausted") return actual;
+      const rejected = result.attempts?.at(-1);
+      if (!rejected || rejected.reason !== "quota-exhausted") return actual;
+      const history = [...quotaAttempts, rejected];
+      const next = reviewTargetsAfterQuota(options.targets, host, options.independence, history);
+      if (next.length !== 2 || (saved && next[0] !== saved.primary.target)) return actual;
+      throwIfInterrupted(rejected.target, options);
+      if (clock() >= deadlineAt) return {...actual, status: "NOT_RUN", reason: "timeout"};
+      quotaAttempts = history;
+      plannedTargets = next;
+      if (saved) {
+        try {await save(saved);}
+        catch {return {...actual, status: "NOT_RUN", reason: "evidence-write-failed"};}
+      }
+      report(`${rejected.target}: quota exhausted; continuing with ${next.join(" → ")}`);
+    }
+  };
+
+  async function executePair(request: ReviewExecutionRequest, deadlineAt: number, plannedTargets: readonly ReviewTargetId[],
+    saved: ReviewCheckpoint | null, binding: string, save: (checkpoint: ReviewCheckpoint) => Promise<void>): Promise<ReviewExecutionResult> {
+    const primaryTarget = plannedTargets[0]!, adversarialTarget = plannedTargets[1]!;
+    const expectedCriterionIds = request.invocation.packet.criteria.map(c => c.id);
+    const journal = options.checkpoints;
+    const remainingMs = (): number => deadlineAt - clock();
+    /**
+     * The options one stage runs under: its own timeout, or what is left of
+     * the chain's budget, whichever is smaller. A heartbeat keeps a stage
+     * alive against the stall detector but buys the chain no extra time.
+     */
+    const staged = (): ReviewExecutorOptions => ({
+      ...options,
+      deadlineAt,
+      now: clock
+    });
+    const outOfTime = (): boolean => remainingMs() <= 0;
     const signalTransient = async (outcome: TargetAttemptOutcome): Promise<void> => {
       if (outcome.kind === "skip" && outcome.transient === true) await journal?.transient().catch(() => {});
     };
@@ -1368,7 +1439,7 @@ export function createReviewExecutor(
           ...shared,
           target: primaryTarget,
           label: `${primaryTarget}-primary`,
-          prompt: primaryPrompt
+          prompt: buildReviewPrompt({...request.invocation, harness: primaryTarget})
         },
         staged()
       );
@@ -1441,9 +1512,9 @@ export function createReviewExecutor(
         };
       }
     }
-    if (journal !== undefined && saved === null) {
+    if ((journal !== undefined || options.independence !== undefined) && saved === null) {
       try {
-        await journal.save({ binding, primary: { target: primaryTarget, sessionId: primaryOutcome.sessionId,
+        await save({ binding, primary: { target: primaryTarget, sessionId: primaryOutcome.sessionId,
           report: redactReviewReport(primaryReport), metrics: primaryOutcome.metrics } });
       } catch {
         report("checkpoint: the necessary review PASS could not be saved; stopping before the adversarial round");
@@ -1551,7 +1622,7 @@ export function createReviewExecutor(
     }
     if (journal !== undefined) {
       try {
-        await journal.save({ binding, primary: { target: primaryTarget, sessionId: primaryOutcome.sessionId,
+        await save({ binding, primary: { target: primaryTarget, sessionId: primaryOutcome.sessionId,
           report: redactReviewReport(primaryReport), metrics: primaryOutcome.metrics }, adversarial: { target: adversarialTarget,
           sessionId: adversarialOutcome.sessionId, report: redactReviewReport(adversarialReport), metrics: adversarialOutcome.metrics } });
       } catch {

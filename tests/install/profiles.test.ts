@@ -406,10 +406,12 @@ const REVIEW_RULE = [
   "   On Claude, Agy and Codex, set `AGENT_OPS_HOST` for review to your own",
   "   CLI id (`claude`, `agy` or `codex`) so the policy can exclude the",
   "   implementer. Never guess a host identity.",
-  "   Review runs exactly two fresh sessions. New projects prefer two distinct",
+  "   Review requires two fresh verdicts. New projects prefer two distinct",
   "   non-host providers, then one non-host twice, then the host twice.",
   "   The independent-review role can require stricter independence. Legacy",
-  "   roles without independence keep their original target selection."
+  "   roles without independence keep their original target selection.",
+  "   Only explicit policies allow replacing a reviewer after a quota",
+  "   rejection without an answer. The same independence policy applies."
 ].join("\n");
 const REVIEW_BEFORE_POLICY = [
   "   Review runs exactly two fresh sessions: with three configured targets,",

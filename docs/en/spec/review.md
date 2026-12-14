@@ -100,13 +100,25 @@ and caller cancellation remain effective.
 ## REVIEW-CHAIN-001
 
 The two planned sessions MUST be ordered as a necessary review followed by an
-adversarial re-check. The first session MUST stop the run on FAIL or NOT_RUN;
-there is no fallback after that result.
+adversarial re-check. A valid FAIL MUST stop the run. Both rounds MUST pass.
+
+With explicit `independence`, only a provider quota rejection without a review
+answer can replace a reviewer. The runtime excludes that provider for the rest
+of the chain and applies the same policy to the remaining configured targets.
+Each retry uses a fresh read-only session within the original deadline. If the
+challenger hits quota, the primary PASS stays fixed and the source is checked
+again. Native recovery binds the original invocation, verification evidence,
+policy and model settings, then replays the replacement history to verify
+the actual reviewers. `quotaAttempts` records displaced calls separately from
+the two verdicts in `attempts`. The final pair appears in `plannedTargets`.
+A FAIL is final. Denial, login errors, malformed output, timeout and cancellation
+never authorize switching. Without a legal pair or without an explicit policy,
+a quota rejection ends in NOT_RUN.
 
 - Trigger: The first target is missing, unauthenticated, unavailable, or returns a malformed report.
 - Action: Return NOT_RUN with the first attempt and do not start the second session.
 - Evidence: `attempts` contains the first diagnostic and has no second attempt.
-- Positive: `primary NOT_RUN` is final NOT_RUN.
+- Positive: `primary permission-denied` is final NOT_RUN.
 - Negative: `Run the second target after the necessary review did not run.`
 
 ## REVIEW-ADVERSARIAL-001

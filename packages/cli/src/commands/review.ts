@@ -33,6 +33,7 @@ import {
 import {
   detectHostTarget,
   planReviewTargets,
+  reviewTargetsAfterQuota,
   resolveReviewRole,
   type ReviewRole,
   type ReviewRoleConfig
@@ -684,6 +685,7 @@ function sourceChangedResult(result: ReviewRunResult): ReviewRunResult {
       ? {}
       : { sessionIsolation: result.sessionIsolation }),
     ...(result.attempts === undefined ? {} : { attempts: result.attempts }),
+    ...(result.quotaAttempts === undefined ? {} : {quotaAttempts: result.quotaAttempts}),
     ...(result.report === undefined ? {} : { report: result.report }),
     ...(result.adversarial === undefined
       ? {}
@@ -715,7 +717,7 @@ function hasCompleteReviewEvidence(
     result.harness === plannedTargets[0] &&
     result.adversarial.target === plannedTargets[1] &&
     attempts !== undefined &&
-    attempts.length === 2 &&
+    attempts.length === 2 && attempts[0]?.sessionId !== attempts[1]?.sessionId &&
     attempts.every((attempt, index) =>
       attempt.target === plannedTargets[index] &&
       attempt.status === "PASS" &&
@@ -775,9 +777,17 @@ async function reusableReview(
   ) {
     return null;
   }
+  const role = resolveReviewRole(options.role ?? "independent-review", options.roles ?? options.config?.reviewRoles ?? []);
+  if (role?.independence !== undefined || artifact.quotaAttempts !== undefined) {
+    const host = detectHostTarget(options.env ?? process.env);
+    const pair = reviewTargetsAfterQuota(options.targets ?? role?.targets ?? [], host, role?.independence, artifact.quotaAttempts ?? []);
+    if (artifact.hostTarget !== host || pair.length !== 2 || pair.some((target, i) => target !== attestation.reviewTargets[i])) return null;
+  }
   return {
     status: "PASS",
     harness: artifact.harness,
+    ...(artifact.hostTarget === undefined ? {} : {hostTarget: artifact.hostTarget}),
+    ...(artifact.quotaAttempts === undefined ? {} : {quotaAttempts: artifact.quotaAttempts}),
     model: options.model ?? "configured",
     effort: options.effort ?? "configured",
     prompt: "",
@@ -1202,7 +1212,12 @@ export async function runReviewCommand(
       reason: "missing-cli" as const
     }))
   });
-  const result=await executeReview();
+  const result = await executeReview();
+  if (result.status === "PASS" && (role?.independence !== undefined || result.quotaAttempts !== undefined)) {
+    const pair = reviewTargetsAfterQuota(configuredSelection, hostTarget, role?.independence, result.quotaAttempts ?? []);
+    if (pair.length !== 2 || pair.some((target, i) => target !== result.plannedTargets?.[i]) || result.hostTarget !== hostTarget)
+      return notRunEnvelope({...result, status: "NOT_RUN", reason: "independence-required"});
+  }
   if (surfacePacket !== undefined && result.report !== undefined && options.config?.profiles.includes("advisory") === true)
     await logSurfaceResidualRisks(result.report.residualRisks.length + (result.adversarial?.report.residualRisks.length ?? 0));
   if (scope !== undefined && result.report !== undefined && options.root !== undefined) {

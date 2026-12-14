@@ -74,6 +74,11 @@ test("native usage deduplicates thread totals, preserves resumed sessions and re
     await recordSavedReviewRunUsage(repository, state.runId, root);
     await recordSavedReviewRunUsage(repository, state.runId, root);
     assert.equal((await repository.read(state.runId))!.budget.usage.tokens, 22, "a failed review session is charged once as well");
+    const switched = {...report, quotaAttempts: [{target: "claude", status: "NOT_RUN", reason: "quota-exhausted",
+      sessionId: "displaced", metrics: {promptBytes: 20, durationMs: 10, usage: {totalTokens: 3}}}] as const};
+    await recordReviewRunUsage(repository, state.runId, switched);
+    await recordReviewRunUsage(repository, state.runId, {...switched, taskId: "copied-tree-report"});
+    assert.equal((await repository.read(state.runId))!.budget.usage.tokens, 25, "displaced provider is charged once");
     await repository.mutate(state.runId, current => ({...current, status: "paused"}));
     await assert.rejects(repository.write(saved), {code: "RUN_STATE_STALE"});
     assert.equal((await repository.read(state.runId))!.status, "paused", "stale snapshot cannot resurrect an active writer");

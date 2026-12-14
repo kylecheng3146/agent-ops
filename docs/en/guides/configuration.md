@@ -92,9 +92,21 @@ repository even if sandboxed plan mode writes to its cwd:
 
 The first session is the necessary review. A first PASS starts the second
 adversarial session with the first full redacted report as untrusted data. A
-first FAIL or NOT_RUN stops; a second FAIL is final FAIL, and a missing second
-verdict is NOT_RUN. A same-target pair is still independent because both
-sessions and clones are fresh; a development session is never resumed.
+missing second verdict is NOT_RUN. A same-target pair is still independent because both
+sessions and clones are fresh. A development session is never resumed.
+
+With explicit `independence`, only a provider quota rejection without a review
+answer can replace a reviewer. The runtime excludes that provider for the rest
+of the chain and applies the same policy to the remaining configured targets.
+Each retry uses a fresh read-only session within the original deadline. If the
+challenger hits quota, the primary PASS stays fixed and the source is checked
+again. Native recovery binds the original invocation, verification evidence,
+policy and model settings, then replays the replacement history to verify
+the actual reviewers. `quotaAttempts` records displaced calls separately from
+the two verdicts in `attempts`. The final pair appears in `plannedTargets`.
+A FAIL is final. Denial, login errors, malformed output, timeout and cancellation
+never authorize switching. Without a legal pair or without an explicit policy,
+a quota rejection ends in NOT_RUN.
 
 `opencode` is **not** a review target even though it is a supported harness.
 Its `--agent plan` is rejected as a subagent and silently falls back to a

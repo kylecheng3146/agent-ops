@@ -169,7 +169,7 @@ export interface ReviewExecutionRequest {
   readonly readOnly: true;
 }
 
-export type ReviewExecutionResult =
+export type ReviewExecutionResult = { readonly plannedTargets?: readonly ReviewTargetId[]; readonly quotaAttempts?: readonly ReviewAttempt[] } & (
   | {
       readonly status: "PASS" | "FAIL";
       readonly results: readonly ReviewCriterionResult[];
@@ -195,7 +195,7 @@ export type ReviewExecutionResult =
       readonly preflight?: readonly ReviewPreflightAttempt[];
       readonly hostRestriction?: "network-blocked" | "bind-blocked";
       readonly hostTarget?: ReviewTargetId;
-    };
+    });
 
 export interface ReviewRunResult {
   readonly status: "PASS" | "FAIL" | "NOT_RUN";
@@ -222,6 +222,7 @@ export interface ReviewRunResult {
   readonly independence?: ReviewIndependence;
   readonly sessionIsolation?: ReviewSessionIsolation;
   readonly attempts?: readonly ReviewAttempt[];
+  readonly quotaAttempts?: readonly ReviewAttempt[];
   readonly preflight?: readonly ReviewPreflightAttempt[];
   readonly hostRestriction?: "network-blocked" | "bind-blocked";
   readonly adversarial?: ReviewAdversarialOutcome;
@@ -618,9 +619,16 @@ export async function runIndependentReview(
     invocation: options.invocation,
     readOnly: true
   });
+  const actual = {
+    ...base,
+    ...(result.plannedTargets === undefined ? {} : {plannedTargets: result.plannedTargets}),
+    ...(result.quotaAttempts === undefined ? {} : {quotaAttempts: result.quotaAttempts.map(safeAttempt)}),
+    ...(result.harness === undefined || result.harness === base.harness ? {} :
+      {prompt: buildReviewPrompt({...options.invocation, harness: result.harness})})
+  };
   if (result.status === "NOT_RUN") {
     return {
-      ...base,
+      ...actual,
       harness: result.harness ?? base.harness,
       status: result.status,
       reason: result.reason,
@@ -689,7 +697,7 @@ export async function runIndependentReview(
     ? "FAIL"
     : reviewReportStatus(report);
   return {
-    ...base,
+    ...actual,
     harness: result.harness ?? base.harness,
     status,
     results: summary.results.map(safeResult),
