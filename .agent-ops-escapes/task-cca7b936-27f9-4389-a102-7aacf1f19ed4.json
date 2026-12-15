@@ -9,12 +9,19 @@
   },
   "agentLabel": "flagged",
   "label": "flagged",
-  "missedPaths": [],
-  "facts": [],
+  "missedPaths": [
+    "runtime/src/qa/planner-pool.ts"
+  ],
+  "facts": [
+    {
+      "path": "runtime/src/qa/planner-pool.ts",
+      "surface": "included"
+    }
+  ],
   "residualRisks": 12,
   "proof": {
     "status": "lesson",
     "reason": "flagged: no mechanical replay exists for this gate; recorded as an unproven lesson."
   },
-  "declaredAt": "2026-12-15T08:49:06.516Z"
+  "declaredAt": "2026-12-15T11:11:28.158Z"
 }
