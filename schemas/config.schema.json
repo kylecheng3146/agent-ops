@@ -462,6 +462,15 @@
         }
       }
     },
+    "criteriaAdvisory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targets"],
+      "properties": {
+        "targets": {"$ref": "#/properties/qa/properties/plannerTargets"},
+        "settings": {"$ref": "#/properties/qa/properties/plannerSettings"}
+      }
+    },
     "qa": {
       "type": "object",
       "additionalProperties": false,

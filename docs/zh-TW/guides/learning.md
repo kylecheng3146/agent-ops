@@ -22,11 +22,17 @@ agent-ops learn retire --reason '目前建議已不適用'
 agent-ops learn rollback <曾採用的-version-digest> --reason '回復先前經驗'
 ```
 
-`--target` 可選 `reviewRoles` 中任一已設定的 target，預設為第一個
-independent-review target；該 role 列有此 target 時，effort 取自
-independent-review role。已註冊的實驗 target 不是 independent-review target 時，
-`agent-ops learn list` 會回報 `advisoryTargetMismatch`，因為 criteria advisory
-不會用到該模型。target 為 `claude` 時，`claude-sonnet-5-5` 這類目錄 id 視為
+手動實驗可用 `--target` 指定任一 `reviewRoles` 已授權的主機。未設定 `criteriaAdvisory` 時，
+預設選第一個 independent-review target。設定後，預設依 advisory 可用清單選擇，優先避開
+`AGENT_OPS_HOST`。交集為空時沒有預設目標，仍可明確指定已授權的主機。
+實驗保留指定模型。推理強度依序採用可用主機的 advisory 設定、independent-review
+角色設定（未列入該角色時取第一個相符角色），最後使用 `high`。自動實驗維持登記時的設定。
+
+登記目標不在可用清單時，`agent-ops learn list` 會回報 `advisoryTargetMismatch`。
+已登記實驗另有 `advisoryAlignment`，依目前主機與設定預覽選擇結果。
+沒有可用目標為 `unavailable`，主機、模型或推理強度任一已知差異為 `different`，
+沒有已知差異但資訊不足為 `unknown`，三者皆相同為 `aligned`。預覽不檢查帳號、信任或歷史用量。
+target 為 `claude` 時，`claude-sonnet-5-5` 這類目錄 id 視為
 固定模型。多任務 receipt 用
 `--task` 指定。`--no-execute` 不呼叫模型，保存 NOT_RUN。來源必須是完成交付、
 由 Git note 綁定且 contract-bound 的 sealed receipt；一般成功任務無須宣告

@@ -24,11 +24,20 @@ agent-ops learn retire --reason 'Observed advice is no longer applicable'
 agent-ops learn rollback <previously-adopted-version-digest> --reason 'Restore prior guidance'
 ```
 
-`--target` may select any target configured in `reviewRoles`; it defaults to the
-first independent-review target, and the run takes its effort from the
-independent-review role when that role lists the target. `agent-ops learn list`
-reports `advisoryTargetMismatch` when the registered experiment target is not an
-independent-review target, since criteria advice never runs on that model. Under
+A manual trial accepts `--target` from any configured `reviewRoles` role.
+Without `criteriaAdvisory`, the default is the first independent-review target.
+With it, the default follows the eligible advisory order, preferring a host other than
+`AGENT_OPS_HOST`. An empty intersection has no default. An explicit target still works.
+The trial keeps the requested model. Effort comes from eligible advisory settings,
+then the independent-review role if applicable (otherwise the first matching role),
+then `high`. Automatic trials keep the registered settings.
+
+`agent-ops learn list` reports `advisoryTargetMismatch` when the registered target
+is outside the eligible list. For registered trials, `advisoryAlignment` previews the
+current host selection from configuration. It reports `unavailable` for no eligible
+target, `different` for any known target, model or effort difference, `unknown` for
+missing advisory settings with no known difference, and `aligned` for an exact match.
+This preview does not check credentials, trust or historical use. Under
 target `claude` a catalog id such as `claude-sonnet-5-5` counts as a fixed model.
 For a multi-task receipt select `--task`. `--no-execute` saves NOT_RUN with no model
 calls. Only final, sealed, contract-bound delivery receipts are accepted. Normal

@@ -553,8 +553,18 @@ The object has exactly `suitePath` (repository-relative regular JSON file),
 `suiteDigest` (SHA-256 of canonical parsed JSON), `humanConfirmed` and
 `independentlyLabelled` (both must be true), and `settings` with `target`, `model`
 and `effort`. The target must already be configured in some `reviewRoles` role;
-`agent-ops learn list` reports `advisoryTargetMismatch` when it is not an
-`independent-review` target, because criteria advice never runs on that model.
+`agent-ops learn list` reports `advisoryTargetMismatch` when it is outside the eligible
+advisory targets. See [Learning](learning.md) for `advisoryAlignment`.
+
+The optional project field `criteriaAdvisory` narrows the independent-review targets.
+For example, `{"targets":["codex","claude"],"settings":{"codex":{"model":"gpt-6.2-sol","effort":"medium"}}}`
+prefers Codex unless it hosts the task and Claude is also eligible. List each target once.
+Optional settings follow the same identifier rules as `qa.plannerSettings` (agy model only).
+Each omitted field inherits the role default. No other role receives access.
+Changing or removing the field changes the configuration hash. Renew trust after review.
+With the field present, missing trust or an empty intersection prevents advisory calls.
+Remove the field to restore legacy selection.
+
 Canonical JSON recursively sorts object keys and preserves array order; hash its
 UTF-8 JSON encoding, not the file's whitespace. Commit the suite before registration.
 Do not use a floating `latest`/`auto` model: the id must end in a date or `@vN`/`:N`.

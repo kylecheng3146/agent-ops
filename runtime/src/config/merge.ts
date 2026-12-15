@@ -9,6 +9,7 @@ import type {
   SecurityException,
   VerificationCommand,
   LearningConfig,
+  CriteriaAdvisoryConfig,
   WorktreeConfig
 } from "../contracts.js";
 import type { QaConfig } from "../qa/types.js";
@@ -40,6 +41,7 @@ export interface ConfigProvenance {
   reviewRoles: EffectiveValue<ReviewRoleConfig>[];
   worktree?: EffectiveValue<WorktreeConfig>;
   learning?: EffectiveValue<LearningConfig>;
+  criteriaAdvisory?: EffectiveValue<CriteriaAdvisoryConfig>;
   qa?: EffectiveValue<QaConfig>;
 }
 
@@ -253,6 +255,7 @@ export function mergeConfigLayers(
   let features: EffectiveValue<AgentOpsFeatures> | undefined;
   let worktree: EffectiveValue<WorktreeConfig> | undefined;
   let learning: EffectiveValue<LearningConfig> | undefined;
+  let criteriaAdvisory: EffectiveValue<CriteriaAdvisoryConfig> | undefined;
   let qa: EffectiveValue<QaConfig> | undefined;
 
   for (const layer of layers) {
@@ -265,6 +268,7 @@ export function mergeConfigLayers(
     }
     // Registration is repository-specific; user defaults cannot enable automatic experiments.
     if (layer.source === "project" && layer.config.learning !== undefined) learning = effective(layer.config.learning, layer);
+    if (layer.source === "project" && layer.config.criteriaAdvisory !== undefined) criteriaAdvisory = effective(layer.config.criteriaAdvisory, layer);
     // A user-level default must never enroll a project without its own opt-in.
     if (layer.source === "project" && layer.config.qa !== undefined) qa = effective(layer.config.qa, layer);
     for (const profile of layer.config.profiles) {
@@ -327,6 +331,7 @@ export function mergeConfigLayers(
     securityExceptions: [...exceptions.values()],
     reviewRoles: [...reviewRoles.values()],
     ...(learning === undefined ? {} : {learning}),
+    ...(criteriaAdvisory === undefined ? {} : {criteriaAdvisory}),
     ...(qa === undefined ? {} : {qa}),
     ...(worktree === undefined ? {} : { worktree })
   };
@@ -350,6 +355,7 @@ export function mergeConfigLayers(
           reviewRoles: provenance.reviewRoles.map(({ value }) => value)
         }),
     ...(learning === undefined ? {} : {learning: learning.value}),
+    ...(criteriaAdvisory === undefined ? {} : {criteriaAdvisory: criteriaAdvisory.value}),
     ...(qa === undefined ? {} : {qa: qa.value}),
     ...(worktree === undefined ? {} : { worktree: worktree.value })
   };

@@ -238,6 +238,7 @@ function buildConfig(
     readonly verification: VerificationConfig;
     readonly features: AgentOpsFeatures;
     readonly learning?: AgentOpsConfig["learning"];
+    readonly criteriaAdvisory?: AgentOpsConfig["criteriaAdvisory"];
     readonly pathMappings: AgentOpsConfig["pathMappings"];
     readonly securityExceptions: AgentOpsConfig["securityExceptions"];
     readonly reviewRoles?: readonly ReviewRoleConfig[];
@@ -284,6 +285,7 @@ function buildConfig(
         : { office: { enabled: officeEnabled } })
     },
     ...(existing?.learning === undefined ? {} : { learning: existing.learning }),
+    ...(existing?.criteriaAdvisory === undefined ? {} : { criteriaAdvisory: existing.criteriaAdvisory }),
     pathMappings: existing?.pathMappings ?? [],
     securityExceptions: existing?.securityExceptions ?? [],
     ...(reviewRoles === undefined ? {} : { reviewRoles: [...reviewRoles] }),

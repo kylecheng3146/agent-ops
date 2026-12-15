@@ -5,7 +5,7 @@ import {readDeliveredReceipt} from "../../../../runtime/src/followup/receipt.js"
 import {calculateConfigHash} from "../../../../runtime/src/config/hash.js";
 import {digest, invalid, object, parseSuite, redactData} from "../../../../runtime/src/learning/data.js";
 import {FileLearningStore} from "../../../../runtime/src/learning/store.js";
-import {advisoryTargetMismatch, learningRole} from "../../../../runtime/src/learning/setup.js";
+import {advisoryAlignment, advisoryTargetMismatch, manualLearningSettings} from "../../../../runtime/src/learning/setup.js";
 import {replayLearningTrial, runLearningTrial, targetLearningCall, type LearningTrial} from "../../../../runtime/src/learning/experiment.js";
 import {registeredRunProofRunner} from "../../../../runtime/src/verify/spawn.js";
 import {followupRepositoryContext} from "../followup-deps.js";
@@ -37,7 +37,9 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
   const action = args.learningAction ?? "list";
   if (action === "list") {
     const mismatch = context.config === undefined ? null : advisoryTargetMismatch(context.config);
+    const alignment = context.config === undefined ? null : advisoryAlignment(context.config, process.env.AGENT_OPS_HOST);
     const current = {...await store.current(), automation: await (await productionLearningAutomation(cwd)).status(),
+      ...(alignment === null ? {} : {advisoryAlignment: alignment}),
       ...(mismatch === null ? {} : {advisoryTargetMismatch: mismatch})};
     return okEnvelope("LEARNING_STATE", {...current, text: JSON.stringify(current, null, 2)});
   }
@@ -74,11 +76,8 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
   const suite = parseSuite(JSON.parse(rawSuite));
   const receiptPath = resolve(context.commonDir, "agent-ops", "receipts", basename(args.learningReceipt!));
   const source = await collectLearningSource(context, receiptPath, args.taskId);
-  const advisory = context.config.reviewRoles?.find(r => r.role === "independent-review");
-  const target = args.learningTarget ?? advisory?.targets[0];
-  const role = target === undefined ? undefined : learningRole(context.config, target);
-  if (target === undefined || role === undefined) invalid("Select a target configured in reviewRoles.");
-  const settings = {target, model: args.learningModel!, effort: role.effort ?? "high"};
+  const settings = manualLearningSettings(context.config, process.env.AGENT_OPS_HOST, args.learningTarget, args.learningModel!);
+  if (settings === undefined) invalid("Select a target configured in reviewRoles.");
   const configHash = calculateConfigHash(context.config);
   const result = await runLearningTrial({store, settings, suiteCommit: head, suite,
     source,

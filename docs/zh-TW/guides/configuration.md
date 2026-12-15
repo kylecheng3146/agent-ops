@@ -480,9 +480,17 @@ model；沒有此欄位的既有設定仍合法。
 物件僅包含 `suitePath`（repository 相對路徑的 regular JSON）、`suiteDigest`
 （parsed JSON 正規化後的 SHA-256）、`humanConfirmed`、`independentlyLabelled`
 （兩者必須 true），以及含 `target`、`model`、`effort` 的 `settings`。
-target 必須已列在某個 `reviewRoles` role；若不是 `independent-review` target，
-`agent-ops learn list` 會回報 `advisoryTargetMismatch`，因為 criteria advisory
-不會用到該模型。正規化 JSON 遞迴排序物件 key，保留
+target 必須已列在某個 `reviewRoles` role。若不在 advisory 可用清單，
+`agent-ops learn list` 會回報 `advisoryTargetMismatch`。另見[學習](learning.md)的 `advisoryAlignment`。
+
+專案可選填 `criteriaAdvisory`，限制 independent-review 已授權的主機與順序。
+例如 `{"targets":["codex","claude"],"settings":{"codex":{"model":"gpt-6.2-sol","effort":"medium"}}}`
+優先選 Codex。若 Codex 是開發者主機且 Claude 也可用，則選 Claude。主機不可重複。
+選填的 settings 沿用 `qa.plannerSettings` 的識別碼規則，agy 只能指定模型。
+省略的欄位沿用角色預設，不會授權其他角色。修改或移除此欄位會改變設定雜湊，請確認後重新授予信任。
+啟用後若信任失效或清單交集為空，advisory 不會呼叫模型。移除此欄位可恢復舊選擇方式。
+
+正規化 JSON 遞迴排序物件 key，保留
 array 順序；雜湊 UTF-8 JSON 編碼而非檔案空白。先提交 suite，才註冊；不使用
 浮動 latest／auto 模型，id 結尾須為日期或 `@vN`／`:N`。agy 不提供日期快照，
 所以 target 為 `agy` 時改接受 `agy models` 列出的精確 id（含版本數字並以

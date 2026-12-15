@@ -27,7 +27,7 @@ import {
 import { acceptanceError, runnerError, commitIdentity } from "./acceptance.js";
 import { parseSurface } from "../surface/schema.js";
 import { validOrigin } from "../escape/origin.js";
-import { validQaConfig, validQaPolicyBinding } from "../qa/validate.js";
+import { validQaConfig, validQaPolicyBinding, validReadOnlyHostSettings } from "../qa/validate.js";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -489,7 +489,7 @@ export function validateConfig(value: unknown): ValidationResult<AgentOpsConfig>
     "securityExceptions",
     "verification",
     "worktree",
-    "learning", "qa"
+    "learning", "qa", "criteriaAdvisory"
   ], CONFIG_SCHEMA_VERSION);
   if (isFailure(root)) {
     return root;
@@ -733,6 +733,16 @@ export function validateConfig(value: unknown): ValidationResult<AgentOpsConfig>
     }
   }
 
+  if (Object.hasOwn(root, "criteriaAdvisory")) {
+    const block = root.criteriaAdvisory;
+    if (!isRecord(block) || Object.keys(block).some(key => key !== "targets" && key !== "settings") ||
+        !Object.hasOwn(block, "targets") || !Array.isArray(block.targets) || block.targets.length === 0 ||
+        !Array.from(block.targets).every(target => typeof target === "string" && REVIEW_TARGET_VALUES.has(target)) ||
+        !hasUniqueStrings(block.targets as string[]) ||
+        (Object.hasOwn(block, "settings") && !validReadOnlyHostSettings(block.settings)))
+      return failure("INVALID_CRITERIA_ADVISORY", "$.criteriaAdvisory",
+        "Expected nonempty unique targets and optional read-only host settings (agy model only).");
+  }
   if (root.learning !== undefined && !validLearningConfig(root.learning)) {
     return failure("INVALID_LEARNING_SETUP", "$.learning", "Learning registration requires bounded suite identity, confirmation flags and explicit settings.");
   }

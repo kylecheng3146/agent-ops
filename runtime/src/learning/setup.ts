@@ -1,4 +1,5 @@
 import type {AgentOpsConfig, LearningConfig, ReviewRoleConfig, ReviewTargetId} from "../contracts.js";
+import {resolveCriteriaAdvisory} from "../review/roles.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {casePaths, digest, exact, object, parseProposal, parseSuite, redactData, text, type LearningSuite} from "./data.js";
 import {candidateAuthorSnapshot, validateHistoricalAdvice, type CandidateRecord} from "./history.js";
@@ -34,9 +35,32 @@ export type LearningSetup = {status: "waiting"; reason: string} | {
 export function advisoryTargetMismatch(config: AgentOpsConfig): {experimentTarget: string; advisoryTargets: string[]} | null {
   const target = config.learning?.settings?.target;
   if (typeof target !== "string") return null;
-  const advisoryTargets = config.reviewRoles?.find(r => r.role === "independent-review")?.targets ?? [];
+  const advisoryTargets = resolveCriteriaAdvisory(config, undefined, true).targets;
   return advisoryTargets.includes(target) ? null : {experimentTarget: target, advisoryTargets: [...advisoryTargets]};
 }
+/** Configuration preview only. No authorization, model calls or changes to registered trials. */
+export function advisoryAlignment(config: AgentOpsConfig, host?: string) {
+  const experiment = config.learning?.settings;
+  if (experiment === undefined) return null;
+  const {target, model, effort} = resolveCriteriaAdvisory(config, host, true);
+  if (target === undefined) return {target: null, status: "unavailable"};
+  const different = target !== experiment.target || (model !== undefined && model !== experiment.model) ||
+    (effort !== undefined && effort !== experiment.effort);
+  return {target, status: different ? "different" : model === undefined || effort === undefined ? "unknown" : "aligned"};
+}
+
+/** Called only after the manual trial controller has checked current repository trust. */
+export function manualLearningSettings(config: AgentOpsConfig, host: string | undefined,
+  explicitTarget: ReviewTargetId | undefined, model: string): LearningSettings | undefined {
+  const advisory = resolveCriteriaAdvisory(config, host, true);
+  const target = explicitTarget ?? (config.criteriaAdvisory === undefined ? advisory.targets[0] : advisory.target);
+  if (target === undefined) return undefined;
+  const role = learningRole(config, target);
+  if (role === undefined) return undefined;
+  const effort = advisory.targets.includes(target) ? config.criteriaAdvisory?.settings?.[target]?.effort : undefined;
+  return {target, model, effort: effort ?? role.effort ?? "high"};
+}
+
 /** The role whose effort a learning run on target uses: independent-review when it lists the target, else the first role listing it. */
 export function learningRole(config: AgentOpsConfig, target: string): ReviewRoleConfig | undefined {
   const roles = config.reviewRoles ?? [];

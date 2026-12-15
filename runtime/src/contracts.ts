@@ -125,6 +125,15 @@ export type ReviewRole =
  */
 export type ReviewTargetId = "agy" | "claude" | "codex";
 
+export type ReadOnlyHostSettings = {
+  readonly [Host in ReviewTargetId]?: {readonly model?: string; readonly effort?: Host extends "agy" ? never : string};
+};
+
+export interface CriteriaAdvisoryConfig {
+  readonly targets: readonly ReviewTargetId[];
+  readonly settings?: ReadOnlyHostSettings;
+}
+
 export type ReviewIndependencePolicy = "strict" | "exclude-implementer" | "prefer-independent";
 
 export interface ReviewRoleConfig {
@@ -181,6 +190,7 @@ export interface AgentOpsConfig {
   worktree?: WorktreeConfig;
   /** Optional explicit registration; absence never enables model spending. */
   learning?: LearningConfig;
+  criteriaAdvisory?: CriteriaAdvisoryConfig;
   /** Project-only opt-in. Omission preserves the legacy path and spending. */
   qa?: import("./qa/types.js").QaConfig;
 }

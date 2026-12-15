@@ -31,6 +31,20 @@ export function resolveReviewRole(
   return configured.find((item) => item.role === role);
 }
 
+/** The project can narrow advisory selection but cannot grant another review target. */
+export function resolveCriteriaAdvisory(config: AgentOpsConfig, host: string | undefined, trusted: boolean) {
+  const role = resolveReviewRole("independent-review", config.reviewRoles ?? []);
+  const allowed = role?.targets ?? [];
+  const routing = config.criteriaAdvisory;
+  const targets = routing === undefined ? allowed : trusted
+    ? routing.targets.filter(target => allowed.includes(target)) : [];
+  const target = targets.find(candidate => candidate !== host) ?? targets[0];
+  const settings = target === undefined ? undefined : routing?.settings?.[target];
+  return {targets, target,
+    model: target === undefined ? undefined : settings?.model ?? role?.model,
+    effort: target === undefined ? undefined : settings?.effort ?? role?.effort};
+}
+
 export function reviewTargets(
   config: AgentOpsConfig,
   role: ReviewRole

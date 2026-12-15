@@ -3,6 +3,7 @@ import {join} from "node:path";
 import {AgentOpsError} from "../../../runtime/src/fs/paths.js";
 import type {AgentTask} from "../../../runtime/src/contracts.js";
 import {runCriteriaReview, readCriteriaReview, renderCriteriaReview, revisionReviewDue, type CriteriaReviewTrigger, type CriteriaReviewView} from "../../../runtime/src/review/criteria.js";
+import {resolveCriteriaAdvisory} from "../../../runtime/src/review/roles.js";
 import {registeredRunProofRunner} from "../../../runtime/src/verify/spawn.js";
 import {appendLocalLog} from "../../../runtime/src/logging/local-log.js";
 import {localStatePaths} from "../../../runtime/src/security/permissions.js";
@@ -35,9 +36,14 @@ export async function reviewCreatedCriteria(root: string, task: AgentTask, rerun
   process.once("SIGINT", int); process.once("SIGTERM", term);
   try {
     const config = await loadEffectiveConfig(root, "project").catch(() => undefined);
-    const role = config?.config.reviewRoles?.find(role => role.role === "independent-review");
-    const host = process.env.AGENT_OPS_HOST;
-    const target = role?.targets.find(target => target !== host) ?? role?.targets[0];
+    const trusted = config?.config.criteriaAdvisory === undefined ||
+      await worktreeDependencies().trust.status(root, config.config).catch(() => null) === "TRUSTED";
+    const selection = config === undefined ? undefined :
+      resolveCriteriaAdvisory(config.config, process.env.AGENT_OPS_HOST, trusted);
+    const unavailableCode = config === undefined ? "CRITERIA_REVIEW_CONFIG_UNAVAILABLE"
+      : !trusted ? "CRITERIA_REVIEW_UNTRUSTED"
+      : config.config.reviewRoles?.some(role => role.role === "independent-review")
+        ? "CRITERIA_REVIEW_NO_INDEPENDENT_TARGET" : "CRITERIA_REVIEW_UNCONFIGURED";
     const parent = await parentScope(root, task).catch(() => undefined);
     const verification = config === undefined ? null : {
       requiredVerifierIds: config.config.verification.commands.filter(command => command.required).map(command => command.id),
@@ -46,10 +52,11 @@ export async function reviewCreatedCriteria(root: string, task: AgentTask, rerun
     const checkouts = await resolveCheckouts(worktreeDependencies(), root).catch(() => undefined);
     const commonDir = checkouts?.commonDir;
     process.stderr.write(`Criteria advisory for ${task.id}: waiting for one independent reviewer (no time budget; Ctrl-C cancels).\n`);
-    let result = await runCriteriaReview({root, task, parent, target, model: role?.model, effort: role?.effort, verification,
+    let result = await runCriteriaReview({root, task, parent, target: selection?.target,
+      model: selection?.model, effort: selection?.effort, verification,
       ...(commonDir === undefined || checkouts === undefined ? {} : {commonDir, learningSource: {commonDir, mainRoot: checkouts.mainRoot, git: worktreeDependencies().git}}),
       rerun, ...(trigger === undefined ? {} : {trigger}), signal: controller.signal, runner: registeredRunProofRunner(),
-      unavailableCode: config === undefined ? "CRITERIA_REVIEW_CONFIG_UNAVAILABLE" : target === undefined && role !== undefined ? "CRITERIA_REVIEW_NO_INDEPENDENT_TARGET" : "CRITERIA_REVIEW_UNCONFIGURED",
+      unavailableCode,
       log: async (report, path) => {
         const state = localStatePaths(process.env.AGENT_OPS_HOME ?? homedir());
         await appendLocalLog(join(state.logDirectory, "events.ndjson"), {type: "criteria-review", taskId: task.id,
