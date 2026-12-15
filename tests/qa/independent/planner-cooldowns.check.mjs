@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -45,7 +45,7 @@ async function fixture(test) {
         available: ['claude'], implementationHost: 'codex', implementationSessionId: 'dev', controllerId: 'test-controller', ...extra});
     }
     const limit = options => assert.rejects(plan(options), {code: 'QA_PROVIDER_LIMIT'});
-    await test({hosts, calls, reports, limit, plan, advance: ms => {time += ms;}});
+    await test({root, hosts, calls, reports, limit, plan, advance: ms => {time += ms;}});
   } finally {await rm(root, {recursive: true, force: true});}
 }
 
@@ -117,6 +117,17 @@ export const checks = {
     await a.limit(shared);
     advance(300000);
     await b.plan({...shared, mode: 'ok'});
+  }),
+  'pool-idle-clear': () => projects(async (a, b, advance, home) => {
+    await a.limit(shared);
+    await b.limit(shared);
+    assert.equal(b.hosts.length, 0);
+    const control = join(a.root, '.git/agent-ops/qa/control/task-limit.json');
+    const before = await readFile(control, 'utf8');
+    await rename(join(home, '.agent-ops/state/planner-pools'), join(home, 'saved-pools'));
+    await b.plan({...shared, mode: 'ok'}).catch(error => assert.fail(error.code));
+    assert.equal(b.hosts.length, 1);
+    assert.equal(await readFile(control, 'utf8'), before);
   }),
   'pool-owner-probe': () => projects(async (a, b, advance) => {
     await a.limit(shared);

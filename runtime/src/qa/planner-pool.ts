@@ -84,9 +84,12 @@ export async function withPlannerPool<T>(key: string, now: () => string, run: ()
   probe: QaProcessProbe = nativeQaProbe): Promise<T> {
   if (!digest(key)) throw new AgentOpsError("QA_STATE_INVALID", "Invalid planner pool key.");
   const home = process.env.AGENT_OPS_HOME ?? homedir();
-  const path = join(localStatePaths(home).root, "planner-pools", key + ".json");
+  const root = localStatePaths(home).root;
+  const path = join(root, "planner-pools", key + ".json");
+  // Keep process heartbeats outside the directory users move to clear idle cooldowns.
+  const lock = join(root, "planner-pool-locks", key + ".lock");
   const locked = <R>(action: (state: PoolState | null) => Promise<R>) =>
-    withPrivateFileLock(path + ".lock", home, async () => action(await readPool(path, home)));
+    withPrivateFileLock(lock, home, async () => action(await readPool(path, home)));
   const save = async (state: PlannerCooldown, owner: Owner | null) => {
     const revision = sha256(randomUUID());
     await writePrivateFile(path, JSON.stringify({revision, streak: state.streak, retryAt: state.retryAt, owner}), home);
