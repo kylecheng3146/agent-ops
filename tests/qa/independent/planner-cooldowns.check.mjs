@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp, realpath, rm} from 'node:fs/promises';
+import {mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -22,8 +22,8 @@ async function fixture(test) {
     const candidateCommit = git('rev-parse', 'HEAD'), hash = 'a'.repeat(64), hosts = [], calls = [], reports = [];
     let time = Date.parse('2026-03-01T00:00:00Z');
     const now = () => new Date(time).toISOString();
-    async function plan({taskId = 'task-limit', mode = 'limit', resetsAt, during, ...extra} = {}) {
-      const runner = {start(request) {
+    async function plan({taskId = 'task-limit', mode = 'limit', resetsAt, during, verifiedPlannerQuota, ...extra} = {}) {
+      const runner = {verifiedPlannerQuota, start(request) {
         hosts.push(request.command);
         calls.push(request.args);
         const output = mode === 'ok' ? {structured_output: answer} : mode === 'network' ? {} :
@@ -49,7 +49,98 @@ async function fixture(test) {
 }
 
 const plannerSettings = {claude: {model: 'sonnet', effort: 'high'}, codex: {model: 'gpt-6.2-sol', effort: 'medium'}};
+const verifiedPlannerQuota = () => ({accountDigest: 'a'.repeat(64), poolDigest: 'b'.repeat(64)});
+const shared = {verifiedPlannerQuota};
+async function projects(test) {
+  const previous = process.env.AGENT_OPS_HOME;
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'qa-pool-')));
+  process.env.AGENT_OPS_HOME = home;
+  try {
+    await fixture(a => fixture(b => test(a, b, ms => {a.advance(ms); b.advance(ms);}, home)));
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_OPS_HOME;
+    else process.env.AGENT_OPS_HOME = previous;
+    await rm(home, {recursive: true, force: true});
+  }
+}
+
 export const checks = {
+  'pool-scope': () => projects(async (a, b, advance, home) => {
+    const seen = [];
+    await a.limit({plannerSettings, verifiedPlannerQuota: (...args) => {seen.push(args); return verifiedPlannerQuota();}});
+    assert.deepEqual(seen, [['claude', 'sonnet', 'high']]);
+    await b.limit({...shared, model: 'another'});
+    assert.equal(b.hosts.length, 0);
+    for (const key of ['accountDigest', 'poolDigest'])
+      await b.limit({verifiedPlannerQuota: () => ({...verifiedPlannerQuota(), [key]: 'c'.repeat(64)})});
+    assert.equal(b.hosts.length, 2);
+    await a.limit({verifiedPlannerQuota: () => null});
+    await a.limit({verifiedPlannerQuota: () => {throw new Error('unknown');}});
+    await b.limit({verifiedPlannerQuota: () => ({accountDigest: 'x', poolDigest: 'y'})});
+    assert.equal(a.hosts.length, 2);
+    assert.equal(b.hosts.length, 3);
+    const dir = join(home, '.agent-ops/state/planner-pools');
+    const paths = (await readdir(dir)).filter(p => p.endsWith('.json'));
+    assert.equal(paths.length, 3);
+    for (const path of paths) {
+      const data = await readFile(join(dir, path), 'utf8');
+      assert.doesNotMatch(path + data, /task-limit|planner-cooldown-|a{64}|b{64}|sonnet/);
+      await writeFile(join(dir, path), '{');
+    }
+    await assert.rejects(a.plan(shared), {code: 'QA_STATE_INVALID'});
+    await b.limit({verifiedPlannerQuota: () => ({...verifiedPlannerQuota(), poolDigest: 'd'.repeat(64)})});
+    assert.equal(b.hosts.length, 4);
+  }),
+  'pool-reset': () => projects(async (a, b, advance) => {
+    await a.limit({...shared, resetsAt: '2026-03-01T00:01:00Z'});
+    advance(59999);
+    await b.limit(shared);
+    assert.equal(b.reports.length, 0);
+    await b.limit({...shared, available: ['claude', 'codex']});
+    assert.deepEqual(b.hosts, ['codex']);
+    advance(1);
+    await b.limit(shared);
+    assert.equal(b.hosts.length, 2);
+    for (const minutes of [15, 30, 60, 120, 120]) {
+      const before = a.hosts.length;
+      advance(minutes * 60000 - 1);
+      await a.limit(shared);
+      assert.equal(a.hosts.length, before);
+      advance(1);
+      await a.limit(shared);
+      assert.equal(a.hosts.length, before + 1);
+    }
+    advance(120 * 60000);
+    await b.plan({...shared, mode: 'ok'});
+    await a.limit(shared);
+    advance(300000);
+    await b.plan({...shared, mode: 'ok'});
+  }),
+  'pool-retry': () => projects(async (a, b, advance) => {
+    await a.plan({...shared, mode: 'ok', during: () => b.limit(shared)});
+    await a.limit(shared);
+    assert.equal(a.hosts.length, 1);
+    advance(300000);
+    await assert.rejects(a.plan({...shared, mode: 'network', during: () => b.limit(shared)}), {code: 'QA_PLAN_NOT_RUN'});
+    assert.equal(b.hosts.length, 1);
+    await b.plan({...shared, mode: 'ok'});
+    await a.limit({...shared, during: () => b.limit(shared)});
+    advance(300000);
+    await b.plan({...shared, mode: 'ok'});
+
+    // The child exits inside a reserved retry, bypassing the outcome handler.
+    await a.limit(shared);
+    advance(300000);
+    const entry = pathToFileURL(resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist', 'runtime/src/qa/planner-pool.js')).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import {plannerPoolKey, withPlannerPool} from ${JSON.stringify(entry)};
+      const key = plannerPoolKey({verifiedPlannerQuota: ${verifiedPlannerQuota}}, 'claude');
+      await withPlannerPool(key, () => '2026-03-01T00:15:00Z', async () => process.exit(0),
+        {identity: async () => 'fixture'});
+      process.exit(1);
+    `]);
+    await b.plan({...shared, mode: 'ok'});
+  }),
   async 'planner-settings-config'() {
     const {validQaConfig} = await load('validate.js');
     const {calculateConfigHash} = await load('../config/hash.js');

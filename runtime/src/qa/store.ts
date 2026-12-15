@@ -25,7 +25,22 @@ function encode(value: unknown): string {
 }
 
 const RETRY_MINUTES = [5, 15, 30, 60, 120];
-interface PlannerCooldown { readonly streak: number; readonly retryAt: number }
+export interface PlannerCooldown { readonly streak: number; readonly retryAt: number }
+
+export function validPlannerCooldown(value: unknown): value is PlannerCooldown {
+  if (!value || typeof value !== "object" || !("streak" in value) || !("retryAt" in value)) return false;
+  const {streak, retryAt} = value;
+  return typeof streak === "number" && Number.isInteger(streak) && streak >= 0 && streak <= RETRY_MINUTES.length &&
+    typeof retryAt === "number" && Number.isSafeInteger(retryAt) && retryAt >= 0 && retryAt < 8.64e15;
+}
+
+export function nextPlannerCooldown(previous: PlannerCooldown | null, now: string,
+  outcome: "success" | {resetAt: string | null}): PlannerCooldown {
+  if (outcome === "success") return {streak: 0, retryAt: 0};
+  const streak = Math.min((previous?.streak ?? 0) + 1, RETRY_MINUTES.length);
+  const observed = Date.parse(now), reset = Date.parse(outcome.resetAt ?? "");
+  return {streak, retryAt: reset > observed ? reset : observed + RETRY_MINUTES[streak - 1]! * 60_000};
+}
 
 /** Common-directory state is shared by linked worktrees and never enters source fingerprints. */
 export class FileQaStore {
@@ -47,25 +62,14 @@ export class FileQaStore {
   async plannerCooldown(taskId: string, key: string): Promise<PlannerCooldown | null> {
     const value = await this.#read(this.#cooldownPath(taskId, key));
     if (value === null) return null;
-    if (typeof value === "object" && "streak" in value && "retryAt" in value) {
-      const {streak, retryAt} = value;
-      if (typeof streak === "number" && Number.isInteger(streak) && streak >= 0 && streak <= RETRY_MINUTES.length &&
-        typeof retryAt === "number" && Number.isSafeInteger(retryAt) && retryAt >= 0 && retryAt < 8.64e15)
-        return {streak, retryAt};
-    }
+    if (validPlannerCooldown(value)) return value;
     return invalid("Invalid planner cooldown. Preserve the cache for diagnosis and clear it when QA is idle.");
   }
   /** Called under the task control lock only after confirming ownership of the exact generation. */
   async recordPlannerOutcome(taskId: string, key: string, now: string, outcome: "success" | {resetAt: string | null}): Promise<void> {
     const previous = await this.plannerCooldown(taskId, key);
     if (outcome === "success" && !previous?.streak) return;
-    let streak = 0, retryAt = 0;
-    if (outcome !== "success") {
-      streak = Math.min((previous?.streak ?? 0) + 1, RETRY_MINUTES.length);
-      const observed = Date.parse(now), reset = Date.parse(outcome.resetAt ?? "");
-      retryAt = reset > observed ? reset : observed + RETRY_MINUTES[streak - 1]! * 60_000;
-    }
-    await writePrivateFile(this.#cooldownPath(taskId, key), encode({streak, retryAt}), this.commonDir);
+    await writePrivateFile(this.#cooldownPath(taskId, key), encode(nextPlannerCooldown(previous, now, outcome)), this.commonDir);
   }
   controlHistoryPath(taskId: string, revision: number): string {
     if (!qaId(taskId) || !Number.isSafeInteger(revision) || revision < 1) invalid("Invalid QA control history identity.");

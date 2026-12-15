@@ -15,6 +15,7 @@ import type { VerificationProcessRunner } from "../verify/spawn.js";
 import { resumeQaAuthor, runQaAuthor, type QaAuthorResult } from "./author.js";
 import { FULL_QA_SCOPE, qaDeliveryTree, qaDeliveryVersion, type QaDeliveryScope } from "./gate.js";
 import { storeQaMaterials } from "./materials.js";
+import type { QaPlannerRunner } from "./planner-pool.js";
 import { runQaPlanning } from "./planning.js";
 import { qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
 import { changedQaMaterial, currentQaAttestation, executeQaAttempt, qaContractsMatch, qaUsageSum, sealQaAttestation } from "./proof.js";
@@ -51,7 +52,7 @@ export interface QaDeliveryOptions {
   readonly explicit?: boolean;
   /** Replace even a current plan (qa plan --replan); the reason is logged so a replan is never silent. */
   readonly replan?: {readonly reason: string};
-  readonly planningRunner?: VerificationProcessRunner;
+  readonly planningRunner?: QaPlannerRunner;
   readonly platform?: NodeJS.Platform;
   readonly signal?: AbortSignal;
   readonly now?: () => string;

@@ -106,12 +106,29 @@ consecutive limits delay the next attempt by 5, 15, 30, 60, then 120 minutes
 (maximum). A valid saved plan clears that planner’s count. QA tries other
 eligible hosts or stays blocked. It never schedules a background call.
 
-Linked worktrees share this private cache for the same OS user, task, planner
+The built-in CLI runners keep cooldowns local to a task. Linked worktrees share
+this private cache for the same OS user, task, planner
 host, model and effort. Provider account changes cannot be detected reliably.
 After switching accounts, wait for QA to be idle and move the task directory
 `agent-ops/qa/planner-cooldowns/<task-id>` out of the Git common directory
 (shown by `git rev-parse --git-common-dir`) to clear its planner cooldowns.
 This leaves the QA control record, author and Run sessions intact.
+
+A trusted planning runner may implement `verifiedPlannerQuota(host, model, effort)`
+when it can bind the next call to a verified account and quota pool. It returns
+`accountDigest` and `poolDigest`, each a lowercase SHA-256 hex digest. Omit the
+method or return null when uncertain. Project settings cannot supply these values.
+The effective model and effort help the runner identify the pool. The same OS user,
+host, account and pool share one cooldown across projects even if models differ.
+Missing or malformed identity keeps the task-local behavior.
+
+At expiry the first real request reserves the retry. Other projects skip that
+host until the retry finishes or the owner is confirmed dead. Overlapping initial
+limits count once. A failed retry without a quota error keeps the prior count.
+To clear the shared cache, wait until all planners for the user are idle and move
+`~/.agent-ops/state/planner-pools` outside the state directory. If set,
+`AGENT_OPS_HOME` replaces `~`. Preserve corrupt records for diagnosis before
+clearing them. The cache contains only cooldown and retry coordination data.
 
 Runners must be able to collect newly authored materials. This source repository
 provides `node tests/qa/acceptance.mjs`: it loads

@@ -86,11 +86,24 @@ planner 可用 `agy`、`codex`、`claude`，author 只可用 `codex` 和 `claude
 成功儲存有效計畫後會清除該 planner 的計數。QA 會嘗試其他符合資格的主機，
 全部遇限就維持阻擋，不會在背景發出付費請求。
 
-同一作業系統使用者在相連的 worktree 中，只有任務、planner 主機、模型與推理強度
+內建 CLI 採用任務級冷卻。同一作業系統使用者在相連的 worktree 中，只有任務、planner 主機、模型與推理強度
 都相同時才共用這份私有快取。系統無法可靠辨識供應商帳號是否已切換。
 若換帳號後要手動清除，請等 QA 閒置，用 `git rev-parse --git-common-dir`
 找出 Git 共用目錄，再把其中的 `agent-ops/qa/planner-cooldowns/<task-id>`
 移到共用目錄外。這只清除該任務的 planner 冷卻，會保留 QA 控制紀錄、author 和 Run 工作階段。
+
+受信任的規劃執行器若能確認下一次呼叫的帳號和額度池，可實作
+`verifiedPlannerQuota(host, model, effort)`，回傳 `accountDigest` 和
+`poolDigest` 兩個小寫十六進位 SHA-256 摘要。無法確認時請省略方法或回傳 null。
+專案設定不能提供這些值。執行器可用實際模型和推理強度判斷額度池。
+只要作業系統使用者、主機、帳號和額度池相同，即使模型不同也會跨專案共用冷卻。
+缺少識別資訊或格式不符時沿用任務級冷卻。
+
+到期後第一個實際請求取得重試權，其他專案跳過該主機，直到重試結束或確認程序已退出。
+同時發生的首次限額只計一次。重試因其他錯誤失敗時保留原計數。
+手動清除前，請等該使用者所有 planner 閒置，再將 `~/.agent-ops/state/planner-pools`
+移到狀態目錄外。設定了 `AGENT_OPS_HOME` 時以它取代 `~`。若檔案損壞，請保留原檔供診斷。
+快取只包含冷卻與協調重試所需的資料。
 
 ## 指令
 
