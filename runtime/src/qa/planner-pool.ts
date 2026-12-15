@@ -9,7 +9,7 @@ import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { localStatePaths, readPrivateFile, withPrivateFileLock, writePrivateFile } from "../security/permissions.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
-import { QaProviderLimitError } from "./session.js";
+import { nativeQaProbe, QaProviderLimitError, type QaProcessProbe } from "./session.js";
 import { nextPlannerCooldown, validPlannerCooldown, type PlannerCooldown } from "./store.js";
 
 export interface QaPlannerRunner extends VerificationProcessRunner {
@@ -41,17 +41,21 @@ interface PoolState extends PlannerCooldown {revision: string; owner: Owner | nu
 
 // Unlike task owners, pool owners are compared across independent terminal environments.
 const exec = promisify(execFile);
-async function startDigest(pid: number): Promise<string | null> {
+async function startDigest(pid: number, probe: QaProcessProbe): Promise<string | null> {
   try {
+    if (probe.identity !== nativeQaProbe.identity) {
+      const identity = await probe.identity(pid);
+      return identity ? sha256(identity) : null;
+    }
     const {stdout} = await exec("/bin/ps", ["-p", String(pid), "-o", "lstart="],
       {env: {LC_ALL: "C", TZ: "UTC0"}, maxBuffer: 4096, timeout: 1000});
     return stdout.trim() ? sha256(stdout.trim()) : null;
   } catch {return null;}
 }
 
-async function live(owner: Owner): Promise<boolean> {
+async function live(owner: Owner, probe: QaProcessProbe): Promise<boolean> {
   if (owner.identity !== null) {
-    const current = await startDigest(owner.pid);
+    const current = await startDigest(owner.pid, probe);
     if (current !== null) return current === owner.identity;
   }
   // A permission or inspection failure does not establish that the process exited.
@@ -76,7 +80,8 @@ async function readPool(path: string, home: string): Promise<PoolState | null> {
 
 /** Ordinary calls may overlap. Only the first outcome establishing a limit advances the revision.
  * Once limited, reserve the next real retry under a short lock, then run outside that lock. */
-export async function withPlannerPool<T>(key: string, now: () => string, run: () => Promise<T>): Promise<T> {
+export async function withPlannerPool<T>(key: string, now: () => string, run: () => Promise<T>,
+  probe: QaProcessProbe = nativeQaProbe): Promise<T> {
   if (!digest(key)) throw new AgentOpsError("QA_STATE_INVALID", "Invalid planner pool key.");
   const home = process.env.AGENT_OPS_HOME ?? homedir();
   const path = join(localStatePaths(home).root, "planner-pools", key + ".json");
@@ -91,9 +96,9 @@ export async function withPlannerPool<T>(key: string, now: () => string, run: ()
     if (!state?.streak) return {revision: state?.revision, retry: false};
     if (state.retryAt > Date.parse(now()))
       throw new QaProviderLimitError("The planner pool is cooling down.", null, {retryAt: new Date(state.retryAt).toISOString()});
-    if (state.owner && await live(state.owner))
+    if (state.owner && await live(state.owner, probe))
       throw new QaProviderLimitError("Another planner is retrying this pool.", null);
-    return {revision: await save(state, {pid: process.pid, identity: await startDigest(process.pid)}), retry: true};
+    return {revision: await save(state, {pid: process.pid, identity: await startDigest(process.pid, probe)}), retry: true};
   });
 
   let outcome: "success" | {resetAt: string | null} | undefined;

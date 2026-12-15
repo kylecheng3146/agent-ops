@@ -226,7 +226,7 @@ export async function runQaPlanning(options: QaPlanningOptions): Promise<QaPlann
       const key = plannerPoolKey(options.runner, choice.host, model, effort);
       const now = options.now ?? (() => new Date().toISOString());
       const run = () => planOnce(options, choice, trace, now, model, effort, key !== null);
-      const result = key === null ? await run() : await withPlannerPool(key, now, run);
+      const result = key === null ? await run() : await withPlannerPool(key, now, run, options.probe);
       await report("succeeded");
       return result;
     } catch (error) {

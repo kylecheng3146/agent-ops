@@ -118,6 +118,19 @@ export const checks = {
     advance(300000);
     await b.plan({...shared, mode: 'ok'});
   }),
+  'pool-owner-probe': () => projects(async (a, b, advance) => {
+    await a.limit(shared);
+    advance(300000);
+    const probe = identity => ({identity: async () => identity, groupAlive: () => false, signalGroup: async () => {}});
+    await a.plan({...shared, mode: 'ok', during: async () => {
+      await b.limit({...shared, probe: probe(null)});
+      assert.equal(b.hosts.length, 0);
+      await b.limit({...shared, probe: probe('reused')});
+      assert.equal(b.hosts.length, 1);
+    }});
+    await a.limit(shared);
+    assert.equal(a.hosts.length, 2);
+  }),
   'pool-retry': () => projects(async (a, b, advance) => {
     await a.plan({...shared, mode: 'ok', during: () => b.limit(shared)});
     await a.limit(shared);
