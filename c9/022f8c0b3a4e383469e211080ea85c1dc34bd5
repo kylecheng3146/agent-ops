@@ -1,0 +1,9 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-762241e7-6ce9-44d1-9bea-2e077a394e5d: P1: Bind QA planner model and effort to each provider
+criteria:
+- planner-settings-config: Accept optional qa.plannerSettings mapping claude, codex (model and/or effort) and agy (model only) to nonempty strict objects with safe single-token identifiers in runtime and schema. Settings affect config hash even when disabled and grant no host or role. Preserve legacy disabled hash.
+- planner-settings-call: Forward qa.plannerSettings from delivery to runQaPlanning as plannerSettings. Resolve per selected host on each attempt including quota fallback. Use configured fields before legacy model and effort defaults. Preserve legacy calls and isolate host overrides.
+- planner-settings-limit: Use the same effective host model and effort for cooldown and invocation. Changing only a different host must not bypass a cooldown. Changing selected model or effort gives its own retry window.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-c9022f8c0b3a4e383469e211080ea85c1dc34bd5.json
+receipt-sha256: 557171a2e27ccda2af59b58b3b98ff3dac4ab9f38db0ed807d36d04a24502ba6
