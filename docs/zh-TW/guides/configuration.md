@@ -528,7 +528,7 @@ init/update 預設 ON。`--qa off` 寫入 `"qa": {"enabled": false}`，之後更
 選填的 `qa.plannerSettings` 只設定已授權的 planner，不會新增權限。
 例如 `{"claude":{"model":"sonnet"},"codex":{"effort":"medium"}}` 會在每次執行時依主機套用設定，遇到額度限制切換時也一樣。
 Claude 和 Codex 可指定 model、effort 或兩者，agy 只接受 model。
-識別碼長度為 1 至 128，限英數字與 `._:/-`，開頭須為英數字。冷卻時間依實際主機、模型和推理強度分開計算。
+識別碼長度為 1 至 128，限英數字與 `._:/-`，開頭須為英數字。內建 CLI 的冷卻時間依任務、實際主機、模型和推理強度分開計算。受信任的執行器確認帳號與額度池後，可跨專案和模型共用 [planner 冷卻](qa.md#planner-冷卻)。
 即使關閉 QA，變更這些設定也會改變設定雜湊。新登記任務的政策雜湊會納入這些設定。
 已登記任務保留原有政策，但先前的 QA 計畫與驗收證明會失效，重新規劃與執行 QA 可能產生費用。
 正式 review 只使用 `independent-review`。QA 以受信任的
