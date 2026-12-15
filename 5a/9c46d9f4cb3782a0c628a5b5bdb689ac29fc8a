@@ -1,0 +1,10 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-79e56381-bed0-4c3d-8220-2356f9b4277a: P1: Share trusted criteria advisory selection with Learn
+criteria:
+- advisory-project-config: Optional project-only criteriaAdvisory requires targets (unique nonempty claude/codex/agy) and optional settings with same host and token validation as qa.plannerSettings. Runtime and JSON schema agree. Merge ignores user defaults, config hash binds it, managed update preserves it.
+- advisory-selection: Export resolveCriteriaAdvisory(config, host, trusted) in runtime/src/review/roles.ts returning {targets,target,model,effort}. Filter configured order to independent-review grants, prefer non-host then first. Apply per-target settings over role defaults. Without trust on opt-in or on empty intersection select no provider. Wire reviewCreatedCriteria to current repository trust. Legacy uses original selection without extra trust gate.
+- advisory-learning: Learn list retains advisoryTargetMismatch for effective eligible list and adds advisoryAlignment for registered experiments via advisoryAlignment(config, host) in learning/setup.ts. Return {target, status} with null for unavailable target, statuses unavailable, different, unknown or aligned comparing selected target, model and effort. Omitted advisory fields are unknown unless a known difference exists. No raw model or effort in diagnostic.
+- advisory-manual: In learning/setup.ts export manualLearningSettings(config, host, explicitTarget, model) returning {target,model,effort} or undefined. Trusted manual trial uses opt-in advisory choice by default, explicit target retains any authorized review role. Use eligible advisory effort override then role then high. Legacy default first independent-review. Keep explicit model and automated registration unchanged.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-5a9c46d9f4cb3782a0c628a5b5bdb689ac29fc8a.json
+receipt-sha256: 8e3c267b9ba404cd9b7b8a8b91d83701a36e2bcb5641d3f4a83ea56c1035cc3a
