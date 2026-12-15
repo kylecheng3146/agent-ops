@@ -94,7 +94,7 @@ export function validateRunPolicyChange(previous: AgentOpsConfig, candidate: Age
   approvals: readonly RunPolicyApproval[]): AgentOpsConfig {
   if (!validateConfig(previous).ok || !validateConfig(candidate).ok) fail("RUN_POLICY_INVALID", "Proposed run policy is invalid.");
   if (!validApprovals(approvals)) fail("RUN_POLICY_APPROVAL_REQUIRED", "Policy assessments require strict bounded capability identities and reasons.");
-  for (const field of ["features", "reviewRoles", "securityExceptions"] as const)
+  for (const field of ["features", "reviewRoles", "criteriaAdvisory", "securityExceptions"] as const)
     if (canonicalJson(previous[field] ?? null) !== canonicalJson(candidate[field] ?? null))
       fail("RUN_POLICY_GUARDRAIL_CHANGED", "A run cannot change completion, review or security policy.");
   if (previous.worktree?.mode !== candidate.worktree?.mode)

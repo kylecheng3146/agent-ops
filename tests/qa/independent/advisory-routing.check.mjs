@@ -41,6 +41,11 @@ export const checks = {
       assert.equal(mergeConfigLayers([layer('user')]).config.criteriaAdvisory, undefined);
       assert.deepEqual(mergeConfigLayers([layer('project')]).config.criteriaAdvisory, criteriaAdvisory);
       assert.notEqual(calculateConfigHash(project), calculateConfigHash(plan.config));
+      const {validateRunPolicyChange} = await load('run/policy.js');
+      assert.deepEqual(validateRunPolicyChange(project, project, []).criteriaAdvisory, criteriaAdvisory);
+      for (const [previous, next] of [[plan.config, project], [project, plan.config],
+        [project, {...project, criteriaAdvisory: {targets: ['claude']}}]])
+        assert.throws(() => validateRunPolicyChange(previous, next, []), {code: 'RUN_POLICY_GUARDRAIL_CHANGED'});
       await applyInstallPlan(root, plan);
       await writeFile(resolve(root, '.agent-ops/config.json'), JSON.stringify(project));
       const updated = await createUpdatePlan({...opts, targetVersion: opts.toolkitVersion});
