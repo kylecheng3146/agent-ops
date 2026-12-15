@@ -1,0 +1,8 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-cca7b936-27f9-4389-a102-7aacf1f19ed4: P1: Retain verified planner limits on diagnostic failure
+criteria:
+- pool-diagnostic-reset: When the diagnostic write fails after an actual planner quota limit, preserve QA_PLAN_DIAGNOSTIC_FAILED and its original QaProviderLimitError cause without immediate host fallback. Another project using that verified pool skips calls and session reports until the future reset, then may plan. A different pool can plan immediately. Unverified callers keep task-local cooldown with no cross-project effect.
+- pool-diagnostic-retry: An unknown-reset quota failure wrapped by the planning diagnostic error during a reserved retry advances shared cooldown exactly once. A non-quota diagnostic failure still allows the next request and adds no strike. Keep the revision fence and clear on saved success. After first 5 minute limit, skip at 15 minutes minus 1 ms after the wrapped retry and allow at 15 minutes. Late wrapped failures cannot change a newer deadline. Next unknown limit after success starts at 5 minutes.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-fa8f189034898eb4781990df19e7531cf287858e.json
+receipt-sha256: ab25fc446b184020426b3380120df0dfcf686cb3ff0c7368597a81292d9984e6
