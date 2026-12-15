@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import {execFileSync, spawn} from 'node:child_process';
 import {mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -77,6 +78,7 @@ export const checks = {
     await a.limit({verifiedPlannerQuota: () => null});
     await a.limit({verifiedPlannerQuota: () => {throw new Error('unknown');}});
     await b.limit({verifiedPlannerQuota: () => ({accountDigest: 'x', poolDigest: 'y'})});
+    await b.limit({verifiedPlannerQuota: async () => {throw new Error('unknown');}});
     assert.equal(a.hosts.length, 2);
     assert.equal(b.hosts.length, 3);
     const dir = join(home, '.agent-ops/state/planner-pools');
@@ -128,17 +130,30 @@ export const checks = {
     advance(300000);
     await b.plan({...shared, mode: 'ok'});
 
-    // The child exits inside a reserved retry, bypassing the outcome handler.
+    // Hold the retry in a live child with different ps formatting, then exit without releasing.
     await a.limit(shared);
     advance(300000);
     const entry = pathToFileURL(resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist', 'runtime/src/qa/planner-pool.js')).href;
-    execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
       import {plannerPoolKey, withPlannerPool} from ${JSON.stringify(entry)};
       const key = plannerPoolKey({verifiedPlannerQuota: ${verifiedPlannerQuota}}, 'claude');
-      await withPlannerPool(key, () => '2026-03-01T00:15:00Z', async () => process.exit(0),
-        {identity: async () => 'fixture'});
-      process.exit(1);
-    `]);
+      await withPlannerPool(key, () => '2026-03-01T00:15:00Z', async () => {
+        process.stdout.write('ready');
+        for await (const chunk of process.stdin) break;
+        process.exit(0);
+      });
+    `], {env: {...process.env, LC_ALL: 'C', TZ: new Date().getTimezoneOffset() === 0 ? 'Asia/Taipei' : 'UTC'}});
+    const exited = once(child, 'exit');
+    try {
+      const ready = await Promise.race([once(child.stdout, 'data'), exited]);
+      assert.equal(String(ready[0]), 'ready');
+      const before = b.hosts.length;
+      await b.limit({...shared, probe: undefined});
+      assert.equal(b.hosts.length, before);
+    } finally {
+      child.stdin.end();
+      await exited;
+    }
     await b.plan({...shared, mode: 'ok'});
   }),
   async 'planner-settings-config'() {

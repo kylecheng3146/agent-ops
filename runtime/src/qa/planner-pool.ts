@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -7,7 +9,7 @@ import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { localStatePaths, readPrivateFile, withPrivateFileLock, writePrivateFile } from "../security/permissions.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
-import { nativeQaProbe, QaProviderLimitError, type QaProcessProbe } from "./session.js";
+import { QaProviderLimitError } from "./session.js";
 import { nextPlannerCooldown, validPlannerCooldown, type PlannerCooldown } from "./store.js";
 
 export interface QaPlannerRunner extends VerificationProcessRunner {
@@ -23,18 +25,35 @@ export function plannerPoolKey(runner: QaPlannerRunner | undefined, host: Review
   if (uid === undefined) return null;
   try {
     const scope = runner?.verifiedPlannerQuota?.(host, model, effort);
+    if (scope instanceof Promise) {
+      // A misconfigured async adapter cannot attest this synchronous invocation.
+      void scope.catch(() => undefined);
+      return null;
+    }
     if (!scope || typeof scope !== "object" || !Object.hasOwn(scope, "accountDigest") || !Object.hasOwn(scope, "poolDigest")) return null;
     const {accountDigest, poolDigest} = scope;
     return digest(accountDigest) && digest(poolDigest) ? sha256(JSON.stringify([uid, host, accountDigest, poolDigest])) : null;
   } catch {return null;}
 }
 
-interface Owner {pid: number; identity: string}
+interface Owner {pid: number; identity: string | null}
 interface PoolState extends PlannerCooldown {revision: string; owner: Owner | null}
 
-async function live(owner: Owner, probe: QaProcessProbe): Promise<boolean> {
-  const identity = await probe.identity(owner.pid);
-  if (identity !== null) return sha256(identity) === owner.identity;
+// Unlike task owners, pool owners are compared across independent terminal environments.
+const exec = promisify(execFile);
+async function startDigest(pid: number): Promise<string | null> {
+  try {
+    const {stdout} = await exec("/bin/ps", ["-p", String(pid), "-o", "lstart="],
+      {env: {LC_ALL: "C", TZ: "UTC0"}, maxBuffer: 4096, timeout: 1000});
+    return stdout.trim() ? sha256(stdout.trim()) : null;
+  } catch {return null;}
+}
+
+async function live(owner: Owner): Promise<boolean> {
+  if (owner.identity !== null) {
+    const current = await startDigest(owner.pid);
+    if (current !== null) return current === owner.identity;
+  }
   // A permission or inspection failure does not establish that the process exited.
   try {process.kill(owner.pid, 0); return true;}
   catch (error) {return (error as NodeJS.ErrnoException).code !== "ESRCH";}
@@ -48,7 +67,7 @@ async function readPool(path: string, home: string): Promise<PoolState | null> {
     if (validPlannerCooldown(value) && Object.keys(value).length === 4 && digest(value.revision) &&
         (value.streak === 0 ? value.retryAt === 0 && value.owner === null : value.retryAt > 0) &&
         (value.owner === null || (Object.keys(value.owner).length === 2 && Number.isSafeInteger(value.owner.pid) &&
-          value.owner.pid > 0 && value.owner.pid <= 2147483647 && digest(value.owner.identity)))) return value;
+          value.owner.pid > 0 && value.owner.pid <= 2147483647 && (value.owner.identity === null || digest(value.owner.identity))))) return value;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
   }
@@ -57,8 +76,7 @@ async function readPool(path: string, home: string): Promise<PoolState | null> {
 
 /** Ordinary calls may overlap. Only the first outcome establishing a limit advances the revision.
  * Once limited, reserve the next real retry under a short lock, then run outside that lock. */
-export async function withPlannerPool<T>(key: string, now: () => string, run: () => Promise<T>,
-  probe: QaProcessProbe = nativeQaProbe): Promise<T> {
+export async function withPlannerPool<T>(key: string, now: () => string, run: () => Promise<T>): Promise<T> {
   if (!digest(key)) throw new AgentOpsError("QA_STATE_INVALID", "Invalid planner pool key.");
   const home = process.env.AGENT_OPS_HOME ?? homedir();
   const path = join(localStatePaths(home).root, "planner-pools", key + ".json");
@@ -73,11 +91,9 @@ export async function withPlannerPool<T>(key: string, now: () => string, run: ()
     if (!state?.streak) return {revision: state?.revision, retry: false};
     if (state.retryAt > Date.parse(now()))
       throw new QaProviderLimitError("The planner pool is cooling down.", null, {retryAt: new Date(state.retryAt).toISOString()});
-    if (state.owner && await live(state.owner, probe))
+    if (state.owner && await live(state.owner))
       throw new QaProviderLimitError("Another planner is retrying this pool.", null);
-    const identity = await probe.identity(process.pid);
-    if (identity === null) throw new AgentOpsError("QA_PROCESS_IDENTITY_REQUIRED", "Cannot identify the planner retry owner.");
-    return {revision: await save(state, {pid: process.pid, identity: sha256(identity)}), retry: true};
+    return {revision: await save(state, {pid: process.pid, identity: await startDigest(process.pid)}), retry: true};
   });
 
   let outcome: "success" | {resetAt: string | null} | undefined;
