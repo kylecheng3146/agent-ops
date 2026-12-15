@@ -110,7 +110,9 @@ export async function withPlannerPool<T>(key: string, now: () => string, run: ()
     outcome = "success";
     return result;
   } catch (error) {
-    if (error instanceof QaProviderLimitError) outcome = {resetAt: error.resetAt};
+    // A failed diagnostic write must remain visible without erasing the observed limit.
+    const failure = error instanceof AgentOpsError && error.code === "QA_PLAN_DIAGNOSTIC_FAILED" ? error.cause : error;
+    if (failure instanceof QaProviderLimitError) outcome = {resetAt: failure.resetAt};
     throw error;
   } finally {
     if (claim.retry || typeof outcome === "object") await locked(async state => {

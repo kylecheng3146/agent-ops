@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "taskId": "task-cca7b936-27f9-4389-a102-7aacf1f19ed4",
+  "escapeOf": "6121e8562aa0354b1335154d525409d29807f174",
+  "link": {
+    "state": "gated",
+    "receipt": "dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-27917f3f7c9dba9bfadb35e39bf4157dde2b2c60",
+    "matchedBy": "range"
+  },
+  "agentLabel": "flagged",
+  "label": "flagged",
+  "missedPaths": [],
+  "facts": [],
+  "residualRisks": 12,
+  "proof": {
+    "status": "lesson",
+    "reason": "flagged: no mechanical replay exists for this gate; recorded as an unproven lesson."
+  },
+  "declaredAt": "2026-12-15T08:49:06.516Z"
+}

@@ -65,7 +65,55 @@ async function projects(test) {
   }
 }
 
+const blockDiagnostics = project => writeFile(join(project.root, '.git/agent-ops/qa/planning-diagnostics'), 'blocked');
+const diagnosticFailure = cause => error => error.code === 'QA_PLAN_DIAGNOSTIC_FAILED' && error.cause?.code === cause;
+
 export const checks = {
+  'pool-diagnostic-reset': () => projects(async (a, b, advance) => {
+    await assert.rejects(a.plan({...shared, available: ['claude', 'codex'], during: () => blockDiagnostics(a),
+      resetsAt: '2026-03-01T00:01:00Z'}), diagnosticFailure('QA_PROVIDER_LIMIT'));
+    assert.deepEqual(a.hosts, ['claude']);
+    await assert.rejects(a.plan(), diagnosticFailure('QA_PROVIDER_LIMIT'));
+    await a.limit();
+    assert.equal(a.hosts.length, 2);
+    await b.plan({mode: 'ok'});
+    await b.plan({mode: 'ok', verifiedPlannerQuota: () => ({...verifiedPlannerQuota(), poolDigest: 'd'.repeat(64)})});
+    advance(59999);
+    await b.limit(shared);
+    assert.equal(b.hosts.length, 2);
+    assert.equal(b.reports.length, 2);
+    advance(1);
+    await b.plan({...shared, mode: 'ok'});
+    assert.equal(b.hosts.length, 3);
+  }),
+  'pool-diagnostic-retry': () => projects(async (a, b, advance) => {
+    const {withPlannerPool, plannerPoolKey} = await load('planner-pool.js');
+    const {QaProviderLimitError} = await load('session.js');
+    const {AgentOpsError} = await load('../fs/paths.js');
+    const unrelated = new AgentOpsError('OTHER', 'unrelated', {cause: new QaProviderLimitError('limit', null)});
+    await assert.rejects(withPlannerPool(plannerPoolKey(shared, 'claude'), () => '2026-03-01T00:00:00Z',
+      async () => {throw unrelated;}), error => error === unrelated);
+
+    // The earlier call finishes late and must not replace the newer one-minute reset.
+    await assert.rejects(a.plan({...shared, during: async () => {
+      await blockDiagnostics(a);
+      await b.limit({...shared, resetsAt: '2026-03-01T00:01:00Z'});
+    }}), diagnosticFailure('QA_PROVIDER_LIMIT'));
+    advance(60000);
+    await b.plan({...shared, mode: 'ok'});
+    await b.limit(shared);
+    advance(300000);
+    await assert.rejects(a.plan({...shared, mode: 'network'}), diagnosticFailure('QA_PLAN_NOT_RUN'));
+    await assert.rejects(a.plan(shared), diagnosticFailure('QA_PROVIDER_LIMIT'));
+    advance(900000 - 1);
+    await b.limit(shared);
+    assert.equal(b.hosts.length, 3);
+    advance(1);
+    await b.plan({...shared, mode: 'ok'});
+    await b.limit(shared);
+    advance(300000);
+    await b.plan({...shared, mode: 'ok'});
+  }),
   'pool-scope': () => projects(async (a, b, advance, home) => {
     const seen = [];
     await a.limit({plannerSettings, verifiedPlannerQuota: (...args) => {seen.push(args); return verifiedPlannerQuota();}});
