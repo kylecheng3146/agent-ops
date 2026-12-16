@@ -188,12 +188,17 @@ window; the private records stay.
   no product code. Fix the product, pin each named `qa:<digest>:<index>` finding
   with `agent-ops task pin-finding <task-id> qa:<digest>:<index> --expected-contract
   <hash> --criterion-file <json>`, commit, and run `verify --task` (or `qa run`)
-  again. The pin keeps the exact reproduction; closure needs the same case red then
-  green. A pin changes the contract, so QA replans; if the new plan renames or
-  splits the case, the cases touching the finding's criteria stand in and close
-  it only when together they cover all of those criteria and every one of them
-  passes. A plan that leaves any of its criteria uncovered keeps the finding
-  open. Nonblocking or unrelated pre-existing findings go to `agent-ops followup`
+  again. The pin retains the original report digest and finding index across
+  replans. Automatic closure requires a different commit and a trusted PASS
+  for the same mode, runner configuration, checks, red checks and material
+  digests (including helpers and fixtures). Adding checks or materials to
+  that binding changes the proof. Keep extra checks in separate cases.
+  Same-ID, renamed or split cases must replay the full original bindings,
+  preserve required status and together cover every original criterion.
+  Omissions, partial coverage and missing evidence keep the finding open.
+  Before each new seal QA rechecks failures since the previous seal against
+  the candidate being sealed. An intermediate unsealed PASS cannot carry over.
+  Nonblocking or unrelated pre-existing findings go to `agent-ops followup`
   with QA provenance.
 - **`QA_AWAITING_INPUT`**: QA needs a product decision. An agent relays the
   question; only a person answers with `qa respond`. Agents must never compose

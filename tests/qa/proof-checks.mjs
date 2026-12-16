@@ -32,7 +32,7 @@ const CASE_TEST = `import {answer, legacy, name} from '../../feature.mjs';
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID, phase = process.env.AGENT_OPS_ACCEPTANCE_PHASE, mode = process.env.QA_FIXTURE_MODE ?? '';
 if (mode === 'crash') throw new Error('fixture setup failed before any check ran');
 const requested = (process.env.AGENT_OPS_ACCEPTANCE_CHECKS ?? '').split(',').filter(Boolean);
-const checks = {'answer-two': mode === 'always' || answer() === 2, 'legacy-zero': legacy() === 0, 'stable-name': name() === 'qa'};
+const checks = {'answer-two': mode === 'always' || (mode === 'repair' && phase === 'candidate') || answer() === 2, 'legacy-zero': legacy() === 0, 'stable-name': name() === 'qa'};
 const results = Object.entries(checks).filter(([id]) => requested.length === 0 || requested.includes(id)).map(([id, ok]) => ({executionId, framework: 'qa-fixture', frameworkVersion: '1',
   checkId: mode === 'renamed' && id === 'answer-two' ? 'answer-two-renamed' : id, phase,
   status: mode === 'skip' ? 'UNKNOWN' : ok ? 'PASS' : 'FAIL', failureClass: mode === 'skip' ? 'skipped' : ok ? 'none' : 'assertion-failed',
@@ -365,6 +365,81 @@ export const proofChecks = {
       'Observations under the pre-pin contract cannot seal');
     const sealed = await sealQaAttestation({store: f.store, version: f.version(task), tasks: [task], gitRunner: f.gitRunner});
     assert.equal((await f.store.get(sealed.attestation)).version.candidateCommit, fixed);
+  }),
+  'qa-replan-evidence': () => fixture(async f => {
+    await f.commit(3);
+    const imported = await f.importMaterial();
+    const run = async c => f.store.get((await f.execute((await f.prepare({cases: [c]})).generation, imported)).report);
+    const [original] = (await run(answerCase)).findings;
+    const check = async (c, blocked) => {
+      const report = await run(c);
+      assert.equal(report.results[0].status, 'PASS');
+      assert.equal(report.findings.some(x => x.blocking), blocked, JSON.stringify(c));
+      if (blocked) assert.deepEqual(report.findings[0], original);
+    };
+    f.setMode('repair');
+    await check({...answerCase, id: 'renamed'}, true);
+    f.setMode();
+    await f.commit(2);
+    await check(answerCase, false);
+    await check({...answerCase, required: false}, true);
+    await check({...answerCase, bindings: bind(['answer-two', 'stable-name'], ['answer-two'])}, true);
+    await check({...nameCase, id: answerCase.id, required: true, criterionIds: ['behavior']}, true);
+    await writeFile(join(f.root, MATERIAL), CASE_TEST + '\n// drift');
+    await f.commit(2, 'qa', 'changed material');
+    await check(answerCase, true);
+    await writeFile(join(f.root, MATERIAL), CASE_TEST);
+    await f.commit(2, 'qa', 'restored');
+    await check({...answerCase, id: 'renamed'}, false);
+  }),
+  'qa-replan-origin': () => fixture(async f => {
+    const {loadFindingPin} = await load('runtime/src/task/pin-finding.js');
+    await f.commit(3);
+    const imported = await f.importMaterial(), failed = f.version().candidateCommit;
+    const run = async cases => f.execute((await f.prepare({cases})).generation, imported);
+    const red = await run([legacyCase, answerCase]);
+    const original = (await f.store.get(red.report)).findings[1];
+    assert.ok(original.blocking);
+    for (const c of [{...legacyCase, id: answerCase.id}, nameCase]) {
+      const carried = await run([c]);
+      assert.deepEqual((await f.store.get(carried.report)).findings.filter(x => x.blocking), [original]);
+      assert.deepEqual(carried.pins, [`qa:${red.report.digest}:1`]);
+      const pin = await loadFindingPin(f.root, await f.latest(f.record.task.id), carried.pins[0],
+        {id: 'qa-regression', description: 'Preserve answer', verifierIds: ['tests'],
+          acceptance: {mode: 'behavioral', baselineCommit: failed, bindings: bind(['answer-two'])}});
+      assert.equal(pin.finding.candidateCommit, failed);
+    }
+  }),
+  'qa-replan-seal': () => fixture(async f => {
+    const {sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    const seal = () => sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner});
+    await f.commit(3);
+    // Stored support is chosen by the author and absent from the plan.
+    const run = async (c, helper = 'original') => {
+      const head = f.version().candidateCommit;
+      const materials = [{path: MATERIAL, role: 'test', digest: await f.store.putMaterial(Buffer.from(CASE_TEST))},
+        {path: 'tests/qa-independent/support.mjs', role: 'helper', digest: await f.store.putMaterial(Buffer.from(helper))}];
+      return f.execute((await f.prepare({cases: [c]})).generation, {materials, materialDigest: hash(JSON.stringify(materials)),
+        lineage: {authoredCommit: head, importedCommit: head, stored: true}});
+    };
+    const red = await run(answerCase);
+    assert.equal(red.state, 'awaiting-repair');
+    await f.commit(2);
+    assert.equal((await run(answerCase)).state, 'testing');
+    await f.commit(2, 'qa', 'later candidate');
+    for (const drift of [false, true]) {
+      const latest = drift ? await run(answerCase, 'changed') : await run({...nameCase, required: true, criterionIds: ['behavior']});
+      const saved = await f.store.get(latest.report);
+      assert.equal(saved.results[0].status, 'PASS');
+      assert.ok(saved.findings.some(x => x.blocking));
+      const report = await f.store.put('report', {...saved, findings: []});
+      await f.store.updateControl(f.record.task.id, (await control(f)).revision,
+        c => ({...c, revision: c.revision + 1, state: 'testing', continuation: true, report}));
+      await assert.rejects(seal(), {code: 'QA_BLOCKING_FINDING'});
+    }
+    assert.equal((await run(answerCase)).state, 'testing');
+    assert.equal((await seal()).reused, false);
+    assert.ok((await f.store.get(red.report)).findings[0].blocking);
   }),
   'qa-replanned-finding-closure': () => fixture(async f => {
     await qa('runtime/src/qa/proof.js', 'executeQaAttempt');

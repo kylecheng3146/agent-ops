@@ -125,10 +125,13 @@ Office 在房間詳細資料與 QA 狀態看板上以「獨立 QA」顯示同樣
 - **`QA_REPAIR_REQUIRED`**：QA 找到可重現的範圍內失敗。QA 不寫產品程式碼。請修正
   產品，用 `agent-ops task pin-finding <task-id> qa:<digest>:<index> --expected-contract
   <hash> --criterion-file <json>` 釘住每個列出的 finding，commit 後再執行
-  `verify --task`（或 `qa run`）。釘選保留確切的重現步驟；結案需要同一案例先紅後綠。
-  釘選會改變 contract，QA 因此重新規劃；新計畫若把案例改名或拆分，改由涉及該 finding
-  criterion 的案例代替；這些案例合起來涵蓋全部 criterion 且全部通過才結案。只要有 criterion
-  沒被涵蓋，finding 就保持開啟。
+  `verify --task`（或 `qa run`）。重新規劃後仍以原始報告摘要和 finding 索引釘選。
+  自動結案需要在不同 commit 上以相同模式、runner 設定、檢查項目、紅燈檢查和
+  素材摘要（含 helper 與 fixture）重跑，且可信執行結果為 PASS。在原綁定增加檢查
+  或素材會改變證據，額外檢查請另開案例。同 ID、改名或拆分的案例都要完整重跑
+  原綁定、維持必測要求，合計涵蓋所有原始 criterion。漏列、部分涵蓋或缺少證據
+  都會保留阻擋。每次新封存前，QA 都會依目前候選版本重新核對上次封存以來的
+  失敗紀錄。中途未封存的 PASS 無法沿用。
   非阻擋或無關的既有問題，會帶著 QA 來源進入 `agent-ops followup`。
 - **`QA_AWAITING_INPUT`**：QA 需要產品決定。agent 只轉述問題；只有真人能用
   `qa respond` 回答。agent 絕不能自行編寫答案，回答也永遠不能豁免失敗或缺少的

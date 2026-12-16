@@ -225,8 +225,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   const executed = await executeQaAttempt({store, root: options.root, version: current, baselineCommit, config: options.config,
     trusted: options.trusted, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
     author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
-  const report = await store.get({...executed.report, kind: "report"});
-  const pins = report.findings.flatMap((f, i) => f.blocking && f.reproducible ? [`qa:${executed.report.digest}:${i}`] : []);
+  const pins = executed.pins;
   if (executed.state !== "testing") return await result(executed.state, executed.blockers, pins);
   try {
     await sealQaAttestation({store, version: current, tasks, gitRunner: options.gitRunner, now});
