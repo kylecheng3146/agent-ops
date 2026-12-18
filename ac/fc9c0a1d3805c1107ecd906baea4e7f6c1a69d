@@ -1,0 +1,8 @@
+worktree: session-01a28add (agent-ops/session-01a28add)
+session: 01a28add-74ac-7e11-9f59-5e2c28e14191
+agent-ops task task-9c76e86b-f5b0-4786-bfbb-902c0a3c3f41: P2: Bind pending independent adjudication to paired invariant failures
+criteria:
+- qa-adjudication-pairs: Persist structured pending independent adjudication for each invariant check with trusted baseline FAIL and candidate FAIL, binding runner, case, check, and both execution references. Preserve independent regression detection on mixed results and fresh and reused runs.
+- qa-adjudication-seal: Read old QA reports without new fields. Reject malformed adjudication evidence, recheck it against immutable executions at seal, and keep unresolved failures blocked without treating missing evidence or human answers as a waiver.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-acfc9c0a1d3805c1107ecd906baea4e7f6c1a69d.json
+receipt-sha256: 8925fa0eec46e33176a7d77f6021ebee3769244595d7b1a686dd03386603d528
