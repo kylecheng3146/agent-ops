@@ -166,6 +166,7 @@ function fakeNative(script) {
 
 export const proofChecks = {
   'qa-adjudication-pairs': () => fixture(async f => {
+    assert.deepEqual(await proofChecks['qa-invariant-transitions'](), [['FAIL', 'FAIL']]);
     await f.commit(2, 'broken');
     const imported = await f.importMaterial();
     const mixed = {...nameCase, bindings: bind(['legacy-zero', 'stable-name'], [])};
@@ -223,6 +224,7 @@ export const proofChecks = {
       return {caseId: nameCase.id, runnerId: 'qa-runner', run: makeAcceptanceRun({...base, completed: true,
         completionEvidence: ['finished'], results: [check]})};
     };
+    const paired = [];
     for (const [before, after, expected, action] of [
       ['PASS', 'PASS', 'PASS'], ['PASS', 'FAIL', 'FAIL', 'regression'],
       ['FAIL', 'FAIL', 'FAIL', 'independent adjudication'], ['FAIL', 'PASS', 'UNKNOWN', 'reclassif'],
@@ -232,12 +234,13 @@ export const proofChecks = {
     ]) {
       const verdict = qaCaseVerdict(nameCase, [execution('baseline', before), execution('candidate', after)]);
       assert.equal(verdict.status, expected);
-      assert.equal(!!verdict.pendingAdjudications, before === 'FAIL' && after === 'FAIL');
+      if (verdict.pendingAdjudications) paired.push([before, after]);
       assert.equal(verdict.introduced, before === 'PASS' && after === 'FAIL');
       assert.deepEqual(verdict.failedChecks, after === 'FAIL' ? ['stable-name'] : []);
       if (action) assert.ok(verdict.notes.some(note => ['qa-runner', 'stable-name', 'baseline ' + before + ' -> candidate ' + after, action]
         .every(part => note.includes(part))), JSON.stringify(verdict.notes));
     }
+    return paired;
   },
   'qa-invariant-phase-labels': () => fixture(async f => {
     await f.commit(2, 'broken');
