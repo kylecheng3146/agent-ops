@@ -81,6 +81,23 @@ function qaCase(v: unknown, baselineCommit: string): boolean {
   return acceptanceError({mode: v.mode === "nonmechanical" ? "review-only" : v.mode, baselineCommit, bindings: v.bindings,
     ...(v.nonmechanicalReason === undefined ? {} : {reviewOnlyReason: v.nonmechanicalReason})}) === undefined;
 }
+function reportResult(r: unknown): boolean {
+  if (!shape(r, ["caseId", "status", "executions", "observations"], ["pendingAdjudications"]) || !qaId(r.caseId) ||
+      !oneOf(r.status, ["PASS", "FAIL", "UNKNOWN"]) || !references(r.executions, "execution") || !strings(r.observations, text, 1)) return false;
+  if (r.pendingAdjudications === undefined) return true;
+  const digests = new Set((r.executions as QaReference[]).map(e => e.digest)), checks = new Set<string>();
+  return r.status === "FAIL" && list(r.pendingAdjudications, a => {
+    if (!shape(a, ["runnerId", "checkIds", "baseline", "candidate"]) || !qaId(a.runnerId) || !strings(a.checkIds, text, 1) ||
+        !validQaReference(a.baseline, "execution") || !validQaReference(a.candidate, "execution") ||
+        a.baseline.digest === a.candidate.digest || !digests.has(a.baseline.digest) || !digests.has(a.candidate.digest)) return false;
+    for (const id of a.checkIds) {
+      const key = a.runnerId + "\0" + id;
+      if (checks.has(key)) return false;
+      checks.add(key);
+    }
+    return true;
+  }, 1);
+}
 function finding(v: unknown): boolean {
   return shape(v, ["id", "caseId", "criterionIds", "surfaceIds", "blocking", "introduced", "reproducible", "summary", "reproduction", "expected", "actual", "locations", "executions"]) &&
     qaId(v.id) && qaId(v.caseId) && strings(v.criterionIds, text, 1) && strings(v.surfaceIds, qaId) &&
@@ -143,9 +160,7 @@ function artifact(kind: QaArtifactKind, v: unknown): boolean {
         hash(v.materialDigest) && executionRun(v.run) && list(v.evidenceReferences, fileReference, 1);
     case "report":
       return exact(v, [...base, "id", "attempt", "createdAt", "results", "findings", "questions"]) && qaId(v.id) && validQaReference(v.attempt, "attempt") && date(v.createdAt) &&
-        list(v.results, r => shape(r, ["caseId", "status", "executions", "observations"]) && qaId(r.caseId) && oneOf(r.status, ["PASS", "FAIL", "UNKNOWN"]) &&
-          references(r.executions, "execution") && strings(r.observations, text, 1), 1) &&
-        new Set(v.results.map(r => (r as RecordValue).caseId)).size === v.results.length && uniqueIds(v.findings, finding) && uniqueIds(v.questions, question);
+        list(v.results, reportResult, 1) && new Set(v.results.map(r => (r as RecordValue).caseId)).size === v.results.length && uniqueIds(v.findings, finding) && uniqueIds(v.questions, question);
     case "decision":
       return exact(v, [...base, "plan", "questionId", "answer", "answeredBy", "answeredAt"]) && validQaReference(v.plan, "plan") &&
         qaId(v.questionId) && text(v.answer, 8192) && text(v.answeredBy, 256) && date(v.answeredAt);

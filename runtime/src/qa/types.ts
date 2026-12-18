@@ -157,6 +157,13 @@ export interface QaFinding {
   readonly locations: readonly { readonly path: string; readonly line: number }[];
   readonly executions: readonly QaReference[];
 }
+/** A request for independent judgment, never authority to close a finding. */
+export interface QaPendingAdjudication {
+  readonly runnerId: string;
+  readonly checkIds: readonly string[];
+  readonly baseline: QaReference;
+  readonly candidate: QaReference;
+}
 export interface QaReport {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -164,7 +171,8 @@ export interface QaReport {
   readonly attempt: QaReference;
   readonly createdAt: string;
   readonly results: readonly { readonly caseId: string; readonly status: "PASS" | "FAIL" | "UNKNOWN";
-    readonly executions: readonly QaReference[]; readonly observations: readonly string[] }[];
+    readonly executions: readonly QaReference[]; readonly observations: readonly string[];
+    readonly pendingAdjudications?: readonly QaPendingAdjudication[] }[];
   readonly findings: readonly QaFinding[];
   readonly questions: readonly QaQuestion[];
 }

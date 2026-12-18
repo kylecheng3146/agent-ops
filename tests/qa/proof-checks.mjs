@@ -51,6 +51,7 @@ const docsCase = {id: 'case-docs', criterionIds: ['compatibility'], surfaceIds: 
   actions: ['Read the guide'], expected: 'The guide is accurate', bindings: [], nonmechanicalReason: 'Prose accuracy needs human judgment'};
 const legacyCase = {id: 'case-legacy', criterionIds: ['compatibility'], surfaceIds: [], required: false, mode: 'invariant', preconditions: [],
   actions: ['Call the legacy entry'], expected: 'Legacy returns zero', bindings: bind(['legacy-zero'], [])};
+const optionalBehavior = {...legacyCase, mode: 'behavioral', bindings: bind(['legacy-zero'])};
 const nameCase = {id: 'case-name', criterionIds: ['compatibility'], surfaceIds: [], required: false, mode: 'invariant', preconditions: [],
   actions: ['Read the name'], expected: 'The name stays qa', bindings: bind(['stable-name'], [])};
 const session = {host: 'claude', sessionId: 'qa-author', implementationSessionId: 'developer-session', implementationHost: 'codex', writable: true, fallbackReason: null};
@@ -164,6 +165,54 @@ function fakeNative(script) {
 }
 
 export const proofChecks = {
+  'qa-adjudication-pairs': () => fixture(async f => {
+    await f.commit(2, 'broken');
+    const imported = await f.importMaterial();
+    const mixed = {...nameCase, bindings: bind(['legacy-zero', 'stable-name'], [])};
+    const {generation} = await f.prepare({cases: [answerCase, mixed]});
+    const first = await f.execute(generation, imported);
+    const second = await f.execute((await f.prepare({cases: [answerCase, mixed]})).generation, imported);
+    assert.ok(second.reused.includes(mixed.id));
+    for (const attempt of [first, second]) {
+      const report = await f.store.get(attempt.report);
+      const result = report.results.find(r => r.caseId === mixed.id);
+      assert.equal(result.pendingAdjudications?.length, 1);
+      const [pair] = result.pendingAdjudications;
+      assert.equal(pair.runnerId, 'qa-runner');
+      assert.deepEqual(pair.checkIds, ['legacy-zero']);
+      for (const phase of ['baseline', 'candidate']) {
+        assert.ok(result.executions.some(e => e.digest === pair[phase].digest));
+        assert.equal((await f.store.get(pair[phase])).run.phase, phase);
+      }
+      assert.ok(report.findings.some(x => x.caseId === mixed.id && x.blocking && x.introduced));
+      assert.equal(report.results.find(r => r.caseId === answerCase.id).pendingAdjudications, undefined);
+    }
+  }),
+  'qa-adjudication-seal': () => fixture(async f => {
+    const {sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    await f.commit(2);
+    const imported = await f.importMaterial();
+    const {generation} = await f.prepare({cases: [answerCase, legacyCase]});
+    const attempt = await f.execute(generation, imported);
+    const saved = await f.store.get(attempt.report);
+    assert.ok(saved.findings.some(x => x.caseId === legacyCase.id && x.blocking && !x.introduced));
+    const [green, red] = saved.results;
+    const {pendingAdjudications, ...legacy} = red;
+    assert.equal(pendingAdjudications?.length, 1);
+    const [pair] = pendingAdjudications;
+    const put = row => f.store.put('report', {...saved, findings: [], results: [green, row]});
+    for (const invalid of [[pair, pair], [{...pair, baseline: pair.candidate}], [{...pair, candidate: green.executions[0]}]])
+      await assert.rejects(put({...legacy, pendingAdjudications: invalid}), {code: 'QA_ARTIFACT_INVALID'});
+    const swapped = {...pair, baseline: pair.candidate, candidate: pair.baseline};
+    for (const row of [legacy, {...legacy, executions: []}, {...legacy, pendingAdjudications: [swapped]}, red]) {
+      const report = await put(row);
+      assert.deepEqual((await f.store.get(report)).results[1], row);
+      await f.store.updateControl(f.record.task.id, (await control(f)).revision,
+        c => ({...c, revision: c.revision + 1, state: 'testing', continuation: true, report}));
+      await assert.rejects(sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner}),
+        {code: row === red ? 'QA_ADJUDICATION_REQUIRED' : 'QA_PROOF_STALE'});
+    }
+  }),
   'qa-invariant-transitions': async () => {
     const {qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'qaCaseVerdict');
     const {makeAcceptanceCheck, makeAcceptanceRun} = await load('runtime/src/verify/acceptance-protocol.js');
@@ -183,6 +232,7 @@ export const proofChecks = {
     ]) {
       const verdict = qaCaseVerdict(nameCase, [execution('baseline', before), execution('candidate', after)]);
       assert.equal(verdict.status, expected);
+      assert.equal(!!verdict.pendingAdjudications, before === 'FAIL' && after === 'FAIL');
       assert.equal(verdict.introduced, before === 'PASS' && after === 'FAIL');
       assert.deepEqual(verdict.failedChecks, after === 'FAIL' ? ['stable-name'] : []);
       if (action) assert.ok(verdict.notes.some(note => ['qa-runner', 'stable-name', 'baseline ' + before + ' -> candidate ' + after, action]
@@ -211,7 +261,7 @@ export const proofChecks = {
     const imported = await f.importMaterial();
     const {generation} = await f.prepare({cases: [answerCase, legacyCase]});
     const first = await f.execute(generation, imported);
-    const second = await f.execute(generation, imported);
+    const second = await f.execute((await f.prepare({cases: [answerCase, legacyCase]})).generation, imported);
     assert.ok(second.reused.includes(legacyCase.id));
     for (const attempt of [first, second]) {
       const report = await f.store.get(attempt.report);
@@ -376,7 +426,7 @@ export const proofChecks = {
     const bug = await f.commit(3, 'broken');
     const imported = await f.importMaterial();
     const failed = f.git(['rev-parse', 'HEAD']).trim();
-    let ready = await f.prepare({cases: [answerCase, legacyCase, nameCase]});
+    let ready = await f.prepare({cases: [answerCase, optionalBehavior, nameCase]});
     const result = await f.execute(ready.generation, imported);
     assert.equal(result.state, 'awaiting-repair', 'In-scope reproducible findings return to the developer automatically');
     const report = await f.store.get(result.report);
@@ -419,14 +469,14 @@ export const proofChecks = {
     const task = pinnedTask.record.task;
     assert.equal(task.criteria.find(c => c.id === 'qa-answer-regression').finding.source, 'qa', 'The task service accepts the validated QA source');
     // Replanning cannot drop an open blocking finding: it stays open until the same case passes.
-    const planWithout = await f.prepare({task, cases: [legacyCase]});
+    const planWithout = await f.prepare({task, cases: [optionalBehavior]});
     const carried = await f.execute(planWithout.generation, imported, {task});
     assert.equal(carried.state, 'awaiting-repair');
     assert.ok((await f.store.get(carried.report)).findings.some(x => x.id === byCase['case-answer'].finding.id && x.blocking));
     // Repair: the developer fixes both; QA re-executes the same case on the new candidate and closes it red -> green.
     const fixed = await f.commit(2, 'qa');
     const pinCase = {...answerCase, criterionIds: ['behavior', 'qa-answer-regression']};
-    ready = await f.prepare({task, cases: [pinCase, legacyCase, nameCase]});
+    ready = await f.prepare({task, cases: [pinCase, optionalBehavior, nameCase]});
     const retest = await f.execute(ready.generation, imported, {task});
     const after = await f.store.get(retest.report);
     assert.deepEqual(after.findings.map(x => x.caseId), ['case-legacy'], 'Only the nonblocking pre-existing finding remains');
@@ -471,10 +521,10 @@ export const proofChecks = {
     await f.commit(3);
     const imported = await f.importMaterial(), failed = f.version().candidateCommit;
     const run = async cases => f.execute((await f.prepare({cases})).generation, imported);
-    const red = await run([legacyCase, answerCase]);
+    const red = await run([optionalBehavior, answerCase]);
     const original = (await f.store.get(red.report)).findings[1];
     assert.ok(original.blocking);
-    for (const c of [{...legacyCase, id: answerCase.id}, nameCase]) {
+    for (const c of [{...optionalBehavior, id: answerCase.id}, nameCase]) {
       const carried = await run([c]);
       assert.deepEqual((await f.store.get(carried.report)).findings.filter(x => x.blocking), [original]);
       assert.deepEqual(carried.pins, [`qa:${red.report.digest}:1`]);

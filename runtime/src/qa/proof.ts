@@ -17,7 +17,7 @@ import { replayFindings, withStoredSupport } from "./finding-replay.js";
 import { placeQaMaterials } from "./materials.js";
 import { legacyQaVersion, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
-import type { QaAttempt, QaAuthorResponse, QaCase, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaPlan,
+import type { QaAttempt, QaAuthorResponse, QaCase, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaPendingAdjudication, QaPlan,
   QaQuestion, QaReference, QaReport, QaSession, QaState, QaUsage, QaVersion } from "./types.js";
 
 const CONTRACT_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash"] as const;
@@ -38,6 +38,7 @@ export function qaUsageSum(...parts: readonly QaUsage[]): QaUsage {
 
 export interface QaCaseVerdict {
   readonly status: "PASS" | "FAIL" | "UNKNOWN";
+  readonly pendingAdjudications?: readonly QaPendingAdjudication[];
   readonly failedChecks: readonly string[];
   /** A candidate check that failed was green on the immutable baseline: a regression, blocking regardless of the case. */
   readonly introduced: boolean;
@@ -65,6 +66,7 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
     notes: [`Nonmechanical: ${c.nonmechanicalReason ?? "no reason"}. Both final reviewers judge it; it is not executed proof.`]};
   if (c.bindings.length === 0 || c.mode === "behavioral" && !c.bindings.some(b => (b.redCheckIds?.length ?? 0) > 0))
     return {status: "UNKNOWN", failedChecks: [], introduced: false, notes: ["Mechanical proof needs bindings and a behavioral case needs a designated red check."]};
+  const pendingAdjudications: QaPendingAdjudication[] = [];
   const notes: string[] = [], failedChecks: string[] = [];
   let failed = false, unknown = false, introduced = false;
   for (const binding of c.bindings) {
@@ -78,11 +80,12 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
     const before = aggregateAcceptanceRun(baseline[0]!.run, binding.checkIds), after = aggregateAcceptanceRun(candidate[0]!.run, binding.checkIds);
     if (c.mode === "invariant") {
       const baselineChecks = invariantStatuses(before), candidateChecks = invariantStatuses(after);
-      const groups = new Map<string, string[]>();
+      const groups = new Map<string, string[]>(), paired: string[] = [];
       for (const id of binding.checkIds) {
         const from = baselineChecks.get(id) ?? "UNKNOWN", to = candidateChecks.get(id) ?? "UNKNOWN";
         if (to === "FAIL") {failed = true; failedChecks.push(id);}
         if (from === "PASS" && to === "PASS") continue;
+        if (from === "FAIL" && to === "FAIL") paired.push(id);
         const regression = from === "PASS" && to === "FAIL";
         if (regression) introduced = true;
         if (to !== "FAIL") unknown = true;
@@ -93,6 +96,9 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
         checks.push(id);
         groups.set(transition, checks);
       }
+      if (paired.length) pendingAdjudications.push({runnerId: binding.runnerId, checkIds: paired,
+        baseline: {kind: "execution", digest: sha256(canonicalJson(baseline[0]!))},
+        candidate: {kind: "execution", digest: sha256(canonicalJson(candidate[0]!))}});
       for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant ${transition}: ${ids.join(", ")}.`);
       if (!groups.size) notes.push(`${binding.runnerId} invariant baseline PASS -> candidate PASS: ${binding.checkIds.join(", ")}.`);
       if (before.status === "UNKNOWN") notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);
@@ -117,7 +123,8 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
       else if (red.length > 0) notes.push(`${binding.runnerId} baseline failed by assertion: ${red.join(", ")}.`);
     }
   }
-  return {status: failed ? "FAIL" : unknown ? "UNKNOWN" : "PASS", failedChecks: unique(failedChecks).sort(), introduced, notes: unique(notes)};
+  return {status: failed ? "FAIL" : unknown ? "UNKNOWN" : "PASS", failedChecks: unique(failedChecks).sort(), introduced, notes: unique(notes),
+    ...(pendingAdjudications.length ? {pendingAdjudications} : {})};
 }
 
 /** Match replay's exact path/role/mode/content identity; check IDs alone cannot distinguish material sets. */
@@ -289,12 +296,13 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const executions = new Map<string, QaExecution[]>();
   for (const [caseId, list] of refs) executions.set(caseId, await Promise.all(list.map(ref => store.get({...ref, kind: "execution"}))));
   const notesFor = (caseId: string) => author.observations.filter(o => o.caseId === caseId).flatMap(o => o.notes.map(n => bounded(`QA author note (data): ${n}`)));
-  const verdicts = new Map(plan.cases.map(c => [c.id, c.mode !== "nonmechanical" && !c.bindings.every(b => configured.has(b.runnerId)) && !reused.includes(c.id)
-    ? {status: "UNKNOWN" as const, failedChecks: [], introduced: false, notes: ["A bound runner is not configured and authorized; the case was not executed."]}
+  const verdicts = new Map<string, QaCaseVerdict>(plan.cases.map(c => [c.id, c.mode !== "nonmechanical" && !c.bindings.every(b => configured.has(b.runnerId)) && !reused.includes(c.id)
+    ? {status: "UNKNOWN", failedChecks: [], introduced: false, notes: ["A bound runner is not configured and authorized; the case was not executed."]}
     : qaCaseVerdict(c, executions.get(c.id) ?? [], materialDigests)]));
   const results: QaReport["results"] = plan.cases.map(c => {
     const verdict = verdicts.get(c.id)!;
     return {caseId: c.id, status: verdict.status, executions: refs.get(c.id) ?? [],
+      ...(verdict.pendingAdjudications && {pendingAdjudications: verdict.pendingAdjudications}),
       observations: unique([...verdict.notes.map(n => bounded(n)), ...(reused.includes(c.id) ? ["Reused an execution with unchanged plan, version and materials."] : []), ...notesFor(c.id)])};
   });
   const fresh: QaFinding[] = [];
@@ -303,7 +311,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
     if (verdict.status !== "FAIL") continue;
     const failing = (executions.get(c.id) ?? []).flatMap((e, i) => e.run.phase === "candidate" ? [refs.get(c.id)![i]!] : []);
     fresh.push({id: `finding-${c.id}`.slice(0, 128), caseId: c.id, criterionIds: [...c.criterionIds], surfaceIds: [...c.surfaceIds],
-      blocking: c.required || verdict.introduced, introduced: verdict.introduced, reproducible: true,
+      blocking: c.required || verdict.introduced || !!verdict.pendingAdjudications, introduced: verdict.introduced, reproducible: true,
       summary: bounded(`Case ${c.id} failed on candidate ${version.candidateCommit.slice(0, 12)}: ${verdict.failedChecks.join(", ")}.`),
       reproduction: unique([...c.preconditions.map(p => bounded(`Given: ${p}`)), ...c.actions.map(a => bounded(a)),
         ...c.bindings.map(b => `Run configured runner ${b.runnerId} for checks ${b.checkIds.join(", ")} at ${version.candidateCommit}.`)]),
@@ -339,7 +347,8 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
     throw error;
   });
   const followup = await collectQaFollowups({commonDir: store.commonDir, report, reportDigest: reportRef.digest});
-  const blockers = [...(noProgress ? [`no-progress: the same semantic failure repeated for ${progress!.consecutive} consecutive rounds`] : []),
+  const blockers = [...results.flatMap(r => r.pendingAdjudications ? [`pending-adjudication:${r.caseId}`] : []),
+    ...(noProgress ? [`no-progress: the same semantic failure repeated for ${progress!.consecutive} consecutive rounds`] : []),
     ...blocking.map(f => `finding:${f.id}`), ...unmet.map(id => `unexecuted:${id}`), ...environment.map(name => `environment:${name}`), ...open.map(id => `question:${id}`)];
   const pins = findings.flatMap((f, i) => f.blocking && f.reproducible ? [originalPins.get(f.id) ?? `qa:${reportRef.digest}:${i}`] : []);
   return {state, attempt, report: reportRef, reused, blockers, pins, followupWarnings: followup.warnings};
@@ -355,6 +364,7 @@ export async function currentQaAttestation(store: FileQaStore, version: QaVersio
   // saved report or attempt nothing names stored materials, so only the version binds (receipts and review still need them).
   const missing = (error: unknown) => {if (error instanceof AgentOpsError && error.code === "QA_ARTIFACT_MISSING") return null; throw error;};
   const report = await store.get({...attestation.report, kind: "report"}).catch(missing);
+  if (report?.results.some(r => r.pendingAdjudications)) return null;
   const attempt = report === null ? null : await store.get({...report.attempt, kind: "attempt"}).catch(missing);
   return attempt === null || await changedQaMaterial(store, attempt, null, version.candidateCommit) === null ? control.attestation : null;
 }
@@ -399,7 +409,9 @@ export async function sealQaAttestation(options: QaSealOptions): Promise<{readon
   if (changed !== null) return fail("QA_MATERIAL_CHANGED", `QA material ${changed} no longer matches its digest.`);
   const refs = unique(report.results.flatMap(r => r.executions.map(e => e.digest))).map(digest => ({kind: "execution" as const, digest}));
   const executions = await Promise.all(refs.map(async ref => ({ref, execution: await store.get(ref)})));
-  if (executions.some(({ref, execution}) => !qaVersionMatches(execution.version, version) || !attempt.executions.some(a => a.digest === ref.digest)))
+  if (executions.length !== attempt.executions.length || executions.some(({ref, execution}) =>
+      !qaVersionMatches(execution.version, version) || !attempt.executions.some(a => a.digest === ref.digest) ||
+      !report.results.some(r => r.caseId === execution.caseId && r.executions.some(e => e.digest === ref.digest))))
     return fail("QA_PROOF_STALE", "An execution was not observed on this exact final candidate by this attempt.");
   const blockers: {code: string; detail: string}[] = [];
   const materialDigests = await bindingMaterialDigests(plan.cases.filter(c => report.results.some(r => r.caseId === c.id && r.executions.length > 0)),
@@ -413,6 +425,9 @@ export async function sealQaAttestation(options: QaSealOptions): Promise<{readon
       result?.executions.some(r => r.digest === ref.digest)).map(e => e.execution);
     observed.set(c.id, runs);
     const verdict = qaCaseVerdict(c, runs, materialDigests);
+    if (canonicalJson(result?.pendingAdjudications ?? []) !== canonicalJson(verdict.pendingAdjudications ?? []))
+      return fail("QA_PROOF_STALE", "Pending adjudication does not match the paired executions for " + c.id + ".");
+    if (verdict.pendingAdjudications) blockers.push({code: "QA_ADJUDICATION_REQUIRED", detail: c.id});
     if (verdict.status === "PASS" && result?.status === "PASS") passed.add(c.id);
     if (c.mode === "nonmechanical") {
       if (c.required && result?.status !== "FAIL") nonmechanical.push(c.id);

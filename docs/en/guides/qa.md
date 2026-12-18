@@ -166,8 +166,15 @@ for its separate task verifier; that never overrides QA's baseline. Invariants
 must pass on both baseline and candidate. Read each check from baseline to
 candidate. PASS followed by PASS satisfies that check.
 A PASS followed by FAIL is a blocking regression even in an optional case.
-Two assertion failures need independent adjudication. They remain FAIL and
-do not cancel a regression in another check. A FAIL followed by PASS needs
+When the same invariant check fails by assertion on both versions, the
+report records a pending adjudication under that case. It lists the runner,
+affected check IDs and references to both executions. This blocks sealing
+even for an optional case. A separate regression still blocks delivery.
+Older reports remain readable. At sealing, QA checks the record against
+the original executions. Missing evidence, a human answer or dropping the
+case during replanning cannot waive the failure.
+
+A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass
 or establish a regression. A trusted candidate failure still counts as FAIL
 when the baseline is unknown. Required cases must pass before sealing.
