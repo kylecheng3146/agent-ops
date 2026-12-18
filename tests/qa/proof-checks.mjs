@@ -164,6 +164,49 @@ function fakeNative(script) {
 }
 
 export const proofChecks = {
+  'qa-invariant-transitions': async () => {
+    const {qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'qaCaseVerdict');
+    const {makeAcceptanceCheck, makeAcceptanceRun} = await load('runtime/src/verify/acceptance-protocol.js');
+    const execution = (phase, status) => {
+      const base = {phase, executionId: phase, framework: 'fixture', frameworkVersion: '1'};
+      const check = makeAcceptanceCheck({...base, checkId: 'stable-name', status, attempts: 1, evidence: ['observed'],
+        failureClass: status === 'FAIL' ? 'assertion-failed' : status === 'PASS' ? 'none' : 'skipped'});
+      return {caseId: nameCase.id, runnerId: 'qa-runner', run: makeAcceptanceRun({...base, completed: true,
+        completionEvidence: ['finished'], results: [check]})};
+    };
+    for (const [before, after, expected, action] of [
+      ['PASS', 'PASS', 'PASS'], ['PASS', 'FAIL', 'FAIL', 'regression'],
+      ['FAIL', 'FAIL', 'FAIL', 'independent adjudication'], ['FAIL', 'PASS', 'UNKNOWN', 'reclassif'],
+      ['UNKNOWN', 'PASS', 'UNKNOWN', 'insufficient'], ['UNKNOWN', 'FAIL', 'FAIL', 'insufficient'],
+      ['PASS', 'UNKNOWN', 'UNKNOWN', 'insufficient'], ['FAIL', 'UNKNOWN', 'UNKNOWN', 'insufficient'],
+      ['UNKNOWN', 'UNKNOWN', 'UNKNOWN', 'insufficient']
+    ]) {
+      const verdict = qaCaseVerdict(nameCase, [execution('baseline', before), execution('candidate', after)]);
+      assert.equal(verdict.status, expected);
+      assert.equal(verdict.introduced, before === 'PASS' && after === 'FAIL');
+      assert.deepEqual(verdict.failedChecks, after === 'FAIL' ? ['stable-name'] : []);
+      if (action) assert.ok(verdict.notes.some(note => ['qa-runner', 'stable-name', before + ' -> ' + after, action]
+        .every(part => note.includes(part))), JSON.stringify(verdict.notes));
+    }
+  },
+  'qa-invariant-mixed': () => fixture(async f => {
+    const {qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'qaCaseVerdict');
+    await f.commit(2, 'broken');
+    const imported = await f.importMaterial();
+    const mixed = {...nameCase, bindings: bind(['legacy-zero', 'stable-name'], [])};
+    const ready = await f.prepare({cases: [answerCase, mixed]});
+    const result = await f.execute(ready.generation, imported);
+    assert.equal(result.state, 'awaiting-repair');
+    const report = await f.store.get(result.report);
+    const observed = report.results.find(r => r.caseId === mixed.id);
+    const verdict = qaCaseVerdict(mixed, await Promise.all(observed.executions.map(ref => f.store.get(ref))));
+    assert.deepEqual(verdict.failedChecks, ['legacy-zero', 'stable-name']);
+    assert.ok(verdict.introduced && report.findings[0].blocking && report.findings[0].introduced);
+    for (const notes of [verdict.notes, observed.observations, [report.findings[0].actual]]) {
+      assert.ok(notes.some(n => n.includes('stable-name') && n.includes('PASS -> FAIL') && n.includes('regression')));
+      assert.ok(notes.some(n => n.includes('legacy-zero') && n.includes('FAIL -> FAIL') && n.includes('independent adjudication')));
+    }
+  }),
   'qa-current-proof': () => fixture(async f => {
     const {sealQaAttestation, currentQaAttestation, qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'executeQaAttempt', 'sealQaAttestation', 'currentQaAttestation', 'qaCaseVerdict');
     const developed = await f.commit(2);

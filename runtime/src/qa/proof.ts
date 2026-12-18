@@ -8,7 +8,7 @@ import { collectQaFollowups } from "../followup/intake.js";
 import { readPrivateFile, withPrivateFileLock } from "../security/permissions.js";
 import { qaTaskContractHash, qaTreeContractHash } from "../task/contract.js";
 import { replayAcceptance } from "../verify/acceptance-replay.js";
-import { aggregateAcceptanceRun, makeAcceptanceRun, type AcceptanceRun } from "../verify/acceptance-protocol.js";
+import { aggregateAcceptanceRun, makeAcceptanceRun, type AcceptanceAggregate, type AcceptanceRun } from "../verify/acceptance-protocol.js";
 import { resolveGitCommit, type GitRunner } from "../verify/change-surface.js";
 import type { FileEvidenceStore } from "../verify/evidence.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
@@ -50,6 +50,11 @@ function replayIds(run: AcceptanceRun): string {
   if (missing.length === 0 && observed.length === 0) return "";
   return `; ${run.diagnostics[0]}${missing.length > 0 ? `; missing: ${missing.join(", ")}` : ""}${observed.length > 0 ? `; observed instead: ${observed.join(", ")}` : ""}`;
 }
+// An incomplete aggregate is not a trusted source of individual results, even if it contains partial output.
+function invariantStatuses(aggregate: AcceptanceAggregate) {
+  return new Map(aggregate.status === "UNKNOWN" ? [] : aggregate.results.map(r => [r.checkId, r.status]));
+}
+
 /**
  * Re-derives a case result from saved trusted executions, never from a report or model claim.
  * Behavioral cases need the red checks to fail by assertion on the baseline and every check to
@@ -71,6 +76,29 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
       unknown = true; notes.push(`${binding.runnerId}: no single trusted baseline and candidate execution.`); continue;
     }
     const before = aggregateAcceptanceRun(baseline[0]!.run, binding.checkIds), after = aggregateAcceptanceRun(candidate[0]!.run, binding.checkIds);
+    if (c.mode === "invariant") {
+      const baselineChecks = invariantStatuses(before), candidateChecks = invariantStatuses(after);
+      const groups = new Map<string, string[]>();
+      for (const id of binding.checkIds) {
+        const from = baselineChecks.get(id) ?? "UNKNOWN", to = candidateChecks.get(id) ?? "UNKNOWN";
+        if (to === "FAIL") {failed = true; failedChecks.push(id);}
+        if (from === "PASS" && to === "PASS") continue;
+        const regression = from === "PASS" && to === "FAIL";
+        if (regression) introduced = true;
+        if (to !== "FAIL") unknown = true;
+        const action = from === "UNKNOWN" || to === "UNKNOWN" ? "insufficient evidence"
+          : regression ? "blocking regression" : to === "FAIL" ? "independent adjudication needed" : "reclassification needed";
+        const transition = `${from} -> ${to} (${action})`;
+        const checks = groups.get(transition) ?? [];
+        checks.push(id);
+        groups.set(transition, checks);
+      }
+      for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant ${transition}: ${ids.join(", ")}.`);
+      if (!groups.size) notes.push(`${binding.runnerId} invariant PASS -> PASS: ${binding.checkIds.join(", ")}.`);
+      if (before.status === "UNKNOWN") notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);
+      if (after.status === "UNKNOWN") notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}${replayIds(candidate[0]!.run)}).`);
+      continue;
+    }
     if (after.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}${replayIds(candidate[0]!.run)}).`);}
     else {
       const red = after.results.filter(r => r.status !== "PASS").map(r => r.checkId);
@@ -81,10 +109,7 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
       } else notes.push(`${binding.runnerId} candidate passed: ${binding.checkIds.join(", ")}.`);
     }
     if (before.status === "UNKNOWN") {unknown = true; notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);}
-    else if (c.mode === "invariant" && before.status !== "PASS") {
-      unknown = true; notes.push(`${binding.runnerId} invariant baseline did not pass: ${before.results.filter(r => r.status !== "PASS").map(r => r.checkId).join(", ")}.`);
-    }
-    else if (c.mode === "behavioral") {
+    else {
       const red = binding.redCheckIds ?? [];
       const notRed = red.filter(id =>
         !before.results.some(r => r.checkId === id && r.status === "FAIL" && r.failureClass === "assertion-failed"));

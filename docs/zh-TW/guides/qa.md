@@ -200,4 +200,9 @@ planner 觀察到缺少的必要環境會阻擋交付；唯讀規劃無法探測
 
 所有獨立 QA case 都使用 task 建立時的固定 baseline，review manifest 以 `qaBaselines`
 揭露。criterion 可為一般 task verifier 釘選不同 baseline，但不會覆蓋 QA baseline。
-invariant 必須在 baseline 與 candidate 都通過；分類不符仍是 UNKNOWN。
+invariant 必須在 baseline 與 candidate 都通過。請按報告中的檢查 ID 逐項判讀。
+PASS 轉 FAIL 是新回歸，即使選測也阻擋交付。兩端斷言都失敗時維持 FAIL，
+需要獨立裁決，不能抵銷其他檢查的新回歸。FAIL 轉 PASS 需要重新確認分類，
+維持 UNKNOWN。執行不完整時無法證明通過或判定新回歸。即使基線未知，
+候選版本可信的斷言失敗仍記為 FAIL。必測案例通過後才能封存。
+報告註記只標示待辦事項，不代表已完成裁決。
