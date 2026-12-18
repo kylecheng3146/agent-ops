@@ -185,7 +185,7 @@ export const proofChecks = {
       assert.equal(verdict.status, expected);
       assert.equal(verdict.introduced, before === 'PASS' && after === 'FAIL');
       assert.deepEqual(verdict.failedChecks, after === 'FAIL' ? ['stable-name'] : []);
-      if (action) assert.ok(verdict.notes.some(note => ['qa-runner', 'stable-name', before + ' -> ' + after, action]
+      if (action) assert.ok(verdict.notes.some(note => ['qa-runner', 'stable-name', 'baseline ' + before + ' -> candidate ' + after, action]
         .every(part => note.includes(part))), JSON.stringify(verdict.notes));
     }
   },
@@ -197,13 +197,27 @@ export const proofChecks = {
     const result = await f.execute(ready.generation, imported);
     const report = await f.store.get(result.report);
     for (const [id, check, transition, action] of [
-      [nameCase.id, 'stable-name', 'PASS -> FAIL', 'regression'],
-      [legacyCase.id, 'legacy-zero', 'FAIL -> FAIL', 'adjudication'],
-      [corrected.id, 'answer-two', 'FAIL -> PASS', 'reclassification']
+      [nameCase.id, 'stable-name', 'baseline PASS -> candidate FAIL', 'regression'],
+      [legacyCase.id, 'legacy-zero', 'baseline FAIL -> candidate FAIL', 'adjudication'],
+      [corrected.id, 'answer-two', 'baseline FAIL -> candidate PASS', 'reclassification']
     ]) {
       const notes = report.results.find(r => r.caseId === id).observations;
-      assert.ok(notes.some(n => ['qa-runner', check, 'baseline -> candidate', transition, action].every(part => n.includes(part))),
+      assert.ok(notes.some(n => ['qa-runner', check, transition, action].every(part => n.includes(part))),
         JSON.stringify(notes));
+    }
+  }),
+  'qa-invariant-labelled-reuse': () => fixture(async f => {
+    await f.commit(2);
+    const imported = await f.importMaterial();
+    const {generation} = await f.prepare({cases: [answerCase, legacyCase]});
+    const first = await f.execute(generation, imported);
+    const second = await f.execute(generation, imported);
+    assert.ok(second.reused.includes(legacyCase.id));
+    for (const attempt of [first, second]) {
+      const report = await f.store.get(attempt.report);
+      const notes = report.results.find(r => r.caseId === legacyCase.id).observations;
+      assert.ok(notes.some(n => n.includes('baseline FAIL -> candidate FAIL') && n.includes('legacy-zero') &&
+        n.includes('independent adjudication')), JSON.stringify(notes));
     }
   }),
   'qa-invariant-mixed': () => fixture(async f => {
@@ -220,8 +234,8 @@ export const proofChecks = {
     assert.deepEqual(verdict.failedChecks, ['legacy-zero', 'stable-name']);
     assert.ok(verdict.introduced && report.findings[0].blocking && report.findings[0].introduced);
     for (const notes of [verdict.notes, observed.observations, [report.findings[0].actual]]) {
-      assert.ok(notes.some(n => n.includes('stable-name') && n.includes('PASS -> FAIL') && n.includes('regression')));
-      assert.ok(notes.some(n => n.includes('legacy-zero') && n.includes('FAIL -> FAIL') && n.includes('independent adjudication')));
+      assert.ok(notes.some(n => n.includes('stable-name') && n.includes('baseline PASS -> candidate FAIL') && n.includes('regression')));
+      assert.ok(notes.some(n => n.includes('legacy-zero') && n.includes('baseline FAIL -> candidate FAIL') && n.includes('independent adjudication')));
     }
   }),
   'qa-current-proof': () => fixture(async f => {

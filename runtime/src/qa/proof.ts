@@ -88,13 +88,13 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
         if (to !== "FAIL") unknown = true;
         const action = from === "UNKNOWN" || to === "UNKNOWN" ? "insufficient evidence"
           : regression ? "blocking regression" : to === "FAIL" ? "independent adjudication needed" : "reclassification needed";
-        const transition = `${from} -> ${to} (${action})`;
+        const transition = `baseline ${from} -> candidate ${to} (${action})`;
         const checks = groups.get(transition) ?? [];
         checks.push(id);
         groups.set(transition, checks);
       }
-      for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant (baseline -> candidate) ${transition}: ${ids.join(", ")}.`);
-      if (!groups.size) notes.push(`${binding.runnerId} invariant (baseline -> candidate) PASS -> PASS: ${binding.checkIds.join(", ")}.`);
+      for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant ${transition}: ${ids.join(", ")}.`);
+      if (!groups.size) notes.push(`${binding.runnerId} invariant baseline PASS -> candidate PASS: ${binding.checkIds.join(", ")}.`);
       if (before.status === "UNKNOWN") notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);
       if (after.status === "UNKNOWN") notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}${replayIds(candidate[0]!.run)}).`);
       continue;
