@@ -172,7 +172,10 @@ affected check IDs and references to both executions. This blocks sealing
 even for an optional case. A separate regression still blocks delivery.
 Older reports remain readable. At sealing, QA checks the record against
 the original executions. Missing evidence, a human answer or dropping the
-case during replanning cannot waive the failure.
+case during replanning cannot waive the failure. A previous seal covering
+a paired failure cannot be reused. This record tracks an open issue.
+There is no command yet to resolve it through independent adjudication.
+A candidate pass alone leaves a failing baseline unresolved.
 
 A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass

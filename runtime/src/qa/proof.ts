@@ -360,13 +360,35 @@ export async function currentQaAttestation(store: FileQaStore, version: QaVersio
   if (control?.state !== "passed" || control.attestation === null) return null;
   const attestation = await store.get({...control.attestation, kind: "attestation"});
   if (!qaVersionMatches(attestation.version, version)) return null;
-  // The seal binds the candidate plus the material digest: an edited stored material is no longer proof. Without its
-  // saved report or attempt nothing names stored materials, so only the version binds (receipts and review still need them).
+  // Legacy inspection-only seals can lack a report. Mechanical seals need their execution lineage.
   const missing = (error: unknown) => {if (error instanceof AgentOpsError && error.code === "QA_ARTIFACT_MISSING") return null; throw error;};
   const report = await store.get({...attestation.report, kind: "report"}).catch(missing);
   if (report?.results.some(r => r.pendingAdjudications)) return null;
   const attempt = report === null ? null : await store.get({...report.attempt, kind: "attempt"}).catch(missing);
-  return attempt === null || await changedQaMaterial(store, attempt, null, version.candidateCommit) === null ? control.attestation : null;
+  if (!report || !attempt) return attestation.executions.length ? null : control.attestation;
+  if (await changedQaMaterial(store, attempt, null, version.candidateCommit) !== null) return null;
+  // Older seals could include optional invariant failures without recording the need for adjudication.
+  const failed = report.results.filter(r => r.status === "FAIL");
+  if (failed.length) {
+    if (attempt.plan.digest !== attestation.plan.digest || !qaVersionMatches(report.version, version) ||
+        !qaVersionMatches(attempt.version, version)) return null;
+    const plan = await store.get({...attestation.plan, kind: "plan"}).catch(missing);
+    for (const row of failed) {
+      const c = plan?.cases.find(item => item.id === row.caseId);
+      if (!c || c.required) return null;
+      if (c.mode !== "invariant") continue;
+      const runs: QaExecution[] = [];
+      for (const ref of row.executions) {
+        if (!attestation.executions.some(e => e.digest === ref.digest) || !attempt.executions.some(e => e.digest === ref.digest)) return null;
+        const run = await store.get({...ref, kind: "execution"}).catch(missing);
+        if (!run || run.caseId !== c.id || !qaVersionMatches(run.version, version)) return null;
+        runs.push(run);
+      }
+      const verdict = qaCaseVerdict(c, runs);
+      if (verdict.status !== "FAIL" || verdict.pendingAdjudications || verdict.introduced) return null;
+    }
+  }
+  return control.attestation;
 }
 
 export interface QaSealOptions {

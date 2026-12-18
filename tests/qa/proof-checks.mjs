@@ -213,6 +213,18 @@ export const proofChecks = {
       await assert.rejects(sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner}),
         {code: row === red ? 'QA_ADJUDICATION_REQUIRED' : 'QA_PROOF_STALE'});
     }
+    const {currentQaAttestation} = await load('runtime/src/qa/proof.js');
+    const old = await f.store.put('report', {...saved, results: [green, legacy],
+      findings: saved.findings.map(x => ({...x, blocking: false}))});
+    const original = await f.store.get(saved.attempt);
+    const attestation = await f.store.put('attestation', {schemaVersion: 1, version: saved.version, plan: original.plan,
+      report: old, executions: original.executions, decisions: [], materialDigest: original.materialDigest,
+      caseIds: [answerCase.id], session, generation, sealedAt: at});
+    await f.store.updateControl(f.record.task.id, (await control(f)).revision,
+      c => ({...c, revision: c.revision + 1, state: 'passed', report: old, attestation}));
+    assert.equal(await currentQaAttestation(f.store, f.version()), null, 'A legacy optional paired failure invalidates reuse');
+    await assert.rejects(sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner}),
+      {code: 'QA_NOT_READY'});
   }),
   'qa-invariant-transitions': async () => {
     const {qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'qaCaseVerdict');
