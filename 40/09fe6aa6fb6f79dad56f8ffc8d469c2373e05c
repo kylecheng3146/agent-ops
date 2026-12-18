@@ -1,0 +1,10 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-99907ef3-6630-463e-89e3-a88aa95ba26b: P2: Distinguish per-check invariant regressions and adjudication needs
+criteria:
+- qa-invariant-transitions: For trusted paired invariant checks classify PASS to PASS as PASS, PASS to FAIL as introduced FAIL, FAIL to FAIL as FAIL needing independent adjudication, FAIL to PASS as UNKNOWN needing reclassification. qaCaseVerdict notes must identify check ID, runner, both statuses and action for non-green pairs. No waiver, no schema or behavioral changes. Unknown evidence cannot prove a pass.
+- qa-invariant-mixed: In a single optional invariant with one PASS to FAIL regression and one FAIL to FAIL check, retain both failed checks and identify the former as regression and the latter as needing independent adjudication in verdict notes and persisted report. introduced stays true and delivery remains blocked. Preserve known candidate assertion failure with UNKNOWN baseline without attributing regression.
+- qa-invariant-phase-labels: Repair inv-transition-action-notes and retain its original case ID. Each invariant transition note labels both baseline and candidate and identifies the runner, check ID, statuses and action.
+- qa-invariant-labelled-reuse: Repair inv-transition-phase-labels and preserve that case and inv-transition-action-notes. Put each phase next to its own status, e.g. baseline PASS -> candidate FAIL, including on reused executions.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-4009fe6aa6fb6f79dad56f8ffc8d469c2373e05c.json
+receipt-sha256: 32165d27a176c8968de39e39f2f837539478d6985090c28697ed7c24cda4e7e9
