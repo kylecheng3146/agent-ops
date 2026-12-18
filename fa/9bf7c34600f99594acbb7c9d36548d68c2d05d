@@ -1,0 +1,10 @@
+worktree: session-01a26899 (agent-ops/session-01a26899)
+session: 01a26899-47c6-7ec2-bfd5-5e65838886de
+agent-ops task task-369f02b6-ed0f-412d-96f6-e3de77e89114: P2: Require original QA failure evidence before automatic closure across replans
+criteria:
+- qa-replan-evidence: Keep an open blocking finding when same ID or criterion coverage passes with changed checks, materials, weaker required status or same failed commit. Only an exact successful rerun on another candidate may close automatically. Preserve exact renamed/split replays covering all original criteria, including existing qa-replanned-finding-closure. Require all original checks and matching runner and material digests including helpers and fixtures. Split by criteria may retain exact bindings. No substitute or partial coverage.
+- qa-replan-origin: After multiple replans preserve original execution refs and qa:<original report digest>:<index> pins for carried blocking findings. A same-id nonblocking failure cannot replace a blocker. Maintain existing no-progress on repeated identical failures. No stored schema change. Make original pins available on executeQaAttempt result as pins for delivery. Same execution references and original report index survive repeated replans.
+- qa-replan-seal: When issuing a new seal recheck previous blocking findings against current trusted executions even if latest report omits one. Missing proof never releases a blocker. Retain legacy report readability. Existing completed deliveries are not reopened. Re-evaluate failures since the preceding seal on the candidate being sealed. A previous unsealed green on B never releases A on C. Permit a new seal on complete exact replay.
+- qa-replay-guides: Both QA guides describe required replay, original pins, blocked substitutions, and recheck at seal.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-fa9bf7c34600f99594acbb7c9d36548d68c2d05d.json
+receipt-sha256: 9337013c3a650b806241ba8f0510e4637e6d349ff60b9307b7d730d180d70746
