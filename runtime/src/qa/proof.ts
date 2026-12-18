@@ -93,8 +93,8 @@ export function qaCaseVerdict(c: QaCase, executions: readonly QaExecution[], mat
         checks.push(id);
         groups.set(transition, checks);
       }
-      for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant ${transition}: ${ids.join(", ")}.`);
-      if (!groups.size) notes.push(`${binding.runnerId} invariant PASS -> PASS: ${binding.checkIds.join(", ")}.`);
+      for (const [transition, ids] of groups) notes.push(`${binding.runnerId} invariant (baseline -> candidate) ${transition}: ${ids.join(", ")}.`);
+      if (!groups.size) notes.push(`${binding.runnerId} invariant (baseline -> candidate) PASS -> PASS: ${binding.checkIds.join(", ")}.`);
       if (before.status === "UNKNOWN") notes.push(`${binding.runnerId} baseline: UNKNOWN (${before.failureClass}${replayIds(baseline[0]!.run)}).`);
       if (after.status === "UNKNOWN") notes.push(`${binding.runnerId} candidate: UNKNOWN (${after.failureClass}${replayIds(candidate[0]!.run)}).`);
       continue;

@@ -163,14 +163,15 @@ review rather than replacing it with a summary.
 Every independent QA case uses the task's immutable creation baseline, exposed as
 `qaBaselines` in the review manifest. A criterion may pin a different baseline
 for its separate task verifier; that never overrides QA's baseline. Invariants
-must pass on both baseline and candidate. Read the report by check ID.
+must pass on both baseline and candidate. Read each check from baseline to
+candidate. PASS followed by PASS satisfies that check.
 A PASS followed by FAIL is a blocking regression even in an optional case.
 Two assertion failures need independent adjudication. They remain FAIL and
 do not cancel a regression in another check. A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass
 or establish a regression. A trusted candidate failure still counts as FAIL
 when the baseline is unknown. Required cases must pass before sealing.
-The notes identify the next action and do not record an adjudication.
+The notes identify the next action. They grant no waiver or adjudication.
 
 ## Commands
 

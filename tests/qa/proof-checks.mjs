@@ -189,6 +189,23 @@ export const proofChecks = {
         .every(part => note.includes(part))), JSON.stringify(verdict.notes));
     }
   },
+  'qa-invariant-phase-labels': () => fixture(async f => {
+    await f.commit(2, 'broken');
+    const imported = await f.importMaterial();
+    const corrected = {...nameCase, id: 'corrected', bindings: bind(['answer-two'], [])};
+    const ready = await f.prepare({cases: [nameCase, legacyCase, corrected]});
+    const result = await f.execute(ready.generation, imported);
+    const report = await f.store.get(result.report);
+    for (const [id, check, transition, action] of [
+      [nameCase.id, 'stable-name', 'PASS -> FAIL', 'regression'],
+      [legacyCase.id, 'legacy-zero', 'FAIL -> FAIL', 'adjudication'],
+      [corrected.id, 'answer-two', 'FAIL -> PASS', 'reclassification']
+    ]) {
+      const notes = report.results.find(r => r.caseId === id).observations;
+      assert.ok(notes.some(n => ['qa-runner', check, 'baseline -> candidate', transition, action].every(part => n.includes(part))),
+        JSON.stringify(notes));
+    }
+  }),
   'qa-invariant-mixed': () => fixture(async f => {
     const {qaCaseVerdict} = await qa('runtime/src/qa/proof.js', 'qaCaseVerdict');
     await f.commit(2, 'broken');
