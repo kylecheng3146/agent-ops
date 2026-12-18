@@ -171,7 +171,12 @@ do not cancel a regression in another check. A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass
 or establish a regression. A trusted candidate failure still counts as FAIL
 when the baseline is unknown. Required cases must pass before sealing.
-The notes identify the next action. They grant no waiver or adjudication.
+Each non-green transition note names the runner and check IDs, pairs each
+phase with its status and gives the next action. For example,
+`qa-runner invariant baseline PASS -> candidate FAIL (blocking regression): stable-name.`
+identifies the failing check `stable-name` on `qa-runner`. Known blocking
+failures and insufficient required evidence still prevent sealing.
+The notes grant no waiver and do not record an adjudication.
 
 ## Commands
 

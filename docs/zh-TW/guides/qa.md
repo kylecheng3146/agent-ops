@@ -206,4 +206,8 @@ PASS 轉 FAIL 是新回歸，即使選測也阻擋交付。兩端斷言都失敗
 需要獨立裁決，不能抵銷其他檢查的新回歸。FAIL 轉 PASS 需要重新確認分類，
 維持 UNKNOWN。執行不完整時無法證明通過或判定新回歸。即使基線未知，
 候選版本可信的斷言失敗仍記為 FAIL。必測案例通過後才能封存。
-報告註記只標示待辦事項，不提供豁免，也不代表已完成裁決。
+每項未通過的檢查都有註記，列出 runner 與檢查 ID，將基線和候選版本各自的
+狀態標在階段名稱旁，並說明下一步。例如
+`qa-runner invariant baseline PASS -> candidate FAIL (blocking regression): stable-name.`
+表示 `qa-runner` 執行的 `stable-name` 出現新回歸。已知的阻擋性失敗或必測證據不足
+仍會阻擋封存。註記不提供豁免，也不代表已完成裁決。
