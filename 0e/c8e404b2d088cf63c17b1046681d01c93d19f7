@@ -1,0 +1,8 @@
+worktree: session-01a28add (agent-ops/session-01a28add)
+session: 01a28add-74ac-7e11-9f59-5e2c28e14191
+agent-ops task task-f5634da6-9196-4993-b600-d9ca37d52d73: P2: Automatically adjudicate pending QA pairs in a fresh read-only session
+criteria:
+- qa-auto-adjudication: On qa run / verify through runQaDelivery, automatically adjudicate trusted paired invariant failures in a fresh isolated read-only independent-review session. Persist exact per-check classification, reason and location with evidence identity. Report it without telling users a pin alone clears it.
+- qa-adjudication-reuse: Reuse a valid adjudication on unchanged evidence with no extra call. Invalidate on evidence or authorization changes. Never launch on status, clean cases or spend:false. Missing authorization, invalid responses and insufficient evidence must not grant PASS or waive a regression.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-0ec8e404b2d088cf63c17b1046681d01c93d19f7.json
+receipt-sha256: 34df29f292703ef18b6ba854e07381f26143800c17d9b1bc62e045964eb5a15b
