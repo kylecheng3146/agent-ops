@@ -190,21 +190,27 @@ async function pairedDelivery(f, mixed = false) {
 }
 
 export const deliveryChecks = {
-  'qa-mixed-repair': () => fixture(async f => {
-    const {root, run} = await pairedDelivery(f, true);
-    const result = await run();
-    const {qaDeliveryError} = await load('runtime/src/qa/delivery.js');
-    const error = qaDeliveryError(result);
-    assert.equal(error.code, 'QA_REPAIR_REQUIRED');
-    assert.equal((await f.store.readControl(root.id)).state, 'awaiting-repair');
-    assert.equal(result.attestation, null);
-    const report = await f.store.get(result.report);
-    const index = report.findings.findIndex(f => f.caseId === 'case-flag-off' && f.introduced);
-    assert.ok(index >= 0);
-    assert.deepEqual(result.pins, [`qa:${result.report.digest}:${index}`]);
-    assert.ok(error.message.includes(result.pins[0]));
-    assert.match(error.message, /pending-adjudication:case-answer-two.*product-repair.*pin-finding/u);
-  }),
+  'qa-mixed-repair': async () => {
+    for (const invalid of [false, true]) await fixture(async f => {
+      const {root, run} = await pairedDelivery(f, true);
+      if (invalid) f.planner.answer = {judgments: []};
+      const result = await run();
+      const {qaDeliveryError} = await load('runtime/src/qa/delivery.js');
+      const error = qaDeliveryError(result);
+      assert.equal(error.code, 'QA_REPAIR_REQUIRED');
+      assert.equal((await f.store.readControl(root.id)).state, 'awaiting-repair');
+      assert.equal(result.attestation, null);
+      const report = await f.store.get(result.report);
+      const index = report.findings.findIndex(f => f.caseId === 'case-flag-off' && f.introduced);
+      assert.ok(index >= 0);
+      assert.deepEqual(result.pins, [`qa:${result.report.digest}:${index}`]);
+      assert.ok(error.message.includes(result.pins[0]));
+      assert.match(error.message, /pending-adjudication:case-answer-two.*pin-finding/u);
+      assert.ok(error.message.includes(invalid ? 'adjudication:failed:QA_ADJUDICATION_INVALID' : 'product-repair'));
+      assert.equal(result.sessions, 2, 'Author and adjudicator');
+      assert.equal((await f.store.readControl(root.id)).continuation, true);
+    });
+  },
   'qa-adjudication-stop': () => fixture(async f => {
     const {root, run} = await pairedDelivery(f);
     await run();

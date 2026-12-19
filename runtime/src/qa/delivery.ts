@@ -228,7 +228,19 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
   const pins = executed.pins;
   if (executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
-    const decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication);
+    let decision;
+    try {
+      decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication);
+    } catch (error) {
+      // Only a pre-claim failure on our unchanged report can still offer repair guidance here.
+      if (executed.state !== "awaiting-repair" || (await store.readControl(taskId))?.revision !== executed.revision) throw error;
+      const code = error instanceof AgentOpsError ? error.code : "unknown";
+      return await result(executed.state, [...executed.blockers, `adjudication:failed:${code}`], pins);
+    }
+    if (decision.failedUsage) {
+      usage = sessions ? qaUsageSum(usage, decision.failedUsage) : decision.failedUsage;
+      sessions++;
+    }
     if (decision.blocker !== undefined) return await result(executed.state, [...executed.blockers, decision.blocker], pins);
     if (!decision.reused) {
       usage = sessions ? qaUsageSum(usage, decision.assessment.usage) : decision.assessment.usage;

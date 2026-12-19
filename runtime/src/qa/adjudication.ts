@@ -116,8 +116,11 @@ export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, rep
     await log("succeeded");
     return {assessment, reused: false};
   } catch (error) {
-    await releaseQaControl(store, held, {state: "blocked", continuation: false}, now()).catch(() => undefined);
+    const mixed = state === "awaiting-repair";
+    const released = await releaseQaControl(store, held, {state, continuation: mixed && continuation}, now()).catch(() => undefined);
     await log(qaSessionOutcome(error));
+    if (mixed && released) return {blocker: "adjudication:failed:" + (error instanceof AgentOpsError ? error.code : "unknown"),
+      failedUsage: started === undefined ? undefined : usage};
     throw error;
   } finally {
     if (directory) await removeTemporary(directory);
