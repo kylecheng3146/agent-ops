@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "taskId": "task-af59034e-7b6c-4848-a501-a8ea79cab49e",
+  "escapeOf": "acfc9c0a1d3805c1107ecd906baea4e7f6c1a69d",
+  "link": {
+    "state": "gated",
+    "receipt": "012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-acfc9c0a1d3805c1107ecd906baea4e7f6c1a69d",
+    "matchedBy": "range"
+  },
+  "agentLabel": "surface",
+  "label": "surface-unseen",
+  "missedPaths": [
+    "packages/cli/src/commands/qa.ts",
+    "runtime/src/parallel/receipt.ts",
+    "runtime/src/qa/decisions.ts",
+    "runtime/src/qa/gate.ts",
+    "runtime/src/qa/proof.ts",
+    "runtime/src/qa/status.ts"
+  ],
+  "facts": [
+    {
+      "path": "packages/cli/src/commands/qa.ts",
+      "surface": "unseen"
+    },
+    {
+      "path": "runtime/src/parallel/receipt.ts",
+      "surface": "unseen"
+    },
+    {
+      "path": "runtime/src/qa/decisions.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/gate.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/proof.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/status.ts",
+      "surface": "unseen"
+    }
+  ],
+  "residualRisks": 7,
+  "proof": {
+    "status": "proven",
+    "rule": "qa-seal-readers",
+    "ruleHash": "7b6f89575360a0c8476df293f32f512cb23c747015a5a1c28e9fc9045e0eeb17",
+    "backtest": {
+      "commits": 200,
+      "fires": 16,
+      "rate": 0.08
+    }
+  },
+  "declaredAt": "2026-12-19T01:55:06.497Z"
+}

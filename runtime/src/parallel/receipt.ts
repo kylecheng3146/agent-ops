@@ -18,7 +18,7 @@ import type { WorktreeRecord } from "./service.js";
 import { validateRunIntegrationReceipt, type IntegrationReceiptBinding } from "../run/integration.js";
 import { receiptRange, type FileFingerprint } from "../escape/link.js";
 import { qaDeliveryTree, qaDeliveryVersion, sealQaReceiptProof, type QaReceiptProof } from "../qa/gate.js";
-import { qaVersionMatches } from "../qa/policy.js";
+import { currentQaAttestation } from "../qa/proof.js";
 import { FileQaStore } from "../qa/store.js";
 
 interface SealedValue {
@@ -163,9 +163,8 @@ export async function prepareFinishReceipt(options: {
   for (const task of tasks.filter(item => item.task.qa !== undefined)) {
     const store = new FileQaStore(options.commonDir);
     const version = qaDeliveryVersion({tasks: qaDeliveryTree(tasks, task.task.id).map(item => item.task), config, candidateCommit: candidateHead, sourceFingerprint});
-    const control = await store.readControl(task.task.id);
-    const attestation = control?.state === "passed" && control.attestation !== null ? control.attestation : null;
-    if (attestation === null || !qaVersionMatches((await store.get({...attestation, kind: "attestation"})).version, version))
+    const attestation = await currentQaAttestation(store, version);
+    if (attestation === null)
       throw new AgentOpsError("WORKTREE_FINAL_EVIDENCE_MISSING", `Missing sealed independent QA for ${task.task.id}.`);
     try {qa[task.task.id] = await sealQaReceiptProof(store, attestation, record.path);}
     catch (cause) {throw new AgentOpsError("WORKTREE_FINAL_EVIDENCE_MISSING", `Independent QA proof for ${task.task.id} is incomplete.`, {cause});}

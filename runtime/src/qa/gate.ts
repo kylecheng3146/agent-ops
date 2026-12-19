@@ -8,7 +8,7 @@ import { AgentOpsError } from "../fs/paths.js";
 import { readPrivateFile } from "../security/permissions.js";
 import { goalHash, qaTaskContractHash, qaTreeContractHash, taskContractHash, treeContractHash } from "../task/contract.js";
 import { FileTaskStore, type StoredTaskRecord } from "../task/store.js";
-import { qaVersionMatches, withLegacyQaVersion } from "./policy.js";
+import { withLegacyQaVersion } from "./policy.js";
 import { qaHistory } from "./decisions.js";
 import { currentQaAttestation } from "./proof.js";
 import { FileQaStore } from "./store.js";
@@ -162,7 +162,7 @@ export async function qaReviewArtifact(store: FileQaStore, stored: StoredTaskRec
   if (control?.state !== "passed" || control.attestation === null)
     throw new AgentOpsError("QA_PROOF_REQUIRED", "Review needs a sealed independent QA proof.");
   const attestation = await store.get({...control.attestation, kind: "attestation"});
-  if (!qaVersionMatches(attestation.version, version))
+  if ((await currentQaAttestation(store, version))?.digest !== control.attestation.digest)
     throw new AgentOpsError("QA_PROOF_STALE", "The QA proof is not current for this review.");
   const proof = await sealQaReceiptProof(store, control.attestation, root), historicalDecisions: Record<string, SealedValue> = {};
   for (const ref of (control.decisions ?? []).slice(-8)) {
@@ -192,7 +192,7 @@ export async function qaReviewData(store: FileQaStore, stored: StoredTaskRecord,
   const attempt = await get(report?.attempt, "attempt");
   const decisions = await Promise.all((attestation?.decisions ?? []).map(ref => store.get({...ref, kind: "decision"})));
   return {taskId: stored.task.id, enrollment: stored.task.qa, state: control?.state ?? "not-started",
-    current: attestation !== null && qaVersionMatches(attestation.version, version), attestation: control?.attestation?.digest ?? null,
+    current: attestation !== null && (await currentQaAttestation(store, version))?.digest === control?.attestation?.digest, attestation: control?.attestation?.digest ?? null,
     plan: plan === null ? null : {timing: plan.timing, scope: plan.scope, taskIds: plan.taskIds, dependencyTaskIds: plan.dependencyTaskIds,
       session: plan.session, environment: plan.environment.map(e => ({name: e.name, required: e.required, status: e.status})),
       cases: plan.cases.map(c => ({id: c.id, criterionIds: c.criterionIds, surfaceIds: c.surfaceIds, required: c.required, mode: c.mode,

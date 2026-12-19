@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { AcceptanceCriterion, AgentOpsConfig, AgentTask, VerificationEvidence } from "../contracts.js";
 import { canonicalJson } from "../config/hash.js";
+import { gitRunner } from "../escape/rules.js";
 import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { collectQaFollowups } from "../followup/intake.js";
@@ -372,9 +373,12 @@ export async function currentQaAttestation(store: FileQaStore, version: QaVersio
   if (failed.length) {
     if (attempt.plan.digest !== attestation.plan.digest || !qaVersionMatches(report.version, version) ||
         !qaVersionMatches(attempt.version, version)) return null;
-    const plan = await store.get({...attestation.plan, kind: "plan"}).catch(missing);
+    const saved = await store.get({...attestation.plan, kind: "plan"}).catch(missing);
+    if (!saved) return null;
+    const stored = storedMaterials(attempt);
+    const plan = withStoredSupport(saved, stored);
     for (const row of failed) {
-      const c = plan?.cases.find(item => item.id === row.caseId);
+      const c = plan.cases.find(item => item.id === row.caseId);
       if (!c || c.required) return null;
       if (c.mode !== "invariant") continue;
       const runs: QaExecution[] = [];
@@ -384,7 +388,17 @@ export async function currentQaAttestation(store: FileQaStore, version: QaVersio
         if (!run || run.caseId !== c.id || !qaVersionMatches(run.version, version)) return null;
         runs.push(run);
       }
-      const verdict = qaCaseVerdict(c, runs);
+      const digests = await bindingMaterialDigests([c], gitRunner(store.commonDir), version.candidateCommit, stored).catch(error => {
+        if (error instanceof AgentOpsError && error.code === "QA_MATERIAL_CHANGED") return null;
+        throw error;
+      });
+      if (!digests) return null;
+      // Replay groups bindings that share a runner and material set into one execution per phase.
+      const expected = new Set(c.bindings.flatMap(b => ["baseline", "candidate"].map(phase =>
+        canonicalJson([b.runnerId, digests.get(canonicalJson(b.materials)), phase]))));
+      for (const run of runs) if (!expected.delete(canonicalJson([run.runnerId, run.materialDigest, run.run.phase]))) return null;
+      if (expected.size) return null;
+      const verdict = qaCaseVerdict(c, runs, digests);
       if (verdict.status !== "FAIL" || verdict.pendingAdjudications || verdict.introduced) return null;
     }
   }

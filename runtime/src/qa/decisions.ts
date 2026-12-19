@@ -1,7 +1,7 @@
 import { AgentOpsError } from "../fs/paths.js";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { qaContractsMatch } from "./proof.js";
+import { currentQaAttestation, qaContractsMatch } from "./proof.js";
 import { qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
 import type { QaControl, QaPlan, QaReference, QaReport, QaState, QaUsage, QaVersion } from "./types.js";
@@ -137,8 +137,12 @@ export async function showQa(store: FileQaStore, taskId: string, version?: QaVer
     results: {PASS: 0, FAIL: 0, UNKNOWN: 0}, findings: [], questions: [], native: null, attestation: null, usage: unknown,
     explain: {planChanged: null, sealChanged: null, lastFailure: null}};
   const plan = control.plan === null ? null : await store.get({...control.plan, kind: "plan"});
-  const report: QaReport | null = control.report === null ? null : await store.get({...control.report, kind: "report"});
-  const attempt = control.attempt === null ? null : await store.get({...control.attempt, kind: "attempt"});
+  const missing = (error: unknown) => {
+    if (control.state === "passed" && error instanceof AgentOpsError && error.code === "QA_ARTIFACT_MISSING") return null;
+    throw error;
+  };
+  const report: QaReport | null = control.report === null ? null : await store.get({...control.report, kind: "report"}).catch(missing);
+  const attempt = control.attempt === null ? null : await store.get({...control.attempt, kind: "attempt"}).catch(missing);
   const attestation = control.attestation === null ? null : await store.get({...control.attestation, kind: "attestation"});
   const decisions = await Promise.all((control.decisions ?? []).map(ref => store.get({...ref, kind: "decision"})));
   const proof = attestation?.version ?? report?.version ?? null;
@@ -148,7 +152,9 @@ export async function showQa(store: FileQaStore, taskId: string, version?: QaVer
   const lastFailure = control.native !== undefined && control.native !== null
     ? {source: "native" as const, reason: control.native.reason, diagnostics: null, at: control.native.observedAt ?? null}
     : planner === null ? null : {source: "planner" as const, ...planner};
-  return {taskId, state: control.state, stale: version === undefined || proof === null ? null : !qaVersionMatches(proof, version),
+  const stale = version === undefined || proof === null ? null : control.state === "passed" && control.attestation !== null
+    ? (await currentQaAttestation(store, version))?.digest !== control.attestation.digest : !qaVersionMatches(proof, version);
+  return {taskId, state: control.state, stale,
     generation: control.generation, continuation: control.continuation,
     writer: control.owner === null ? null : {host: control.owner.session.host, sessionId: control.owner.session.sessionId, processId: control.owner.processId},
     plan: plan === null ? null : {digest: control.plan!.digest, timing: plan.timing, scope: plan.scope, cases: plan.cases.length,

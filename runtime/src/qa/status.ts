@@ -8,6 +8,7 @@ import { calculateSourceFingerprint } from "../verify/source-fingerprint.js";
 import { showQa, type QaShow } from "./decisions.js";
 import { qaDeliveryTree, qaDeliveryVersion } from "./gate.js";
 import { qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
+import { currentQaAttestation } from "./proof.js";
 import { nativeQaProbe, qaOwnerStatus, type QaProcessProbe } from "./session.js";
 import type { FileQaStore } from "./store.js";
 import type { QaVersion } from "./types.js";
@@ -88,8 +89,9 @@ async function* currentVersions(current: QaCurrent, root: StoredTaskRecord, task
     yield qaDeliveryVersion({tasks, config, candidateCommit, sourceFingerprint});
   }
 }
-async function matchesCurrent(saved: QaVersion, current: QaCurrent, root: StoredTaskRecord, tasks: readonly AgentTask[]): Promise<boolean> {
-  for await (const version of currentVersions(current, root, tasks)) if (qaVersionMatches(saved, version)) return true;
+async function matchesCurrent(store: FileQaStore, saved: QaVersion, digest: string, current: QaCurrent, root: StoredTaskRecord, tasks: readonly AgentTask[]): Promise<boolean> {
+  for await (const version of currentVersions(current, root, tasks)) if (qaVersionMatches(saved, version))
+    return (await currentQaAttestation(store, version))?.digest === digest;
   return false;
 }
 /** The checkout's current delivery version for qa show's explanation (first readable base); git and hashing only. */
@@ -112,7 +114,7 @@ export async function qaStatus(store: FileQaStore, records: readonly StoredTaskR
   if (control?.state === "passed" && control.attestation !== null) {
     const {version} = await store.get({...control.attestation, kind: "attestation"});
     const tree = qaDeliveryTree(records, root.task.id).map(r => r.task);
-    outcome = historical || (current !== null && await matchesCurrent(version, current, root, tree.length === 0 ? [root.task] : tree))
+    outcome = historical || (current !== null && await matchesCurrent(store, version, control.attestation.digest, current, root, tree.length === 0 ? [root.task] : tree))
       ? "PASS" : "STALE";
   }
   const plan = control?.plan == null ? null : await store.get({...control.plan, kind: "plan"});

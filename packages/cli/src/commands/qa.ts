@@ -77,7 +77,7 @@ export async function runQaCommand(options: QaCommandOptions): Promise<CliEnvelo
       const show = status.rootTaskId === null ? undefined : await showQa(store, status.rootTaskId, version);
       const why = show === undefined ? "" : [
         show.explain.planChanged === null ? null : `\nPlan vs current: ${show.explain.planChanged.length === 0 ? "current" : `changed ${show.explain.planChanged.join(", ")}`}`,
-        show.explain.sealChanged === null ? null : `\nSeal vs current: ${show.explain.sealChanged.length === 0 ? "current" : `changed ${show.explain.sealChanged.join(", ")}`}`,
+        show.explain.sealChanged === null ? null : `\nSeal vs current: ${show.explain.sealChanged.length === 0 ? (show.stale ? "evidence stale" : "current") : `changed ${show.explain.sealChanged.join(", ")}`}`,
         show.plan === null ? null : `\nPlanner host: ${show.plan.host}${show.plan.fallbackReason === null ? "" : ` (${show.plan.fallbackReason})`}`,
         show.explain.lastFailure === null ? null : `\nLast failure: ${show.explain.lastFailure.source} ${show.explain.lastFailure.reason}` +
           (show.explain.lastFailure.diagnostics === null ? "" : `; diagnostics ${show.explain.lastFailure.diagnostics}`)].filter(l => l !== null).join("");

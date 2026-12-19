@@ -165,6 +165,61 @@ function fakeNative(script) {
 }
 
 export const proofChecks = {
+  'qa-reuse-status': () => fixture(async f => {
+    const {qaCurrentVersion, qaStatus} = await load('runtime/src/qa/status.js');
+    const {qaReviewData, qaReviewArtifact} = await load('runtime/src/qa/gate.js');
+    const {showQa} = await load('runtime/src/qa/decisions.js');
+    await f.commit(2);
+    const imported = await f.importMaterial();
+    const task = {...f.record.task, qa: {schemaVersion: 1, required: true, late: false, enrolledAt: at,
+      enrollment: 'new', policyHash: 'a'.repeat(64)}};
+    const record = {...f.record, task}, current = {root: f.root, gitRunner: f.gitRunner, loadConfig: async () => config};
+    const version = await qaCurrentVersion([record], task.id, current);
+    const {generation, plan} = await f.prepare({task, cases: [answerCase, legacyCase], planVersion: version});
+    const result = await f.execute(generation, imported, {task, options: {version}});
+    const saved = await f.store.get(result.report), attempt = await f.store.get(saved.attempt);
+    const report = await f.store.put('report', {...saved, results: saved.results.map(({pendingAdjudications, ...r}) => r),
+      findings: saved.findings.map(x => ({...x, blocking: false}))});
+    const attestation = await f.store.put('attestation', {schemaVersion: 1, version, plan, report, executions: attempt.executions,
+      decisions: [], materialDigest: attempt.materialDigest, caseIds: [answerCase.id], session, generation, sealedAt: at});
+    await f.store.updateControl(task.id, (await control(f)).revision,
+      c => ({...c, revision: c.revision + 1, state: 'passed', report, attestation}));
+    assert.equal((await qaStatus(f.store, [record], task.id, current)).outcome, 'STALE');
+    assert.equal((await showQa(f.store, task.id, version)).stale, true);
+    assert.equal((await qaReviewData(f.store, record, version)).current, false);
+    await assert.rejects(qaReviewArtifact(f.store, record, version, f.root), {code: 'QA_PROOF_STALE'});
+    assert.equal((await qaStatus(f.store, [{...record, status: 'completed'}], task.id, current)).outcome, 'PASS');
+    const missing = {kind: 'report', digest: 'f'.repeat(64)};
+    const incomplete = await f.store.put('attestation', {...await f.store.get(attestation), report: missing});
+    await f.store.updateControl(task.id, (await control(f)).revision,
+      c => ({...c, revision: c.revision + 1, report: missing, attestation: incomplete}));
+    assert.equal((await qaStatus(f.store, [record], task.id, current)).outcome, 'STALE');
+    assert.equal((await showQa(f.store, task.id, version)).stale, true);
+  }),
+  'qa-reuse-materials': () => fixture(async f => {
+    const {currentQaAttestation, sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    await f.commit(2);
+    const imported = await f.importMaterial(), second = 'tests/qa-independent/second.test.mjs';
+    await writeFile(join(f.root, second), CASE_TEST.replace("mode === 'skip' ? 'UNKNOWN'", "phase === 'baseline' ? 'UNKNOWN'"));
+    f.git(['add', second]); f.git(['commit', '-qm', 'separate invariant material']);
+    const optional = {...legacyCase, bindings: [...nameCase.bindings,
+      {...legacyCase.bindings[0], materials: [{path: second, role: 'test'}]}]};
+    const {generation} = await f.prepare({cases: [answerCase, optional]});
+    const result = await f.execute(generation, imported);
+    const saved = await f.store.get(result.report), row = saved.results[1];
+    assert.equal(row.status, 'FAIL');
+    assert.equal(row.executions.length, 4);
+    assert.equal(saved.findings[0].blocking, false);
+    const version = f.version();
+    const {attestation} = await sealQaAttestation({store: f.store, version, tasks: [f.record.task], gitRunner: f.gitRunner});
+    assert.deepEqual(await currentQaAttestation(f.store, version), attestation);
+    const seal = await f.store.get(attestation);
+    const broken = await f.store.put('attestation', {...seal, executions: seal.executions.filter(e => e.digest !== row.executions[0].digest)});
+    await f.store.updateControl(f.record.task.id, (await control(f)).revision,
+      c => ({...c, revision: c.revision + 1, attestation: broken}));
+    assert.equal(await currentQaAttestation(f.store, version), null);
+  }),
+
   'qa-adjudication-pairs': () => fixture(async f => {
     assert.deepEqual(await proofChecks['qa-invariant-transitions'](), [['FAIL', 'FAIL']]);
     await f.commit(2, 'broken');

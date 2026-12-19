@@ -1,0 +1,11 @@
+{
+  "id": "qa-seal-readers",
+  "escape": "acfc9c0a1d3805c1107ecd906baea4e7f6c1a69d",
+  "label": "surface-unseen",
+  "trigger": {"paths": ["runtime/src/qa/proof.ts"], "tokens": ["currentQaAttestation("]},
+  "expand": {
+    "paths": ["runtime/src/qa/status.ts", "runtime/src/qa/decisions.ts", "runtime/src/qa/gate.ts", "runtime/src/parallel/receipt.ts", "packages/cli/src/commands/qa.ts"],
+    "queries": ["currentQaAttestation("]
+  },
+  "noExclude": false
+}
