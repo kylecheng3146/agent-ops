@@ -12,6 +12,7 @@ import type { StoredTaskRecord } from "../task/store.js";
 import { collectChangeSurface, resolveGitCommit, type GitRunner } from "../verify/change-surface.js";
 import type { FileEvidenceStore } from "../verify/evidence.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
+import { adjudicateQa } from "./adjudication.js";
 import { resumeQaAuthor, runQaAuthor, type QaAuthorResult } from "./author.js";
 import { FULL_QA_SCOPE, qaDeliveryTree, qaDeliveryVersion, type QaDeliveryScope } from "./gate.js";
 import { storeQaMaterials } from "./materials.js";
@@ -86,7 +87,7 @@ export interface QaDeliveryResult {
   /** Always false: QA materials are stored privately and never committed, so HEAD never moves. Kept for output compatibility. */
   readonly imported: boolean;
   readonly requestedEdits: QaAuthorResponse["requestedEdits"];
-  /** Planner and author sessions this call started; reuse spends none. */
+  /** Planner, author and adjudicator sessions this call started; reuse spends none. */
   readonly sessions: number;
   readonly usage: QaUsage;
 }
@@ -222,10 +223,21 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     author = {session: authored.session, generation: authored.control.generation, startedAt, usage: authored.usage, materials: material.materials,
       materialDigest: material.materialDigest, lineage: material.lineage, observations: authored.response.observations, questions: authored.response.questions};
   }
-  const executed = await executeQaAttempt({store, root: options.root, version: current, baselineCommit, config: options.config,
+  const executed = await executeQaAttempt({store, adjudicate: true, root: options.root, version: current, baselineCommit, config: options.config,
     trusted: options.trusted, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
     author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
   const pins = executed.pins;
+  if (executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
+    const decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, control.adjudication);
+    if ("blocker" in decision) return await result("blocked", [...executed.blockers, decision.blocker], pins);
+    if (!decision.reused) {
+      usage = sessions ? qaUsageSum(usage, decision.assessment.usage) : decision.assessment.usage;
+      sessions++;
+    }
+    const reasons = decision.assessment.judgments.map(j =>
+      `adjudication ${j.caseId}/${j.runnerId}/${j.checkId} ${j.disposition} (${j.location}): ${j.reason}`);
+    return await result("blocked", [...executed.blockers, ...reasons], pins);
+  }
   if (executed.state !== "testing") return await result(executed.state, executed.blockers, pins);
   try {
     await sealQaAttestation({store, version: current, tasks, gitRunner: options.gitRunner, now});

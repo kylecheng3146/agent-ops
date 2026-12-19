@@ -170,7 +170,71 @@ async function reviewed(f, task, fingerprint, head) {
     primaryReportDigest: reviewReportDigest(report), adversarialReportDigest: reviewReportDigest(second), reportArtifact, createdAt: at});
 }
 
+async function pairedDelivery(f) {
+  const root = await enrolledRoot(f);
+  const plan = planFor(root.id, 'behavior', 'answer-two');
+  plan.cases[0].mode = 'invariant';
+  delete plan.cases[0].bindings[0].redCheckIds;
+  const events = [];
+  const opts = {config: {...config, reviewRoles: [{role: 'independent-review', targets: ['claude']}]},
+    onSession: event => events.push(event)};
+  f.planner.answer = plan;
+  await f.orchestrate(root.id, {...opts, planOnly: true});
+  await f.commit(3);
+  const judgment = {caseId: 'case-answer-two', runnerId: 'qa-runner', checkId: 'answer-two',
+    disposition: 'product-repair', reason: 'Both answers differ from two.', location: 'feature.mjs:1'};
+  f.planner.answer = {judgments: [judgment]};
+  return {root, events, judgment, run: patch => f.orchestrate(root.id, {...opts, ...patch})};
+}
+
 export const deliveryChecks = {
+  'qa-auto-adjudication': () => fixture(async f => {
+    const {root, events, judgment, run} = await pairedDelivery(f);
+    const result = await run();
+    assert.equal(f.planner.calls, 2, 'Planner plus one independent adjudicator');
+    assert.equal(result.state, 'blocked');
+    assert.equal(result.attestation, null);
+    const {showQa} = await load('runtime/src/qa/decisions.js');
+    const {qaDeliveryError} = await load('runtime/src/qa/delivery.js');
+    const shown = await showQa(f.store, root.id);
+    assert.deepEqual(shown.adjudication.judgments, [judgment]);
+    const report = await f.store.get(result.report), plan = await f.store.get(result.plan);
+    const author = (await f.store.get(report.attempt)).session;
+    const {session, pairs} = shown.adjudication;
+    assert.equal(session.writable, false);
+    assert.equal(new Set([session.sessionId, session.implementationSessionId, author.sessionId, plan.session.sessionId]).size, 4);
+    for (const phase of ['baseline', 'candidate'])
+      assert.equal(pairs[0][phase], report.results[0].pendingAdjudications[0][phase].digest);
+    const error = qaDeliveryError(result);
+    for (const value of [judgment.checkId, judgment.disposition, judgment.reason, judgment.location]) assert.ok(error.message.includes(value));
+    assert.doesNotMatch(error.message, /pin-finding/u);
+    assert.equal(events.filter(e => e.role === 'adjudicator' && e.outcome === 'succeeded').length, 1);
+    assert.equal(f.planner.calls, 2);
+  }),
+  'qa-adjudication-reuse': () => fixture(async f => {
+    const {root, run} = await pairedDelivery(f);
+    const first = await run();
+    const saved = (await f.store.readControl(root.id)).adjudication;
+    assert.ok(saved);
+    const second = await run({spend: false});
+    assert.equal(second.sessions, 0);
+    assert.equal(f.planner.calls, 2);
+    assert.deepEqual((await f.store.readControl(root.id)).adjudication, saved);
+    assert.equal(first.attestation, null);
+    assert.equal(second.attestation, null);
+    await f.commit(4);
+    await run({explicit: true});
+    assert.equal(f.planner.calls, 3, 'A new candidate needs a new adjudication');
+    assert.notEqual((await f.store.readControl(root.id)).adjudication.basis, saved.basis);
+    const denied = await run({explicit: true, config});
+    assert.equal(f.planner.calls, 3);
+    assert.equal(denied.state, 'blocked');
+    assert.equal((await f.store.readControl(root.id)).adjudication, undefined);
+    await f.commit(5);
+    f.planner.answer.judgments[0].waiver = true;
+    await assert.rejects(run({explicit: true}), {code: 'QA_ADJUDICATION_INVALID'});
+    assert.equal((await f.store.readControl(root.id)).adjudication, undefined);
+  }),
   'qa-automatic-orchestration': () => fixture(async f => {
     const {qaDeliveryError, stopLiveQaWriter} = await need('runtime/src/qa/delivery.js', 'runQaDelivery', 'qaDeliveryError', 'stopLiveQaWriter');
     const {checkQaDeliveryEvidence} = await need('runtime/src/qa/gate.js', 'checkQaDeliveryEvidence');

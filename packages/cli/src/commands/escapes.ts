@@ -30,7 +30,7 @@ interface UsageSummary {
 
 const tokenFields = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens"] as const;
 interface Dimensions {
-  role: "planner" | "author" | "advisory" | "review" | "learning";
+  role: "planner" | "author" | "adjudicator" | "advisory" | "review" | "learning";
   provider: string;
   outcome: string;
   model: string;
@@ -66,7 +66,7 @@ export interface EscapesReport {
   readonly qaHistory: Awaited<ReturnType<typeof buildQaHistory>>;
   readonly usageDetails: readonly UsageDetail[];
   readonly archivedUsage: Record<"review" | "learning", UsageSummary>;
-  readonly usage: Record<"planner" | "author" | "advisory", UsageSummary>;
+  readonly usage: Record<"planner" | "author" | "advisory", UsageSummary> & {adjudicator?: UsageSummary};
   readonly misses: Section;
   readonly catches: Section;
   readonly origins: Section;
@@ -348,12 +348,12 @@ async function projectUsage(common: string, taskIds: ReadonlySet<string>, events
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") warnings.push("QA controls unreadable; usage coverage may be incomplete.");
   }
-  const usage = {planner: emptyUsage(), author: emptyUsage(), advisory: emptyUsage()};
+  const usage: EscapesReport["usage"] = {planner: emptyUsage(), author: emptyUsage(), advisory: emptyUsage()};
   for (const {event} of events) {
     if ((event.type !== "qa-session" && event.type !== "criteria-review") || !ids.has(event.taskId)) continue;
     const role = event.type === "qa-session" ? event.role : "advisory";
     const metrics = event.usage === "unknown" ? undefined : event.usage;
-    recordUsage(usage[role], details, {role, model: "unknown", effort: "unknown",
+    recordUsage(usage[role] ??= emptyUsage(), details, {role, model: "unknown", effort: "unknown",
       provider: event.type === "qa-session" ? event.host : "unknown",
       outcome: event.type === "qa-session" ? event.outcome : label(event.status, ["RUNNING", "COMPLETED", "NOT_RUN", "CANCELLED"])},
       event.durationMs, metrics, metrics?.costUsd);

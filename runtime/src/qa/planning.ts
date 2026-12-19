@@ -104,7 +104,7 @@ export interface QaPlanningResult {
   readonly usage: QaUsage;
 }
 
-function redacted(value: unknown): unknown {
+export function redacted(value: unknown): unknown {
   if (typeof value === "string") return redactSecrets(value);
   if (Array.isArray(value)) return value.map(redacted);
   if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redacted(v)]));
@@ -197,7 +197,7 @@ async function provisioned(environment: QaEnvironment[], options: QaPlanningOpti
     return e;
   }));
 }
-function usageOf(target: ReviewTargetId, stdout: string, stderr: string): QaUsage {
+export function usageOf(target: ReviewTargetId, stdout: string, stderr: string): QaUsage {
   const u = extractUsage(target, stdout, stderr);
   return {inputTokens: u?.inputTokens ?? null, outputTokens: u?.outputTokens ?? null, totalTokens: u?.totalTokens ?? null, costUsd: u?.costUsd ?? null};
 }

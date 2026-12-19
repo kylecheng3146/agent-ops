@@ -2,6 +2,7 @@ import { acceptanceError, acceptanceSourcePath, commitIdentity, materialPath } f
 import { AgentOpsError } from "../fs/paths.js";
 import { SCENARIO_DIMENSIONS } from "../surface/schema.js";
 import { makeAcceptanceCheck, makeAcceptanceRun, type AcceptanceRun } from "../verify/acceptance-protocol.js";
+import { QA_DISPOSITIONS, type QaAdjudication } from "./types.js";
 import type { QaArtifactKind, QaArtifacts, QaAuthorResponse, QaConfig, QaControl, QaPolicyBinding, QaReference, QaVersion } from "./types.js";
 
 type RecordValue = Record<string, unknown>;
@@ -186,9 +187,23 @@ export function parseQaAuthorResponse(v: unknown): QaAuthorResponse {
     throw new AgentOpsError("QA_RESPONSE_INVALID", "QA author response has an unsupported schema or invalid bounded data.");
   return structuredClone(v) as unknown as QaAuthorResponse;
 }
+export function validJudgments(v: unknown): v is QaAdjudication["judgments"] {
+  return list(v, j => shape(j, ["caseId", "runnerId", "checkId", "disposition", "reason", "location"]) &&
+    qaId(j.caseId) && qaId(j.runnerId) && text(j.checkId) && oneOf(j.disposition, QA_DISPOSITIONS) &&
+    text(j.reason, 1024) && text(j.location, 512) && !/[\x00-\x1f\x7f]/u.test(j.reason + j.location), 1);
+}
+function adjudication(v: unknown): boolean {
+  if (!shape(v, ["basis", "pairs", "session", "usage", "judgments"]) || !hash(v.basis) || !session(v.session) ||
+      (v.session as RecordValue).writable !== false || !usage(v.usage) || !validJudgments(v.judgments) ||
+      !list(v.pairs, p => shape(p, ["caseId", "runnerId", "checkId", "baseline", "candidate"]) &&
+        hash(p.baseline) && hash(p.candidate) && p.baseline !== p.candidate, 1)) return false;
+  const pairs = v.pairs as QaAdjudication["pairs"];
+  return pairs.length === v.judgments.length && v.judgments.every((j, i) =>
+    j.caseId === pairs[i]!.caseId && j.runnerId === pairs[i]!.runnerId && j.checkId === pairs[i]!.checkId);
+}
 export function parseQaControl(v: unknown): QaControl {
   if (!shape(v, ["schemaVersion", "taskId", "revision", "generation", "state", "continuation", "owner", "plan", "attempt", "report", "attestation", "progress", "updatedAt"],
-      ["decisions", "native"]) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
+      ["decisions", "native", "adjudication"]) || (v.adjudication !== undefined && !adjudication(v.adjudication)) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
       (v.native !== undefined && !(shape(v.native, ["session", "nativeSessionId", "checkout", "reason", "resetAt", "observedAt"]) && session(v.native.session) &&
         (v.native.session as RecordValue).writable === true && text(v.native.nativeSessionId, 256) && text(v.native.checkout) &&
         oneOf(v.native.reason, ["provider-limit", "denied"]) && (v.native.resetAt === null || date(v.native.resetAt)) && date(v.native.observedAt))) ||

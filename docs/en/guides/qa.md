@@ -173,9 +173,22 @@ even for an optional case. A separate regression still blocks delivery.
 Older reports remain readable. At sealing, QA checks the record against
 the original executions. Missing evidence, a human answer or dropping the
 case during replanning cannot waive the failure. A previous seal covering
-a paired failure cannot be reused. This record tracks an open issue.
-There is no command yet to resolve it through independent adjudication.
-A candidate pass alone leaves a failing baseline unresolved.
+a paired failure cannot be reused.
+
+For pending pairs, `qa run` and `verify` automatically request one independent
+adjudication in a fresh read-only session on an authorized
+`independent-review` host other than the implementer's. This may incur a
+model charge. The reviewer inspects an isolated candidate checkout with
+the test materials. `qa show` displays the recorded classification, reason
+and location for each check without calling a model. An unchanged plan,
+candidate, material set, execution pair and reviewer authorization allow
+reuse. A zero-spend run never starts an adjudicator.
+
+The assessment distinguishes product repairs, test corrections, existing
+defects, human decisions and insufficient evidence. It cannot close a
+finding, waive a regression or seal the delivery. A pin alone cannot clear
+a paired failure. Missing authorization or an invalid answer leaves QA
+blocked. Technical corrections still need independent mechanical evidence.
 
 A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass

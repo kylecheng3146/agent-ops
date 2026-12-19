@@ -185,6 +185,8 @@ function answered(found: readonly {decision: QaDecision}[], plan: QaReference, v
 }
 
 export interface QaAttemptOptions {
+  /** Delivery finishes the current round's independent assessment before stopping further rounds. */
+  readonly adjudicate?: boolean;
   readonly store: FileQaStore;
   /** The delivery checkout: a clean committed final candidate; stored materials are placed in it only while executing. */
   readonly root: string;
@@ -339,10 +341,11 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const progress = semantic === null ? null : {semanticHash: semantic,
     consecutive: control.progress?.semanticHash === semantic ? control.progress.consecutive + 1 : 1, at: now()};
   const noProgress = progress !== null && progress.consecutive >= 2;
-  const state: QaState = noProgress ? "blocked" : blocking.length > 0 ? "awaiting-repair"
+  const assessing = options.adjudicate && results.some(r => r.pendingAdjudications);
+  const state: QaState = noProgress || assessing ? "blocked" : blocking.length > 0 ? "awaiting-repair"
     : unmet.length + environment.length > 0 ? "blocked" : open.length > 0 ? "awaiting-input" : "testing";
   await store.updateControl(taskId, control.revision, current => ({...current!, revision: current!.revision + 1, state, attempt, report: reportRef,
-    progress, continuation: !noProgress, updatedAt: now()})).catch(error => {
+    progress, continuation: !noProgress || !!assessing, updatedAt: now()})).catch(error => {
     if (error instanceof AgentOpsError && error.code === "QA_CONTROL_CHANGED")
       throw new AgentOpsError("QA_STALE_WRITER", "QA control moved (stop, takeover or another result); this result is rejected.", {cause: error});
     throw error;

@@ -96,6 +96,7 @@ export interface QaShow {
   readonly plan: {readonly digest: string; readonly timing: QaPlan["timing"]; readonly scope: QaPlan["scope"]; readonly cases: number;
     readonly host: string; readonly fallbackReason: string | null} | null;
   readonly results: Readonly<Record<"PASS" | "FAIL" | "UNKNOWN", number>>;
+  readonly adjudication?: QaControl["adjudication"];
   readonly findings: readonly {readonly id: string; readonly caseId: string; readonly blocking: boolean}[];
   readonly questions: readonly {readonly id: string; readonly prompt: string; readonly required: boolean; readonly answered: boolean}[];
   readonly native: {readonly reason: string; readonly resetAt: string | null} | null;
@@ -159,6 +160,7 @@ export async function showQa(store: FileQaStore, taskId: string, version?: QaVer
     writer: control.owner === null ? null : {host: control.owner.session.host, sessionId: control.owner.session.sessionId, processId: control.owner.processId},
     plan: plan === null ? null : {digest: control.plan!.digest, timing: plan.timing, scope: plan.scope, cases: plan.cases.length,
       host: plan.session.host, fallbackReason: plan.session.fallbackReason},
+    ...(control.adjudication && {adjudication: control.adjudication}),
     results, findings: (report?.findings ?? []).map(f => ({id: f.id, caseId: f.caseId, blocking: f.blocking})),
     questions: [...(plan?.questions ?? []), ...(report?.questions ?? [])].map(q => ({id: q.id, prompt: q.prompt, required: q.required,
       answered: decisions.some(d => d.questionId === q.id && d.plan.digest === control.plan?.digest)})),

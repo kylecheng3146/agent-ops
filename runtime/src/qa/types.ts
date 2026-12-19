@@ -221,7 +221,24 @@ export interface QaNativeSession {
   readonly resetAt: string | null;
   readonly observedAt: string;
 }
+export const QA_DISPOSITIONS = ["product-repair", "test-correction", "human-decision", "existing-defect", "insufficient-evidence"] as const;
+export interface QaAdjudication {
+  readonly basis: string;
+  readonly pairs: readonly {readonly caseId: string; readonly runnerId: string; readonly checkId: string;
+    readonly baseline: string; readonly candidate: string}[];
+  readonly session: QaSession;
+  readonly usage: QaUsage;
+  readonly judgments: readonly {
+    readonly caseId: string;
+    readonly runnerId: string;
+    readonly checkId: string;
+    readonly disposition: typeof QA_DISPOSITIONS[number];
+    readonly reason: string;
+    readonly location: string;
+  }[];
+}
 export interface QaControl {
+  readonly adjudication?: QaAdjudication;
   readonly schemaVersion: 1;
   readonly taskId: string;
   readonly revision: number;

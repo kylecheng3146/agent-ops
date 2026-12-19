@@ -84,7 +84,9 @@ export async function runQaCommand(options: QaCommandOptions): Promise<CliEnvelo
       return okEnvelope("QA_SHOWN", data(show === undefined ? {} : {show}, renderQaStatus(status, taskId) + (show === undefined ? "" :
         `\nResults: PASS ${show.results.PASS}, FAIL ${show.results.FAIL}, UNKNOWN ${show.results.UNKNOWN}` +
         `\nUsage (host-reported only): input ${show.usage.inputTokens}, output ${show.usage.outputTokens}, total ${show.usage.totalTokens}, cost ${show.usage.costUsd}` +
-        why + show.questions.filter(q => !q.answered).map(q => `\n? ${q.id}${q.required ? " (required)" : ""}: ${q.prompt}`).join(""))));
+        why + (show.adjudication?.judgments ?? []).map(j =>
+          `\nAdjudication (recorded): ${j.caseId}/${j.runnerId}/${j.checkId} ${j.disposition} (${j.location}): ${j.reason}`).join("") +
+        show.questions.filter(q => !q.answered).map(q => `\n? ${q.id}${q.required ? " (required)" : ""}: ${q.prompt}`).join(""))));
     }
     const runId = await owningRun(commonDir, [taskId, deliveryId]);
     if (action === "respond") {

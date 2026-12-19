@@ -65,7 +65,7 @@ export function selectQaHost(request: {readonly implementationHost: ReviewTarget
 /** What one planner or author session reports to the local events log; never proof. */
 export interface QaSessionReport {
   readonly taskId: string;
-  readonly role: "planner" | "author";
+  readonly role: "planner" | "author" | "adjudicator";
   readonly host: ReviewTargetId;
   readonly durationMs: number;
   readonly usage: QaUsage;
@@ -116,6 +116,7 @@ export interface QaClaim {
   readonly session: QaSession;
   readonly state: Extract<QaState, "planning" | "testing">;
   readonly plannerKey?: string;
+  readonly expectedRevision?: number;
   /** A user-initiated command may restart after Stop; automatic continuation may not. */
   readonly explicit?: boolean;
   readonly now: string;
@@ -124,6 +125,8 @@ export interface QaClaim {
 /** A new generation exists only after the previous owner's death is confirmed and saved. */
 export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promise<QaControl> {
   let current = await store.readControl(claim.taskId);
+  if (claim.expectedRevision !== undefined && claim.expectedRevision !== current?.revision)
+    throw new AgentOpsError("QA_STALE_WRITER", "QA changed before the independent session could start.");
   if (current !== null && current.owner !== null) {
     const status = await qaOwnerStatus(current.owner, claim.probe);
     if (status === "live") throw new AgentOpsError("QA_WRITER_LIVE", "A QA session for this task is still running; stop it before another takes over.");
@@ -169,7 +172,7 @@ export async function registerQaProcess(store: FileQaStore, held: QaControl, pid
 }
 /** Releases only the exact generation and owner that claimed it; anything else is a stale result. */
 export async function releaseQaControl(store: FileQaStore, held: QaControl,
-  patch: Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native">>, now: string,
+  patch: Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native" | "adjudication">>, now: string,
   planner?: {key: string; outcome: "success" | {resetAt: string | null}}): Promise<QaControl> {
   let cacheError: unknown;
   const released = await store.updateControl(held.taskId, held.revision, async current => {

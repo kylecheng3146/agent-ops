@@ -86,7 +86,7 @@ export interface CriteriaReviewLogEvent {
 
 /** One independent QA planner or author session: what it cost, how it ended and what caused it. */
 export interface QaSessionLogEvent {
-  type: "qa-session"; taskId: string; role: "planner" | "author"; host: "agy" | "claude" | "codex"; durationMs: number;
+  type: "qa-session"; taskId: string; role: "planner" | "author" | "adjudicator"; host: "agy" | "claude" | "codex"; durationMs: number;
   usage: Readonly<Record<string, number>> | "unknown"; outcome: "succeeded" | "provider-limit" | "denied" | "cancelled" | "failed";
   trigger: readonly string[];
 }
@@ -177,7 +177,7 @@ function sanitizeEvent(value: unknown): LocalLogEvent {
   }
   if (value.type === "qa-session") {
     if (!hasExactKeys(value, ["type", "taskId", "role", "host", "durationMs", "usage", "outcome", "trigger"]) ||
-      typeof value.taskId !== "string" || !ID_PATTERN.test(value.taskId) || !["planner", "author"].includes(String(value.role)) ||
+      typeof value.taskId !== "string" || !ID_PATTERN.test(value.taskId) || !["planner", "author", "adjudicator"].includes(String(value.role)) ||
       !["agy", "claude", "codex"].includes(String(value.host)) || !Number.isSafeInteger(value.durationMs) || (value.durationMs as number) < 0 ||
       !["succeeded", "provider-limit", "denied", "cancelled", "failed"].includes(String(value.outcome)) ||
       !Array.isArray(value.trigger) || value.trigger.length === 0 || value.trigger.length > 16 ||
