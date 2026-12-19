@@ -560,6 +560,50 @@ export const proofChecks = {
     const sealed = await sealQaAttestation({store: f.store, version: f.version(task), tasks: [task], gitRunner: f.gitRunner});
     assert.equal((await f.store.get(sealed.attestation)).version.candidateCommit, fixed);
   }),
+  'qa-replay-scenario': () => fixture(async f => {
+    await f.commit(3);
+    const imported = await f.importMaterial();
+    const run = async c => f.execute((await f.prepare({cases: [c]})).generation, imported);
+    const red = await run(answerCase);
+    const original = (await f.store.get(red.report)).findings[0];
+    await f.commit(2);
+    for (const patch of [{preconditions: []}, {actions: ['Inspect a component']}, {expected: 'Any number'}]) {
+      const attempt = await run({...answerCase, ...patch});
+      const report = await f.store.get(attempt.report);
+      assert.equal(report.results[0].status, 'PASS');
+      assert.deepEqual(report.findings, [original]);
+      assert.deepEqual(attempt.pins, [`qa:${red.report.digest}:0`]);
+    }
+    const {qaReplayCases} = await load('runtime/src/qa/finding-replay.js');
+    assert.deepEqual(await qaReplayCases(f.store, await control(f), f.version()), [answerCase]);
+    assert.deepEqual(await qaReplayCases(f.store, await control(f), {...f.version(), goalHash: 'a'.repeat(64)}), []);
+    assert.equal((await run({...answerCase, id: 'renamed'})).state, 'testing');
+    await f.commit(3);
+    const actions = Array.from({length: 40}, (_, i) => i + 'x'.repeat(900));
+    await run({...answerCase, actions});
+    assert.deepEqual(await qaReplayCases(f.store, await control(f), f.version()), [answerCase], 'Skip oversized cases whole');
+    await f.commit(2);
+    assert.equal((await run(answerCase)).state, 'awaiting-repair', 'Omission from planner context cannot waive an obligation');
+  }),
+  'qa-replay-surface': () => fixture(async f => {
+    const {sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    const seal = () => sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner});
+    await f.commit(3);
+    const imported = await f.importMaterial();
+    const run = async surfaceIds => f.execute((await f.prepare({cases: [{...answerCase, surfaceIds}]})).generation, imported);
+    const red = await run(['page', 'component']);
+    await f.commit(2);
+    const narrowed = await run(['component']);
+    const report = await f.store.get(narrowed.report);
+    assert.equal(report.results[0].status, 'PASS');
+    assert.deepEqual(narrowed.pins, [`qa:${red.report.digest}:0`]);
+    const omitted = await f.store.put('report', {...report, findings: []});
+    await f.store.updateControl(f.record.task.id, (await control(f)).revision,
+      c => ({...c, revision: c.revision + 1, state: 'testing', report: omitted}));
+    await assert.rejects(seal(), {code: 'QA_BLOCKING_FINDING'});
+    assert.equal((await run(['component', 'page'])).state, 'testing');
+    assert.equal((await seal()).reused, false);
+  }),
   'qa-replan-evidence': () => fixture(async f => {
     await f.commit(3);
     const imported = await f.importMaterial();

@@ -233,6 +233,9 @@ window; the private records stay.
   that binding changes the proof. Keep extra checks in separate cases.
   Same-ID, renamed or split cases must replay the full original bindings,
   preserve required status and together cover every original criterion.
+  Each replay must retain all original surface IDs and the exact preconditions,
+  ordered actions and expected result. Even a wording change needs separate
+  evidence. The planner receives a bounded selection of original cases.
   Omissions, partial coverage and missing evidence keep the finding open.
   Before each new seal QA rechecks failures since the previous seal against
   the candidate being sealed. An intermediate unsealed PASS cannot carry over.

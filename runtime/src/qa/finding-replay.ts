@@ -40,6 +40,7 @@ interface Origin {
 // Execution digests include the actual support files, even when the original plan did not list them.
 function identity(c: QaCase, version: QaVersion, runs: readonly QaExecution[]): string {
   return canonicalJson({config: version.configHash, mode: c.mode,
+    preconditions: c.preconditions, actions: c.actions, expected: c.expected,
     bindings: c.bindings.map(b => canonicalJson([b.runnerId, [...b.checkIds].sort(), [...b.redCheckIds ?? []].sort(),
       b.materials])).sort(),
     materials: runs.filter(e => e.run.phase === "candidate").map(e => canonicalJson([e.runnerId, e.materialDigest])).sort()});
@@ -59,12 +60,12 @@ async function reportsSinceSeal(store: FileQaStore, control: QaControl): Promise
 }
 
 function obligation(c: QaCase, key: string): string {
-  return canonicalJson([c.id, [...c.criterionIds].sort(), c.required, key]);
+  return canonicalJson([c.id, [...c.criterionIds].sort(), [...c.surfaceIds].sort(), c.required, key]);
 }
 
-/** A carried copy is never the source of a pin. Group repeated failures but remember every failed commit. */
-async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
-  const result = new Map<string, Origin>(), seen = new Set<string>();
+/** A carried copy is never the source of a pin or a replay scenario. */
+async function* failureReports(store: FileQaStore, control: QaControl) {
+  const seen = new Set<string>();
   for (const digest of await reportsSinceSeal(store, control)) {
     const report = await store.get({kind: "report", digest});
     const fresh = report.findings.map((finding, index) => ({finding, index})).filter(({finding}) => {
@@ -75,7 +76,35 @@ async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
     });
     if (!fresh.length) continue;
     const attempt = await store.get({...report.attempt, kind: "attempt"});
-    const plan = withStoredSupport(await store.get({...attempt.plan, kind: "plan"}), attempt.lineage?.stored ? attempt.materials : []);
+    const original = await store.get({...attempt.plan, kind: "plan"});
+    yield {digest, report, fresh, attempt, original};
+  }
+}
+
+/** Bounded planner context only. Never truncate an operation or use this list to decide closure. */
+export async function qaReplayCases(store: FileQaStore, control: QaControl, version: QaVersion): Promise<QaCase[]> {
+  const cases = new Map<string, QaCase>();
+  let remaining = 32 * 1024 - 2;
+  for await (const {original, fresh} of failureReports(store, control)) {
+    if (original.version.taskId !== version.taskId || original.version.goalHash !== version.goalHash) continue;
+    for (const {finding} of fresh) {
+      const c = original.cases.find(item => item.id === finding.caseId);
+      if (!c) continue;
+      const key = canonicalJson(c);
+      const size = Buffer.byteLength(key) + (cases.size ? 1 : 0);
+      if (cases.has(key) || size > remaining) continue;
+      cases.set(key, c);
+      remaining -= size;
+    }
+  }
+  return [...cases.values()];
+}
+
+/** Group repeated failures but remember every failed commit. */
+async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
+  const result = new Map<string, Origin>();
+  for await (const {digest, report, fresh, attempt, original} of failureReports(store, control)) {
+    const plan = withStoredSupport(original, attempt.lineage?.stored ? attempt.materials : []);
     const intact = attempt.lineage !== undefined && report.version.taskId === control.taskId &&
       qaVersionMatches(attempt.version, report.version) && (!attempt.lineage.stored ||
         (await Promise.all(attempt.materials.map(async m => (await store.readMaterial(m.digest)) !== null))).every(Boolean));
@@ -85,6 +114,7 @@ async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
       const observed = report.results.find(r => r.caseId === finding.caseId && r.status === "FAIL");
       const runs = await Promise.all(finding.executions.map(ref => store.get({...ref, kind: "execution"})));
       const valid = intact && c && observed && finding.reproducible &&
+        c.surfaceIds.every(id => finding.surfaceIds.includes(id)) && c.criterionIds.every(id => finding.criterionIds.includes(id)) &&
         finding.executions.every(ref => observed.executions.some(e => e.digest === ref.digest) && attempt.executions.some(e => e.digest === ref.digest)) &&
         runs.every(e => e.caseId === c.id && e.run.phase === "candidate" && qaVersionMatches(e.version, report.version)) &&
         runs.some(e => c.bindings.some(b => b.runnerId === e.runnerId && aggregateAcceptanceRun(e.run, b.checkIds).status === "FAIL"));
@@ -107,7 +137,8 @@ export async function replayFindings(input: Replay, fresh: readonly QaFinding[] 
   for (const [key, origin] of pending) {
     if (!origin.identity || origin.commits.has(version.candidateCommit)) continue;
     const covered = new Set(cases.filter(c => passed.has(c.id) && (!origin.required || c.required) &&
-      signatures.get(c.id) === origin.identity).flatMap(c => c.criterionIds));
+      signatures.get(c.id) === origin.identity && origin.finding.surfaceIds.every(id => c.surfaceIds.includes(id)))
+      .flatMap(c => c.criterionIds));
     if (origin.finding.criterionIds.length && origin.finding.criterionIds.every(id => covered.has(id))) pending.delete(key);
   }
   const pins = new Map<string, string>(), findings: QaFinding[] = [], ids = new Set<string>();

@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "taskId": "task-ee9eac59-13f9-4470-9038-0baed75e10ee",
+  "escapeOf": "fa9bf7c34600f99594acbb7c9d36548d68c2d05d",
+  "link": {
+    "state": "gated",
+    "receipt": "dd92b3d6326b2f8ef2b9e040c1629eb8f1af464f114fd941421988ff9c5fab8d-fa9bf7c34600f99594acbb7c9d36548d68c2d05d",
+    "matchedBy": "range"
+  },
+  "agentLabel": "scenario",
+  "label": "surface-excluded",
+  "missedPaths": [
+    "docs/en/guides/qa.md",
+    "docs/zh-TW/guides/qa.md",
+    "runtime/src/qa/finding-replay.ts",
+    "runtime/src/qa/planning.ts"
+  ],
+  "facts": [
+    {
+      "path": "docs/en/guides/qa.md",
+      "surface": "included"
+    },
+    {
+      "path": "docs/zh-TW/guides/qa.md",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/finding-replay.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/planning.ts",
+      "surface": "excluded"
+    }
+  ],
+  "residualRisks": 8,
+  "proof": {
+    "status": "unproven",
+    "code": "ESCAPE_RULE_UNPROVEN",
+    "reason": "No .agent-ops-escapes/rules/<id>.json rule names escape fa9bf7c34600f99594acbb7c9d36548d68c2d05d."
+  },
+  "declaredAt": "2026-12-19T08:02:44.468Z"
+}
