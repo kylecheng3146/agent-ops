@@ -1,0 +1,8 @@
+worktree: session-01a28add (agent-ops/session-01a28add)
+session: 01a28add-74ac-7e11-9f59-5e2c28e14191
+agent-ops task task-25cb6112-d989-4c3d-878b-cf6c0c8ebcd0: P2: Preserve regression repair guidance and stop fencing during adjudication
+criteria:
+- qa-mixed-repair: In runQaDelivery a paired invariant failure alongside a separate PASS to FAIL regression must still give QA_REPAIR_REQUIRED and repair guidance with the regression pin only. Preserve paired blockers and classifications, never suggest a pin alone resolves a pair. No seal.
+- qa-adjudication-stop: A repeated failure that reaches the no-progress threshold must persist continuation false even if adjudication fails before claiming control. Prove early failure, automatic retry refusal and preservation of stop/owner fencing. Preserve valid reuse and explicit reruns.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-7f4ad85b4874c6ac1bdffd544befb44f6080367d.json
+receipt-sha256: b58bbd7486d3e524ec2daa092fbc22e5e0589cac3ecab2df361173fa6dca7e05
