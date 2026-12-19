@@ -1,0 +1,8 @@
+worktree: session-01a28add (agent-ops/session-01a28add)
+session: 01a28add-74ac-7e11-9f59-5e2c28e14191
+agent-ops task task-af59034e-7b6c-4848-a501-a8ea79cab49e: P2: Align active QA status and reuse with the adjudication gate
+criteria:
+- qa-reuse-status: Active QA status, show, review and finish must not present or consume a legacy optional paired FAIL seal as current when delivery rejects it. Preserve historical reporting and valid PASS.
+- qa-reuse-materials: Legacy optional invariant FAIL checks reusing a runner for different binding materials retain independent execution pairs. Preserve reuse for valid nonregressions and reject ambiguous, missing or paired evidence.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-0cfbaf6e96177c97dcd21007224dc7ae66d86de6.json
+receipt-sha256: b099b780e9ffeb6b3c466289ab4e63bb850cc60f858ab145492ec0f4f9628ade
