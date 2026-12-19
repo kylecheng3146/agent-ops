@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "taskId": "task-25cb6112-d989-4c3d-878b-cf6c0c8ebcd0",
+  "escapeOf": "0ec8e404b2d088cf63c17b1046681d01c93d19f7",
+  "link": {
+    "state": "gated",
+    "receipt": "012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-0ec8e404b2d088cf63c17b1046681d01c93d19f7",
+    "matchedBy": "range"
+  },
+  "agentLabel": "flagged",
+  "label": "flagged",
+  "missedPaths": [
+    "docs/en/guides/qa.md",
+    "docs/zh-TW/guides/qa.md",
+    "runtime/src/qa/adjudication.ts",
+    "runtime/src/qa/delivery.ts",
+    "runtime/src/qa/finding-replay.ts",
+    "runtime/src/qa/proof.ts"
+  ],
+  "facts": [
+    {
+      "path": "docs/en/guides/qa.md",
+      "surface": "included"
+    },
+    {
+      "path": "docs/zh-TW/guides/qa.md",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/adjudication.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/delivery.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/finding-replay.ts",
+      "surface": "included"
+    },
+    {
+      "path": "runtime/src/qa/proof.ts",
+      "surface": "included"
+    }
+  ],
+  "residualRisks": 8,
+  "proof": {
+    "status": "lesson",
+    "reason": "flagged: no mechanical replay exists for this gate; recorded as an unproven lesson."
+  },
+  "declaredAt": "2026-12-19T03:57:25.214Z"
+}

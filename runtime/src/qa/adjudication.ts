@@ -29,18 +29,14 @@ const schema = {type: "object", additionalProperties: false, required: ["judgmen
 
 /** Classify only controller-observed pairs. Neither the answer nor its reuse can remove a finding. */
 export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, reportRef: QaReference,
-  baseline: string, previous?: QaAdjudication) {
+  baseline: string, revision: number, previous?: QaAdjudication) {
   const {store, rootTaskId: taskId, implementationHost, implementationSessionId} = options;
   const now = options.now ?? (() => new Date().toISOString());
   const control = await store.readControl(taskId);
-  if (!control?.report || control.report.digest !== reportRef.digest || control.owner || !control.plan || !control.continuation || control.state !== "blocked")
+  if (!control?.report || control.revision !== revision || control.report.digest !== reportRef.digest || control.owner || !control.plan ||
+      (control.state !== "blocked" && control.state !== "awaiting-repair"))
     throw new AgentOpsError("QA_STALE_WRITER", "QA changed before adjudication.");
-  const continuation = (control.progress?.consecutive ?? 0) < 2;
-  const defer = async (blocker: string) => {
-    if (!continuation) await store.updateControl(taskId, control.revision, saved => ({...saved!, revision: control.revision + 1,
-      continuation, updatedAt: now()}));
-    return {blocker};
-  };
+  const {state, continuation} = control;
   const report = await store.get({...reportRef, kind: "report"});
   const attempt = await store.get({...report.attempt, kind: "attempt"});
   const pairs = report.results.flatMap(row => (row.pendingAdjudications ?? []).flatMap(pair =>
@@ -50,7 +46,7 @@ export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, rep
   const available = role?.targets.filter(h => options.available.includes(h) &&
     implementationHost !== null && h !== implementationHost) ?? [];
   if (!options.trusted || !role || !available.length || !pairs.length)
-    return await defer("adjudication:no-authorized-reviewer");
+    return {blocker: "adjudication:no-authorized-reviewer"};
   const choice = selectQaHost({available, implementationHost, writable: false});
   const {host} = choice;
   const basis = sha256(canonicalJson({version: report.version, plan: control.plan, baseline, pairs, host, role,
@@ -61,10 +57,11 @@ export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, rep
   if (previous?.basis === basis && previous.session.host === host && !excluded.includes(previous.session.sessionId) &&
       canonicalJson(previous.pairs) === canonicalJson(pairs) && matches(previous.judgments)) {
     await store.updateControl(taskId, control.revision, saved => ({...saved!, revision: control.revision + 1,
-      state: "blocked", continuation, adjudication: previous, updatedAt: now()}));
+      state, continuation, adjudication: previous, updatedAt: now()}));
     return {assessment: previous, reused: true};
   }
-  if (options.spend === false) return await defer("qa:session-required");
+  if (options.spend === false) return {blocker: "qa:session-required"};
+  if (!continuation && !options.explicit) return {blocker: "adjudication:no-progress"};
   const session = qaSession(choice, {sessionId: randomUUID(), implementationHost, implementationSessionId, writable: false});
   const cases = plan.cases.filter(c => pairs.some(p => p.caseId === c.id));
   const data = {goal: plan.originalGoal, baseline, candidate: report.version.candidateCommit, pairs, cases};
@@ -78,7 +75,7 @@ export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, rep
   if (Buffer.byteLength(prompt) > 256 * 1024 || pairs.length > 512)
     throw new AgentOpsError("QA_ADJUDICATION_TOO_LARGE", "The adjudication evidence exceeds the session limit.");
   let held = await claimQaControl(store, {taskId, controllerId: options.controllerId, session, state: "testing",
-    expectedRevision: control.revision, now: now()});
+    expectedRevision: revision, explicit: options.explicit === true, now: now()});
   let directory: string | undefined, started: number | undefined;
   let usage: QaUsage = {inputTokens: null, outputTokens: null, totalTokens: null, costUsd: null};
   const log = async (outcome: ReturnType<typeof qaSessionOutcome>) => {
@@ -115,7 +112,7 @@ export async function adjudicateQa(options: QaDeliveryOptions, plan: QaPlan, rep
         await options.fingerprint() !== report.version.sourceFingerprint)
       throw new AgentOpsError("QA_CANDIDATE_MOVED", "Candidate changed during adjudication.");
     const assessment = {session, basis, pairs, judgments: answer.judgments, usage};
-    await releaseQaControl(store, held, {state: "blocked", continuation, adjudication: assessment}, now());
+    await releaseQaControl(store, held, {state, continuation, adjudication: assessment}, now());
     await log("succeeded");
     return {assessment, reused: false};
   } catch (error) {

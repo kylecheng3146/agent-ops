@@ -215,6 +215,7 @@ export interface QaAttemptOptions {
   readonly signal?: AbortSignal;
 }
 export interface QaAttemptResult {
+  readonly revision: number;
   readonly pins: readonly string[];
   readonly state: QaState;
   readonly attempt: QaReference;
@@ -320,8 +321,9 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
         ...c.bindings.map(b => `Run configured runner ${b.runnerId} for checks ${b.checkIds.join(", ")} at ${version.candidateCommit}.`)]),
       expected: bounded(c.expected), actual: bounded(verdict.notes.join(" ")), locations: [], executions: failing});
   }
-  const {findings, pins: originalPins} = await replayFindings({store, control, version, cases: plan.cases, executions,
-    passed: new Set(results.filter(r => r.status === "PASS").map(r => r.caseId))}, fresh);
+  const pairedCases = new Set(results.filter(r => r.pendingAdjudications).map(r => r.caseId));
+  const {findings, pairedOnly, pins: originalPins} = await replayFindings({store, control, version, cases: plan.cases, executions,
+    passed: new Set(results.filter(r => r.status === "PASS").map(r => r.caseId))}, fresh, pairedCases);
   const attempt = await store.put("attempt", {schemaVersion: 1, id: `attempt-${author.generation}`, version, generation: author.generation,
     plan: control.plan, session: author.session, startedAt: author.startedAt, finishedAt: now(), materials: [...author.materials],
     materialDigest: author.materialDigest, executions: unique([...refs.values()].flat().map(r => r.digest)).map(digest => ({kind: "execution" as const, digest})),
@@ -341,11 +343,11 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const progress = semantic === null ? null : {semanticHash: semantic,
     consecutive: control.progress?.semanticHash === semantic ? control.progress.consecutive + 1 : 1, at: now()};
   const noProgress = progress !== null && progress.consecutive >= 2;
-  const assessing = options.adjudicate && results.some(r => r.pendingAdjudications);
-  const state: QaState = noProgress || assessing ? "blocked" : blocking.length > 0 ? "awaiting-repair"
-    : unmet.length + environment.length > 0 ? "blocked" : open.length > 0 ? "awaiting-input" : "testing";
-  await store.updateControl(taskId, control.revision, current => ({...current!, revision: current!.revision + 1, state, attempt, report: reportRef,
-    progress, continuation: !noProgress || !!assessing, updatedAt: now()})).catch(error => {
+  const repairable = (f: QaFinding) => !options.adjudicate || !pairedOnly.has(f.id);
+  const state: QaState = noProgress ? "blocked" : blocking.some(repairable) ? "awaiting-repair"
+    : blocking.length + unmet.length + environment.length > 0 ? "blocked" : open.length > 0 ? "awaiting-input" : "testing";
+  const saved = await store.updateControl(taskId, control.revision, current => ({...current!, revision: current!.revision + 1, state, attempt, report: reportRef,
+    progress, continuation: !noProgress, updatedAt: now()})).catch(error => {
     if (error instanceof AgentOpsError && error.code === "QA_CONTROL_CHANGED")
       throw new AgentOpsError("QA_STALE_WRITER", "QA control moved (stop, takeover or another result); this result is rejected.", {cause: error});
     throw error;
@@ -354,8 +356,8 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const blockers = [...results.flatMap(r => r.pendingAdjudications ? [`pending-adjudication:${r.caseId}`] : []),
     ...(noProgress ? [`no-progress: the same semantic failure repeated for ${progress!.consecutive} consecutive rounds`] : []),
     ...blocking.map(f => `finding:${f.id}`), ...unmet.map(id => `unexecuted:${id}`), ...environment.map(name => `environment:${name}`), ...open.map(id => `question:${id}`)];
-  const pins = findings.flatMap((f, i) => f.blocking && f.reproducible ? [originalPins.get(f.id) ?? `qa:${reportRef.digest}:${i}`] : []);
-  return {state, attempt, report: reportRef, reused, blockers, pins, followupWarnings: followup.warnings};
+  const pins = findings.flatMap((f, i) => f.blocking && f.reproducible && repairable(f) ? [originalPins.get(f.id) ?? `qa:${reportRef.digest}:${i}`] : []);
+  return {revision: saved.revision, state, attempt, report: reportRef, reused, blockers, pins, followupWarnings: followup.warnings};
 }
 
 /** A sealed attestation is reused only while every version input is unchanged. */

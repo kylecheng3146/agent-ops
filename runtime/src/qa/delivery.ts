@@ -228,15 +228,15 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
   const pins = executed.pins;
   if (executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
-    const decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, control.adjudication);
-    if ("blocker" in decision) return await result("blocked", [...executed.blockers, decision.blocker], pins);
+    const decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication);
+    if (decision.blocker !== undefined) return await result(executed.state, [...executed.blockers, decision.blocker], pins);
     if (!decision.reused) {
       usage = sessions ? qaUsageSum(usage, decision.assessment.usage) : decision.assessment.usage;
       sessions++;
     }
     const reasons = decision.assessment.judgments.map(j =>
       `adjudication ${j.caseId}/${j.runnerId}/${j.checkId} ${j.disposition} (${j.location}): ${j.reason}`);
-    return await result("blocked", [...executed.blockers, ...reasons], pins);
+    return await result(executed.state, [...executed.blockers, ...reasons], pins);
   }
   if (executed.state !== "testing") return await result(executed.state, executed.blockers, pins);
   try {
@@ -266,7 +266,8 @@ export function qaDeliveryError(result: QaDeliveryResult): AgentOpsError {
   const next = result.state === "awaiting-repair"
     ? ` Repair the product (QA writes no product code), pin each with agent-ops task pin-finding ${result.taskId} <pin> --expected-contract <hash> --criterion-file <json>, commit, then run QA again; pins: ${result.pins.join(", ") || "none"}.`
     : result.state === "awaiting-input" ? " Relay the QA question to a human; only their genuine answer may be recorded, never an agent's." : "";
-  return new AgentOpsError(code, `Independent QA for ${result.taskId} is ${result.state}: ${result.blockers.join("; ") || "no PASS"}.${next} Inspect with agent-ops qa show --task ${result.taskId}.`);
+  const paired = result.blockers.some(b => b.startsWith("pending-adjudication:"));
+  return new AgentOpsError(code, `Independent QA for ${result.taskId} is ${result.state}: ${result.blockers.join("; ") || "no PASS"}.${next}${paired ? " Pins cannot clear pending adjudications." : ""} Inspect with agent-ops qa show --task ${result.taskId}.`);
 }
 
 /**

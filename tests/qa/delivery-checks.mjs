@@ -32,7 +32,7 @@ const feature = (answer, flag = false) => `export const answer = () => ${answer}
 const CASE_TEST = `import {answer, flag} from '../../feature.mjs';
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID, phase = process.env.AGENT_OPS_ACCEPTANCE_PHASE;
 const requested = (process.env.AGENT_OPS_ACCEPTANCE_CHECKS ?? '').split(',').filter(Boolean);
-const checks = {'answer-two': answer() === 2, 'flag-on': flag() === true};
+const checks = {'answer-two': answer() === 2, 'flag-on': flag() === true, 'flag-off': flag() === false};
 const results = Object.entries(checks).filter(([id]) => requested.length === 0 || requested.includes(id)).map(([checkId, ok]) => ({executionId,
   framework: 'qa-fixture', frameworkVersion: '1', checkId, phase, status: ok ? 'PASS' : 'FAIL', failureClass: ok ? 'none' : 'assertion-failed',
   attempts: 1, evidence: [checkId + ' observed']}));
@@ -170,17 +170,19 @@ async function reviewed(f, task, fingerprint, head) {
     primaryReportDigest: reviewReportDigest(report), adversarialReportDigest: reviewReportDigest(second), reportArtifact, createdAt: at});
 }
 
-async function pairedDelivery(f) {
+async function pairedDelivery(f, mixed = false) {
   const root = await enrolledRoot(f);
   const plan = planFor(root.id, 'behavior', 'answer-two');
   plan.cases[0].mode = 'invariant';
   delete plan.cases[0].bindings[0].redCheckIds;
+  if (mixed) plan.cases.push({...plan.cases[0], id: 'case-flag-off',
+    bindings: [{...plan.cases[0].bindings[0], checkIds: ['flag-off']}]});
   const events = [];
   const opts = {config: {...config, reviewRoles: [{role: 'independent-review', targets: ['claude']}]},
     onSession: event => events.push(event)};
   f.planner.answer = plan;
   await f.orchestrate(root.id, {...opts, planOnly: true});
-  await f.commit(3);
+  await f.commit(3, mixed);
   const judgment = {caseId: 'case-answer-two', runnerId: 'qa-runner', checkId: 'answer-two',
     disposition: 'product-repair', reason: 'Both answers differ from two.', location: 'feature.mjs:1'};
   f.planner.answer = {judgments: [judgment]};
@@ -188,6 +190,39 @@ async function pairedDelivery(f) {
 }
 
 export const deliveryChecks = {
+  'qa-mixed-repair': () => fixture(async f => {
+    const {root, run} = await pairedDelivery(f, true);
+    const result = await run();
+    const {qaDeliveryError} = await load('runtime/src/qa/delivery.js');
+    const error = qaDeliveryError(result);
+    assert.equal(error.code, 'QA_REPAIR_REQUIRED');
+    assert.equal((await f.store.readControl(root.id)).state, 'awaiting-repair');
+    assert.equal(result.attestation, null);
+    const report = await f.store.get(result.report);
+    const index = report.findings.findIndex(f => f.caseId === 'case-flag-off' && f.introduced);
+    assert.ok(index >= 0);
+    assert.deepEqual(result.pins, [`qa:${result.report.digest}:${index}`]);
+    assert.ok(error.message.includes(result.pins[0]));
+    assert.match(error.message, /pending-adjudication:case-answer-two.*product-repair.*pin-finding/u);
+  }),
+  'qa-adjudication-stop': () => fixture(async f => {
+    const {root, run} = await pairedDelivery(f);
+    await run();
+    const get = f.store.get.bind(f.store);
+    f.store.get = async ref => {
+      if (ref.kind === 'report') {
+        const saved = await f.store.readControl(root.id);
+        if (saved.progress?.consecutive === 2 && saved.report.digest === ref.digest) throw new Error('fixture read failure');
+      }
+      return get(ref);
+    };
+    await assert.rejects(run(), /fixture read failure/u);
+    const saved = await f.store.readControl(root.id);
+    assert.equal(saved.continuation, false);
+    assert.equal(saved.state, 'blocked');
+    await assert.rejects(run(), {code: 'QA_CONTINUATION_DISABLED'});
+    assert.equal(f.planner.calls, 2);
+  }),
   'qa-auto-adjudication': () => fixture(async f => {
     const {root, events, judgment, run} = await pairedDelivery(f);
     const result = await run();

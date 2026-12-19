@@ -184,6 +184,8 @@ and location for each check without calling a model. An unchanged plan,
 candidate, material set, execution pair and reviewer authorization allow
 reuse. A zero-spend run never starts an adjudicator.
 
+When a separate regression also fails, QA lists its repair pin. Pinning cannot clear a pending adjudication. Repeated failures stop automatic retries even if adjudication is interrupted.
+
 The assessment distinguishes product repairs, test corrections, existing
 defects, human decisions and insufficient evidence. It cannot close a
 finding, waive a regression or seal the delivery. A pin alone cannot clear

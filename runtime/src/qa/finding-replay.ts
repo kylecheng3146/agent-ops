@@ -34,6 +34,7 @@ interface Origin {
   commits: Set<string>;
   identity: string | null;
   required: boolean;
+  pairedOnly: boolean;
 }
 
 // Execution digests include the actual support files, even when the original plan did not list them.
@@ -89,7 +90,8 @@ async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
         runs.some(e => c.bindings.some(b => b.runnerId === e.runnerId && aggregateAcceptanceRun(e.run, b.checkIds).status === "FAIL"));
       const signature = valid ? identity(c, report.version, runs) : null;
       const key = signature && c ? obligation(c, signature) : pin;
-      const origin = result.get(key) ?? {finding, pin, identity: signature, commits: new Set<string>(), required: c?.required ?? true};
+      const origin = result.get(key) ?? {finding, pin, identity: signature, pairedOnly: !!observed?.pendingAdjudications && !finding.introduced,
+        commits: new Set<string>(), required: c?.required ?? true};
       origin.commits.add(report.version.candidateCommit);
       result.set(key, origin);
     }
@@ -98,7 +100,7 @@ async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
 }
 
 /** Both the attempt and a fresh seal require the original proof on this candidate, even after an unsealed PASS. */
-export async function replayFindings(input: Replay, fresh: readonly QaFinding[] = []) {
+export async function replayFindings(input: Replay, fresh: readonly QaFinding[] = [], pairedCases = new Set<string>()) {
   const {cases, version, executions, passed} = input;
   const pending = await origins(input);
   const signatures = new Map(cases.map(c => [c.id, identity(c, version, executions.get(c.id) ?? [])]));
@@ -109,10 +111,12 @@ export async function replayFindings(input: Replay, fresh: readonly QaFinding[] 
     if (origin.finding.criterionIds.length && origin.finding.criterionIds.every(id => covered.has(id))) pending.delete(key);
   }
   const pins = new Map<string, string>(), findings: QaFinding[] = [], ids = new Set<string>();
-  function add(f: QaFinding, pin?: string) {
+  const pairedOnly = new Set<string>();
+  function add(f: QaFinding, paired: boolean, pin?: string) {
     const id = ids.has(f.id) ? `finding-${sha256(canonicalJson([f.id, f.executions]))}` : f.id;
     ids.add(id);
     findings.push({...f, id});
+    if (paired) pairedOnly.add(id);
     if (pin) pins.set(id, pin);
   }
   const repeats = new Map<QaFinding, string>();
@@ -126,7 +130,7 @@ export async function replayFindings(input: Replay, fresh: readonly QaFinding[] 
       pending.delete(key);
     }
   }
-  for (const origin of pending.values()) add(origin.finding, origin.pin);
-  for (const f of fresh) add(f, repeats.get(f));
-  return {findings, pins};
+  for (const origin of pending.values()) add(origin.finding, origin.pairedOnly, origin.pin);
+  for (const f of fresh) add(f, pairedCases.has(f.caseId) && !f.introduced, repeats.get(f));
+  return {findings, pins, pairedOnly};
 }
