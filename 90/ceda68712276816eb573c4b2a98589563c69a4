@@ -1,0 +1,9 @@
+worktree: session-01a28add (agent-ops/session-01a28add)
+session: 01a28add-74ac-7e11-9f59-5e2c28e14191
+agent-ops task task-ee9eac59-13f9-4470-9038-0baed75e10ee: P2: Keep original QA scenario and surface coverage through finding replay
+intent: Fail closed on changed operations and dropped surfaces. Preserve exact replay, stored material checks and required coverage. Give the planner bounded original-case context without changing persisted formats.
+criteria:
+- qa-replay-scenario: After a failure, a PASS with unchanged checks and materials but different preconditions, actions or expectation must preserve the original finding and pin. Exact renamed or split replays remain eligible. Provide original cases as bounded untrusted replanning context.
+- qa-replay-surface: Dropping original surface coverage must keep a finding open even with the same case ID and criterion. Recheck at seal even if the latest report omits it. Restored coverage on a different fixed candidate permits closure.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/012e9552e73f2b147f34898b205aeda345b0b56288e41d165275db33f4baaf42-90ceda68712276816eb573c4b2a98589563c69a4.json
+receipt-sha256: 9bf60e107cb551741820f12203bf392e77f44effb9d5218e8aa334bad03102db
