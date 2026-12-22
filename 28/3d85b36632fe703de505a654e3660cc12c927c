@@ -1,0 +1,9 @@
+worktree: review-manifest (agent-ops/review-manifest)
+session: cfb5e940-52fe-4a00-89a7-b27335728a43
+agent-ops task task-8288a8f3-b424-4e8a-99f0-8aa29df79b5e: Keep repeated surface audits from blocking independent review
+intent: Store each distinct earlier audit once in the review manifest and let every revision name its complete audit by digest. Drop no revision or audit content; keep the 64 KiB and 512 KiB bounds, task state and the review packet surface unchanged.
+criteria:
+- revised-audit-reviewable: A task whose repeated earlier audits alone exceed 512 KiB still gets its independent review. The manifest holds each distinct earlier audit once, keeps every revision in order, and each revision's surfaceDigest resolves to exactly that revision's complete audit.
+- review-data-unchanged: The review packet, its surface history, discovery, post-block exclusions and size bounds stay as they were. A task without revisions keeps the plain manifest, and distinct audits that truly exceed 512 KiB still end in NOT_RUN scope-too-large before any reviewer starts.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/a24865ade2921287bbcf937ddc744088fe661da9ca5a0bc01b7420268a5f424b-283d85b36632fe703de505a654e3660cc12c927c.json
+receipt-sha256: ea7dac8f5e11e5ec3b2c46b8b37a065918811080c66b8164ea4665413047e6c6
