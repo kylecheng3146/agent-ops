@@ -1,0 +1,9 @@
+worktree: review-rows (agent-ops/review-rows)
+session: 530ebf0e-d557-4552-a96f-b582bee35d35
+agent-ops task task-b1f85e57-d5aa-44e0-8992-7702eb402f44: Keep distinct earlier surface audits from blocking independent review
+intent: Store every array row of the distinct earlier audits once and let each audit list its row indexes, with the digest still naming the complete audit. Drop no revision, audit or row; keep the 64 KiB and 512 KiB bounds, task state, the review packet surface and repeated-audit reuse unchanged.
+criteria:
+- distinct-audits-reviewable: Distinct earlier audits that exceed 512 KiB written in full but fit once their shared rows are stored once still get their independent review. For every revision, expanding its row indexes from the manifest alone yields the original complete audit, in order, and its recomputed digest equals the recorded one; the manifest explains the mapping.
+- review-data-unchanged: The review packet, its surface history, discovery and post-block exclusions, the size bounds and repeated-audit reuse stay as they were; a task without revisions keeps the plain manifest, and audits still over 512 KiB after sharing end in NOT_RUN scope-too-large, never truncated.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/6ec35a2c77a2215be4035cc1994e174afcb76e6c2fe25f47eabf6e865cc493cc-7dda99fa5f98337b820d6683b456f08cb1e6cf58.json
+receipt-sha256: 5c89c7870ddc37da8021c438c85cf8ff69097e8e0e4a738ceeaba79a0099a21e
