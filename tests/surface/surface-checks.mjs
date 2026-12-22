@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -15,6 +16,10 @@ const load = async path => {
 };
 
 const NA = reason => ({na: reason});
+const hash = value => createHash('sha256').update(value).digest('hex');
+/** A revision's complete earlier audit, its shared rows put back in place. */
+const fullAudit = (manifest, revision) => Object.fromEntries(Object.entries(manifest.revisionSurfaces[revision.previousTask.surfaceDigest])
+  .map(([field, value]) => [field, Array.isArray(value) ? value.map(i => manifest.revisionSurfaceRows[i]) : value]));
 const SCENARIOS = {
   initialState: NA('Fixture has no persisted state to start from.'),
   redo: NA('Fixture operations are never retried or redelivered.'),
@@ -536,9 +541,32 @@ const raw = {
     const manifest = JSON.parse(last21.invocation.packet.contractManifest.content), [stored] = manifest.tasks;
     assert.ok(versions.slice(1).reduce((size, surface) => size + JSON.stringify(surface).length, 0) > 512 * 1024, 'the repeated audits alone exceed the bound');
     assert.equal(Object.keys(manifest.revisionSurfaces).length, 2);
-    assert.deepEqual(stored.revisions.map(r => manifest.revisionSurfaces[r.previousTask.surfaceDigest]), versions.slice(0, -1), 'every revision, in order');
+    assert.deepEqual(stored.revisions.map(r => fullAudit(manifest, r)), versions.slice(0, -1), 'every revision, in order');
     assert.deepEqual(stored.revisions.map(r => r.previousTask.surface), versions.slice(1).map(() => undefined));
     assert.deepEqual(stored.task.surface, versions.at(-1));
+  }),
+
+  'surface-history-rows': () => reviewFixture(async ({tasks, verified, review, policyConfigHash, taskContractHash}) => {
+    // Each revision reclassifies one more path: 21 distinct large audits, alone past the 512 KiB bound.
+    const reason = 'Unrelated fixture path kept only to make the audit large; nothing here renders product images. '.repeat(2);
+    const included = [['product', 'src/pages/ProductDetailPage.tsx'], ['step', 'src/pages/StepFlow.tsx'],
+      ['combo', 'src/pages/Combo*.tsx'], ['pack-detail', 'src/pages/Pack*.tsx']];
+    const excluded = Array.from({length: 150}, (_, i) => [`docs/unrelated-${i}.md`, `${reason}#${i}`]);
+    const versions = Array.from({length: 21}, (_, i) => audit({included, excluded: [...excluded, ...Array.from({length: i}, (_, j) => [`docs/late-${j}.md`, reason])]}));
+    assert.ok(versions.slice(0, -1).reduce((size, surface) => size + JSON.stringify(surface).length, 0) > 512 * 1024, 'the distinct audits alone exceed the bound');
+    let task = await tasks.create({title: 'Often reclassified', criteria: CRITERIA, policyConfigHash, requireSurface: true, surface: versions[0]});
+    for (const surface of versions.slice(1))
+      task = await tasks.revise(task.task.id, {expectedContractHash: taskContractHash(task.task), surface, reason: 'Reclassify one more path.'});
+    await verified(task.task.id);
+    let seen;
+    const passed = await review(task.task.id, async request => {seen = request; return passing(request, report(request.invocation.packet.criteria));});
+    assert.equal(passed.data.result.status, 'PASS', JSON.stringify(passed.data.result.reason));
+    const manifest = JSON.parse(seen.invocation.packet.contractManifest.content), [stored] = manifest.tasks;
+    assert.equal(Object.keys(manifest.revisionSurfaces).length, 20);
+    assert.deepEqual(stored.revisions.map(r => fullAudit(manifest, r)), versions.slice(0, -1), 'every revision, complete and in order');
+    for (const r of stored.revisions) assert.equal(r.previousTask.surfaceDigest, hash(JSON.stringify(fullAudit(manifest, r))));
+    assert.equal(manifest.revisionSurfaceRows.filter(row => row.glob?.startsWith('docs/unrelated-')).length, 150, 'a shared row is kept once');
+    assert.match(manifest.revisionSurfaceSemantics, /indexes into revisionSurfaceRows/u, 'the manifest explains the mapping');
   }),
 
   'surface-inclusion-review': () => reviewFixture(async ({tasks, verified, review, policyConfigHash}) => {

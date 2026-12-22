@@ -1145,6 +1145,14 @@ export async function runReviewCommand(
         revisionSurfaces[surfaceDigest] = surface;
         return {...revision, previousTask: {...previousTask, surfaceDigest}};
       })}));
+      // Distinct audits still share most rows: keep each row once and let an audit list its row numbers.
+      const revisionSurfaceRows: unknown[] = [], rowIndex = new Map<string, number>();
+      const pooled = Object.fromEntries(Object.entries(revisionSurfaces).map(([digest, surface]) => [digest, Object.fromEntries(
+        Object.entries(surface).map(([field, value]) => [field, !Array.isArray(value) ? value : value.map((row: unknown) => {
+          const key = JSON.stringify(row);
+          if (!rowIndex.has(key)) rowIndex.set(key, revisionSurfaceRows.push(row) - 1);
+          return rowIndex.get(key);
+        })]))]));
       // Compact: indentation alone pushed a 494 KiB 0.10.2 manifest past the 512 KiB bound.
       const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
         executionTaskContracts: Object.fromEntries(context.records.map(r => [r.task.id, executionContractHash(r.task)])),
@@ -1154,8 +1162,9 @@ export async function runReviewCommand(
         executionPolicy: options.config,
         ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
         artifacts: contractArtifacts.map(({path, digest}) => ({path, digest})),
-        ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces,
-          revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces."}),
+        ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces: pooled, revisionSurfaceRows,
+          revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces; " +
+            "each array there lists indexes into revisionSurfaceRows, and the digest is of the audit with those rows in place."}),
         tasks, superseded: context.historyRecords ?? []}));
       const digest = sha256(content);
       const path = ".agent-ops/tasks/review-contracts/" + digest + ".json";

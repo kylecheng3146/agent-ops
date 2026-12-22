@@ -8,6 +8,10 @@ All notable changes to the project are documented here.
   `NOT_RUN / scope-too-large` because of its own history. The review manifest
   keeps each distinct earlier audit once in `revisionSurfaces`, and every
   revision names its complete audit by digest.
+- Distinct earlier audits of an often-reclassified task no longer push the
+  review manifest past 512 KiB either. Rows shared between them are stored once
+  in `revisionSurfaceRows`, and each audit in `revisionSurfaces` lists their
+  indexes; the digest still names the complete audit.
 
 ## [1.4.10] - 2026-12-11
 
