@@ -523,6 +523,22 @@ const raw = {
       assert.equal(data.surface.manifest.path, packet.contractManifest.path);
       assert.match(prompt, /complete surface audit.*revision history/u);
     }
+
+    // Every revision repeats the whole audit: the manifest keeps each distinct one once, in full.
+    const versions = Array.from({length: 21}, (_, i) => surfaces[i % 2]);
+    let often = await tasks.create({title: 'Often revised', criteria: CRITERIA, policyConfigHash, requireSurface: true, surface: versions[0]});
+    for (const surface of versions.slice(1))
+      often = await tasks.revise(often.task.id, {expectedContractHash: taskContractHash(often.task), surface, reason: 'Reclassify one path.'});
+    await verified(often.task.id);
+    let last21;
+    const bounded = await review(often.task.id, async request => {last21 = request; return passing(request, report(request.invocation.packet.criteria));});
+    assert.equal(bounded.data.result.status, 'PASS', JSON.stringify(bounded.data.result.reason));
+    const manifest = JSON.parse(last21.invocation.packet.contractManifest.content), [stored] = manifest.tasks;
+    assert.ok(versions.slice(1).reduce((size, surface) => size + JSON.stringify(surface).length, 0) > 512 * 1024, 'the repeated audits alone exceed the bound');
+    assert.equal(Object.keys(manifest.revisionSurfaces).length, 2);
+    assert.deepEqual(stored.revisions.map(r => manifest.revisionSurfaces[r.previousTask.surfaceDigest]), versions.slice(0, -1));
+    assert.deepEqual(stored.revisions.map(r => r.previousTask.surface), versions.slice(1).map(() => undefined));
+    assert.deepEqual(stored.task.surface, versions.at(-1));
   }),
 
   'surface-inclusion-review': () => reviewFixture(async ({tasks, verified, review, policyConfigHash}) => {

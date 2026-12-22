@@ -66,7 +66,7 @@ import { validateEvidence } from "../../../../runtime/src/schema/validate.js";
 import {logSurfaceResidualRisks, runSurfaceGate, type SurfaceCode, type SurfaceGateResult} from "../../../../runtime/src/surface/discovery.js";
 import {escapeReviewData} from "../../../../runtime/src/escape/link.js";
 import {logGateCatch} from "../../../../runtime/src/logging/local-log.js";
-import {isCovers, surfaceDelta} from "../../../../runtime/src/surface/schema.js";
+import {isCovers, surfaceDelta, type TaskSurface} from "../../../../runtime/src/surface/schema.js";
 import type {ReviewSurfaceData} from "../../../../runtime/src/review/packet.js";
 import {checkQaDeliveryEvidence, qaCommonDirectory, qaDeliveryTree, qaDeliveryVersion, qaReviewArtifact, qaReviewData} from "../../../../runtime/src/qa/gate.js";
 import {FileQaStore} from "../../../../runtime/src/qa/store.js";
@@ -1136,6 +1136,15 @@ export async function runReviewCommand(
         contractArtifacts.push(artifact);
         qaProofs.push({taskId: record.task.id, path: artifact.path, digest: artifact.digest});
       }
+      // Revisions repeat whole audits: keep each distinct one once, so repeats cannot outgrow the bound.
+      const revisionSurfaces: Record<string, TaskSurface> = {};
+      const tasks = context.records.map(r => ({task: r.task, revisions: (r.revisions ?? []).map(revision => {
+        const {surface, ...previousTask} = revision.previousTask;
+        if (surface === undefined) return revision;
+        const surfaceDigest = sha256(JSON.stringify(surface));
+        revisionSurfaces[surfaceDigest] = surface;
+        return {...revision, previousTask: {...previousTask, surfaceDigest}};
+      })}));
       // Compact: indentation alone pushed a 494 KiB 0.10.2 manifest past the 512 KiB bound.
       const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
         executionTaskContracts: Object.fromEntries(context.records.map(r => [r.task.id, executionContractHash(r.task)])),
@@ -1145,8 +1154,9 @@ export async function runReviewCommand(
         executionPolicy: options.config,
         ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
         artifacts: contractArtifacts.map(({path, digest}) => ({path, digest})),
-        tasks: context.records.map(r => ({task: r.task, revisions: r.revisions ?? []})),
-        superseded: context.historyRecords ?? []}));
+        ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces,
+          revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces."}),
+        tasks, superseded: context.historyRecords ?? []}));
       const digest = sha256(content);
       const path = ".agent-ops/tasks/review-contracts/" + digest + ".json";
       contractManifest = {path, digest, content};

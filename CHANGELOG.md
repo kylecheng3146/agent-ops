@@ -4,6 +4,11 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- A task whose large surface audit was revised many times no longer ends in
+  `NOT_RUN / scope-too-large` because of its own history. The review manifest
+  keeps each distinct earlier audit once in `revisionSurfaces`, and every
+  revision names its complete audit by digest.
+
 ## [1.4.10] - 2026-12-11
 
 - A review answer whose finding pairs severity and blocking inconsistently
