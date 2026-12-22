@@ -536,7 +536,7 @@ const raw = {
     const manifest = JSON.parse(last21.invocation.packet.contractManifest.content), [stored] = manifest.tasks;
     assert.ok(versions.slice(1).reduce((size, surface) => size + JSON.stringify(surface).length, 0) > 512 * 1024, 'the repeated audits alone exceed the bound');
     assert.equal(Object.keys(manifest.revisionSurfaces).length, 2);
-    assert.deepEqual(stored.revisions.map(r => manifest.revisionSurfaces[r.previousTask.surfaceDigest]), versions.slice(0, -1));
+    assert.deepEqual(stored.revisions.map(r => manifest.revisionSurfaces[r.previousTask.surfaceDigest]), versions.slice(0, -1), 'every revision, in order');
     assert.deepEqual(stored.revisions.map(r => r.previousTask.surface), versions.slice(1).map(() => undefined));
     assert.deepEqual(stored.task.surface, versions.at(-1));
   }),
@@ -606,6 +606,26 @@ const raw = {
     // Under the cap nothing is truncated and no reviewer is told otherwise.
     assert.equal(packet.surface.discovery.truncated, undefined);
     assert.ok(!challenge.includes('Derived queries never searched'));
+
+    // The contract manifest of a task without revisions keeps its plain form.
+    const plain = await tasks.create({title: 'Never revised', criteria: CRITERIA, policyConfigHash, requireSurface: true, surface: second});
+    await verified(plain.task.id);
+    let only;
+    await review(plain.task.id, async request => {only = request; return passing(request, report(request.invocation.packet.criteria));});
+    const manifest = JSON.parse(only.invocation.packet.contractManifest.content);
+    assert.deepEqual(manifest.tasks.map(t => [t.task.id, t.task.surface, t.revisions]), [[plain.task.id, second, []]]);
+    assert.ok(!Object.keys(manifest).some(key => key.startsWith('revisionSurface')));
+    // A history of different audits that truly exceeds the bound is still refused, never truncated.
+    const reason = 'Unrelated fixture path kept only to make the audit large; nothing here renders product images. '.repeat(2);
+    const wide = i => ({...second, excluded: [...second.excluded, ...Array.from({length: 150}, (_, n) => ({glob: `docs/v${i}-${n}.md`, reason}))]});
+    let large = await tasks.create({title: 'Truly large', criteria: CRITERIA, policyConfigHash, requireSurface: true, surface: wide(0)});
+    for (let i = 1; i <= 20; i += 1)
+      large = await tasks.revise(large.task.id, {expectedContractHash: taskContractHash(large.task), surface: wide(i), reason: 'Replace the audit.'});
+    await verified(large.task.id);
+    let started = 0;
+    const refused = await review(large.task.id, async () => {started += 1; throw new Error('an oversized review must not start');});
+    assert.equal(refused.data.result.reason, 'scope-too-large', JSON.stringify(refused.data.result));
+    assert.equal(started, 0);
   }),
 
   'surface-git-failure': () => withRepo({'src/main.ts': 'export const main = 1;\n', 'src/sib.ts': 'export const s = failToken_name;\n'}, async fixture => {
