@@ -227,7 +227,8 @@ planner 觀察到缺少的必要環境會阻擋交付；唯讀規劃無法探測
 與自己的 baseline／candidate 執行配對。
 
 兩個最終 reviewer clone 都會取得原始封存 QA artifacts 與可信 replay 證據，放在有大小
-上限與 hash 檢查的 bundle，由 review manifest 的 `qaProofs` 索引。歷史決策與目前封存
+上限與 hash 檢查的 bundle，由 review manifest 的 `qaProofs` 索引；每個 QA 素材的原文另以
+`.agent-ops/tasks/qa-material/<digest>` 提供（列在 `qaProofs[].materials`）。歷史決策與目前封存
 證明分開；`executionTaskContracts` 對應 verifier evidence 的 hash，完整 task 與 QA 契約
 仍綁定交付。證據缺失、變更或超出上限會阻擋 review，不以摘要替代。
 

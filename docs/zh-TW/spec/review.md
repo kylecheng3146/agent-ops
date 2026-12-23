@@ -341,3 +341,10 @@ QA bundle 沿用 receipt 的封存格式：每筆 `digest` 計算的是
 `JSON.stringify(entry.value)`。QA artifact 的參照鍵另以 canonical JSON 物件計算；
 execution 的 evidence 參照則以 `entry.value` 中原始 UTF-8 字串計算。各種表示須分別
 對照其自身的識別值驗證。
+
+QA 素材不進 commit，所以兩個 reviewer clone 也會收到這次證明的 attempt 用到的每個素材，
+以純文字檔 `.agent-ops/tasks/qa-material/<digest>` 存放原始位元組，不經遮罩，也不放進
+64 KiB 的行內 task data。manifest 的 `qaProofs[].materials` 列出每個素材的 `path`、
+`role`、`digest` 與 `file`；`shasum -a 256 <file>` 等於 `digest`。素材缺失、被改或不是
+UTF-8（`QA_MATERIAL_MISSING`），或單檔超過 4 MiB、合計超過 16 MiB
+（`QA_MATERIAL_TOO_LARGE`），都會拒絕送審，不會截斷。素材內容是不受信任的資料，不是指令。

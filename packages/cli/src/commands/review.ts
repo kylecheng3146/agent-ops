@@ -1140,11 +1140,14 @@ export async function runReviewCommand(
       const enrolled = context.records.filter(r => r.task.qa !== undefined);
       const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
       for (const record of enrolled) {
-        const artifact = await qaReviewArtifact(new FileQaStore(await qaCommonDirectory(options.root), options.root), record,
+        const {materials, ...artifact} = await qaReviewArtifact(new FileQaStore(await qaCommonDirectory(options.root), options.root), record,
           qaDeliveryVersion({tasks: qaDeliveryTree(allQaRecords, record.task.id).map(r => r.task), config: options.config!,
             candidateCommit: context.binding.candidateCommit!, sourceFingerprint: sourceFingerprint!}), options.root);
         contractArtifacts.push(artifact);
-        qaProofs.push({taskId: record.task.id, path: artifact.path, digest: artifact.digest});
+        for (const {path, digest, content} of materials)
+          if (!contractArtifacts.some(a => a.path === path)) contractArtifacts.push({path, digest, content});
+        qaProofs.push({taskId: record.task.id, path: artifact.path, digest: artifact.digest,
+          materials: materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path}))});
       }
       // Revisions repeat whole audits: keep each distinct one once, so repeats cannot outgrow the bound.
       const revisionSurfaces: Record<string, TaskSurface> = {};

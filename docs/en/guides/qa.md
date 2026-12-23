@@ -155,7 +155,9 @@ digest and their own baseline/candidate pair.
 
 Both final reviewer clones receive the original sealed QA artifacts and their
 trusted replay evidence in bounded, hash-checked bundles indexed by the review
-manifest's `qaProofs`. Historical decisions remain separate from the current seal.
+manifest's `qaProofs`, plus each QA material's exact text as
+`.agent-ops/tasks/qa-material/<digest>` (listed in `qaProofs[].materials`).
+Historical decisions remain separate from the current seal.
 `executionTaskContracts` maps verifier evidence hashes; the full task and QA
 contracts still bind the delivery. Missing, changed or oversized proof blocks
 review rather than replacing it with a summary.
