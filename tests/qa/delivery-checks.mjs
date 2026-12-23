@@ -1203,7 +1203,7 @@ export const deliveryChecks = {
   }),
 
   'qa-review-material-content': () => fixture(async f => {
-    const {proven, artifact} = await qaReviewSetup(f);
+    const {root, proven, artifact} = await qaReviewSetup(f);
     const {buildReviewPacket} = await load('runtime/src/review/packet.js');
     const materials = artifact.materials ?? [];
     assert.deepEqual(materials.map(m => [m.materialPath, m.role, m.digest]), proven.materials.map(m => [m.path, m.role, m.digest]),
@@ -1214,6 +1214,20 @@ export const deliveryChecks = {
       assert.equal(m.content, (await f.store.readMaterial(m.digest)).toString('utf8'), 'The complete stored bytes, never redacted or truncated');
     }
     assert.match(materials[0]?.content ?? '', /answer\(\) === 2/u, 'The attachment carries the assertions themselves');
+    // The review command itself hands them over: attached as files, and listed in the manifest the reviewer reads.
+    const {runReviewCommand} = await load('packages/cli/src/commands/review.js');
+    const {parseArgs} = await load('packages/cli/src/args.js');
+    const {FileEvidenceStore} = await load('runtime/src/verify/evidence.js');
+    assert.equal((await f.verify(root.id)).status, 'PASS');
+    let sent;
+    await runReviewCommand({args: parseArgs(['review', '--task', root.id, '--base', f.baseline, '--yes']), authorized: true, targets: ['claude', 'codex'], env: {},
+      tasks: f.service(), taskId: root.id, root: f.root, gitRunner: f.gitRunner, config, evidenceStore: new FileEvidenceStore(f.root, f.root),
+      execute: async request => {sent = request.invocation.packet; return {status: 'NOT_RUN', harness: 'claude', reason: 'unit fixture'};}});
+    assert.ok(sent, 'The review command reached the reviewer');
+    assert.deepEqual(sent.contractArtifacts.filter(a => a.path.startsWith('.agent-ops/tasks/qa-material/')),
+      materials.map(({path, digest, content}) => ({path, digest, content})), 'Every material travels with the review command');
+    assert.deepEqual(JSON.parse(sent.contractManifest.content).qaProofs.map(p => p.materials),
+      [materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path}))], 'and the manifest says which file is which');
     // Text the secret redactor would rewrite (but that is not credential-shaped) is attached byte-identical.
     const {redactSecrets} = await load('runtime/src/security/redact.js');
     const redactable = `${materials[0]?.content ?? ''}// password = "hunter2"\n`;
