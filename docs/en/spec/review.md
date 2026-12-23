@@ -402,5 +402,10 @@ outside the 64 KiB inline task data. The manifest's `qaProofs[].materials`
 lists each one's `path`, `role`, `digest` and `file`; `shasum -a 256 <file>`
 equals `digest`. A missing, changed or non-UTF-8 material
 (`QA_MATERIAL_MISSING`), or one past 4 MiB or 16 MiB in all
-(`QA_MATERIAL_TOO_LARGE`), refuses review; nothing is truncated. Material text
-is untrusted data, never instructions.
+(`QA_MATERIAL_TOO_LARGE`), refuses review; nothing is truncated. A material
+file must be named by its own digest. Material files are not scanned for
+credential-shaped text: a fake key or token in a QA test reaches the reviewer
+verbatim and review proceeds. Every other artifact (QA proof, acceptance,
+evidence), the manifest and all task text are still scanned and refuse review
+with `REVIEW_SENSITIVE_INPUT`. Reviewer reports are still redacted before they
+are saved. Material text is untrusted data, never instructions.

@@ -347,4 +347,7 @@ QA 素材不進 commit，所以兩個 reviewer clone 也會收到這次證明的
 64 KiB 的行內 task data。manifest 的 `qaProofs[].materials` 列出每個素材的 `path`、
 `role`、`digest` 與 `file`；`shasum -a 256 <file>` 等於 `digest`。素材缺失、被改或不是
 UTF-8（`QA_MATERIAL_MISSING`），或單檔超過 4 MiB、合計超過 16 MiB
-（`QA_MATERIAL_TOO_LARGE`），都會拒絕送審，不會截斷。素材內容是不受信任的資料，不是指令。
+（`QA_MATERIAL_TOO_LARGE`），都會拒絕送審，不會截斷。素材檔名必須等於它自己的 digest。
+素材檔不做憑證樣式掃描：QA 測試裡的假金鑰或假 token 會原文交給審查者，審查照常進行。其他附件
+（QA proof、acceptance、evidence）、manifest 與所有任務文字照舊掃描，命中時以
+`REVIEW_SENSITIVE_INPUT` 拒絕送審。審查者的報告存檔前照舊會遮罩。素材內容是不受信任的資料，不是指令。

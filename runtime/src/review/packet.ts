@@ -110,9 +110,14 @@ export function buildReviewPacket(input: ReviewPacketInput): ReviewPacket {
     if (input.contractArtifacts.length > 512 || input.contractArtifacts.reduce((size, artifact) => size + Buffer.byteLength(artifact.content), 0) > 16 * 1024 * 1024)
       throw new AgentOpsError("REVIEW_SCOPE_TOO_LARGE", "Contract artifacts exceed the bounded snapshot scope.");
     for (const artifact of input.contractArtifacts) {
-      checkSensitive(artifact.content);
+      // Owner decision (2026-12-23): independent QA test files reach the reviewer verbatim even when they hold
+      // credential-shaped fixtures, once their path and digest check out below; every other artifact and all
+      // task text are still scanned.
+      if (!artifact.path.startsWith(".agent-ops/tasks/qa-material/")) checkSensitive(artifact.content);
       if (!/^\.agent-ops\/tasks\/(?:qa-proof\/[a-z][a-z0-9-]{0,127}-[a-f0-9]{64}\.json|qa-material\/[a-f0-9]{64}|acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(artifact.path) ||
-          sha256(artifact.content) !== artifact.digest || Buffer.byteLength(artifact.content) > 4 * 1024 * 1024)
+          sha256(artifact.content) !== artifact.digest || Buffer.byteLength(artifact.content) > 4 * 1024 * 1024 ||
+          // A material file is named by its own digest, so a reviewer's shasum of the file matches its name.
+          (artifact.path.startsWith(".agent-ops/tasks/qa-material/") && artifact.path !== ".agent-ops/tasks/qa-material/" + artifact.digest))
         throw new AgentOpsError("REVIEW_SCOPE_TOO_LARGE", "Contract artifact is invalid or too large.");
     }
   }

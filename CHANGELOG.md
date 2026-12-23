@@ -10,7 +10,11 @@ All notable changes to the project are documented here.
   exact content, indexed by path, role and digest in the manifest's
   `qaProofs[].materials`; its SHA-256 equals the recorded digest. A missing or
   changed material (`QA_MATERIAL_MISSING`) or an oversized one
-  (`QA_MATERIAL_TOO_LARGE`) refuses review instead of sending a partial bundle.
+  (`QA_MATERIAL_TOO_LARGE`) refuses review instead of sending a partial bundle,
+  and a material file must be named by its own digest. Material files are not
+  scanned for credential-shaped text, so a fake key or token in a QA test no
+  longer stops review; every other artifact, the manifest and task text are
+  still scanned, and reviewer reports are still redacted before they are saved.
 
 ## [1.5.0] - 2026-12-26
 
