@@ -904,7 +904,8 @@ async function attemptTarget(
               "Use only git status, git diff, git log, git show or the surface queries below. Run " +
                 "each surface query in a separate tool call with one literal command: git grep -F -l -e '<query>'. " +
                 "No shell loops, variables, substitutions, pipes, redirects or chained commands. " +
-                "Read specific files with file-reading tools instead of ls, find, cat or rg.",
+                "Read specific files with file-reading tools instead of ls, find, cat or rg. " +
+                "The runtime checked every attached file's SHA-256 before writing it here, so do not run shasum.",
               // agy's only read-only mode is plan mode, and plan mode's default
               // job is to author an implementation plan and then ask the caller
               // whether to proceed. Under `--print` that question ends the one

@@ -1282,10 +1282,12 @@ export async function runReviewCommand(
         });
       }
       try {
+        // Attached QA materials exist only in the reviewers' snapshot; the packet already checked their name and content.
+        const attached = new Set(packet.contractArtifacts?.map(a => a.path).filter(path => path.startsWith(".agent-ops/tasks/qa-material/")));
         await assertSafeSupportingPaths(options.root, [
           ...result.report.supportingFilesInspected,
           ...(result.adversarial?.report.supportingFilesInspected ?? [])
-        ]);
+        ].filter(path => !attached.has(path)));
       } catch (error) {
         if (scopeReason(error) === "unsafe-review-path") {
           return notRunEnvelope({

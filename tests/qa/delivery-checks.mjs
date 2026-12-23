@@ -1220,9 +1220,21 @@ export const deliveryChecks = {
     const {FileEvidenceStore} = await load('runtime/src/verify/evidence.js');
     assert.equal((await f.verify(root.id)).status, 'PASS');
     let sent;
-    await runReviewCommand({args: parseArgs(['review', '--task', root.id, '--base', f.baseline, '--yes']), authorized: true, targets: ['claude', 'codex'], env: {},
-      tasks: f.service(), taskId: root.id, root: f.root, gitRunner: f.gitRunner, config, evidenceStore: new FileEvidenceStore(f.root, f.root),
-      execute: async request => {sent = request.invocation.packet; return {status: 'NOT_RUN', harness: 'claude', reason: 'unit fixture'};}});
+    // Both unit reviewers read the materials and say so, as real ones do; `extra` adds a file nobody attached.
+    const reviewCiting = extra => runReviewCommand({args: parseArgs(['review', '--task', root.id, '--base', f.baseline, '--yes', '--rerun']), authorized: true,
+      targets: ['claude', 'claude'], env: {}, tasks: f.service(), taskId: root.id, root: f.root, gitRunner: f.gitRunner, config, evidenceStore: new FileEvidenceStore(f.root, f.root),
+      execute: async request => {
+        sent = request.invocation.packet;
+        const report = {summary: 'Unit reviewer read the QA materials', results: sent.criteria.map(c => ({criterionId: c.id, status: 'PASS', summary: 'unit fixture', evidence: ['feature.mjs:1']})),
+          findings: [], residualRisks: [], changedFilesInspected: request.invocation.scope.changedFiles, supportingFilesInspected: [...materials.map(m => m.path), ...extra]};
+        return {status: 'PASS', harness: 'claude', plannedTargets: ['claude', 'claude'], sessionIsolation: 'fresh', preflight: [], report,
+          attempts: [{target: 'claude', status: 'PASS', sessionId: 'first-fresh'}, {target: 'claude', status: 'PASS', sessionId: 'second-fresh'}],
+          adversarial: {target: 'claude', refuted: false, report}};
+      }});
+    assert.equal((await reviewCiting([`.agent-ops/tasks/qa-material/${hash('not attached')}`])).data.result.reason, 'unsafe-review-path', 'A material this review did not attach is still refused');
+    const passed = await reviewCiting([]);
+    assert.equal(passed.data.result.status, 'PASS', `A reviewer may name the materials it read: ${passed.data.result.reason}`);
+    assert.ok(!existsSync(join(f.root, '.agent-ops/tasks/qa-material')), 'and they never enter the developer checkout');
     assert.ok(sent, 'The review command reached the reviewer');
     assert.deepEqual(sent.contractArtifacts.filter(a => a.path.startsWith('.agent-ops/tasks/qa-material/')),
       materials.map(({path, digest, content}) => ({path, digest, content})), 'Every material travels with the review command');
@@ -1276,9 +1288,16 @@ export const deliveryChecks = {
     const contractArtifacts = [{path: artifact.path, digest: artifact.digest, content: artifact.content},
       ...materials.map(({path, digest, content}) => ({path, digest, content})), redactableArtifact, ...fakeArtifacts];
     const execute = createReviewExecutor({targets: ['codex'], cwd: f.root, runner: transport, env: {}, probeBind: async () => true, timeoutMs: 120000});
-    const inspected = await execute({readOnly: true, invocation: {harness: 'codex', model: 'configured', effort: 'configured', scope,
-      packet: buildReviewPacket({request: 'Read QA materials', criteria: [(await load('packages/cli/src/commands/review.js')).QA_PROOF], artifactRefs: [], evidenceRequirements: [], contractArtifacts})}});
+    const packet = buildReviewPacket({request: 'Read QA materials', criteria: [(await load('packages/cli/src/commands/review.js')).QA_PROOF], artifactRefs: [], evidenceRequirements: [], contractArtifacts});
+    const inspected = await execute({readOnly: true, invocation: {harness: 'codex', model: 'configured', effort: 'configured', scope, packet}});
     assert.equal(inspected.status, 'PASS', JSON.stringify(inspected).slice(0, 2000)); assert.equal(seen, 2 * (materials.length + 1 + fakes.length), 'Review started and every material file was byte-identical');
+    // A denied command ends an agy turn, and the shared prompt names shasum for the other reviewers, so agy is told to skip it.
+    const prompts = [], agy = createReviewExecutor({targets: ['agy'], cwd: f.root, env: {}, probeBind: async () => true, timeoutMs: 120000, runner: {start(request) {
+      if (request.command === 'agy') prompts.push(request.args.join('\n'));
+      return transport.start(request);
+    }}});
+    await agy({readOnly: true, invocation: {harness: 'agy', model: 'configured', effort: 'configured', scope, packet}});
+    assert.ok(prompts.some(text => text.includes("checked every attached file's SHA-256 before writing it here, so do not run shasum")), 'agy is told not to run shasum');
   }),
 
   'qa-review-material-refused': () => fixture(async f => {
@@ -1304,10 +1323,17 @@ export const deliveryChecks = {
     let reads = 0;
     f.store.readMaterial = async digest => ++reads > proven.materials.length ? null : await read(digest);
     await assert.rejects(qaReviewArtifact(f.store, await f.record(root.id), version, f.root), {code: 'QA_MATERIAL_MISSING'});
-    // Bytes that are not UTF-8 text cannot be attached exactly, so they are refused too.
+    // Bytes that are not UTF-8 text cannot be attached exactly, so they are refused too, even stored under their own digest.
+    const odd = Buffer.from([0xff, 0xfe, 0x00]), get = f.store.get.bind(f.store);
     reads = 0;
-    f.store.readMaterial = async digest => ++reads > proven.materials.length ? Buffer.from([0xff, 0xfe, 0x00]) : await read(digest);
+    f.store.readMaterial = async digest => {reads++; return digest === hash(odd) ? odd : await read(digest);};
+    f.store.get = async ref => {
+      const value = await get(ref);
+      return ref.kind === 'attempt' && reads >= proven.materials.length ? {...value, materials: [{...value.materials[0], digest: hash(odd)}]} : value;
+    };
     await assert.rejects(qaReviewArtifact(f.store, await f.record(root.id), version, f.root), {code: 'QA_MATERIAL_MISSING'});
+    assert.equal(reads, proven.materials.length + 1, 'The odd bytes were read and judged, not a changed proof');
+    f.store.get = get;
     // Past the 4 MiB attachment limit: a distinct, explicit error and nothing truncated or sent.
     reads = 0;
     f.store.readMaterial = async digest => ++reads > proven.materials.length ? Buffer.alloc(4 * 1024 * 1024 + 1, 0x61) : await read(digest);
