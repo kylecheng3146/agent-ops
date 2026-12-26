@@ -569,6 +569,58 @@ const raw = {
     assert.match(manifest.revisionSurfaceSemantics, /indexes into revisionSurfaceRows/u, 'the manifest explains the mapping');
   }),
 
+  'surface-revision-rows': () => reviewFixture(async ({tasks, verified, review, policyConfigHash, taskContractHash}) => {
+    // Reclassifying one path back and forth: the audits are small, but every revision repeats long criteria and evidence paths.
+    const included = [['product', 'src/pages/ProductDetailPage.tsx'], ['step', 'src/pages/StepFlow.tsx'],
+      ['combo', 'src/pages/Combo*.tsx'], ['pack-detail', 'src/pages/Pack*.tsx']];
+    const versions = [audit({included}), audit({included, excluded: [['docs/late.md', 'Unrelated fixture path.']]})];
+    const criteria = CRITERIA.map(c => ({...c, description: `${c.description} ${'The product image keeps its size on every page. '.repeat(320)}`}));
+    const reviewed = async times => {
+      let task = await tasks.create({title: `Revised ${times} times`, criteria, policyConfigHash, requireSurface: true, surface: versions[0]});
+      await verified(task.task.id);
+      for (let i = 1; i <= times; i++)
+        task = await tasks.revise(task.task.id, {expectedContractHash: taskContractHash(task.task), surface: versions[i % 2], reason: 'Reclassify one path.'});
+      await verified(task.task.id);
+      let seen;
+      const result = await review(task.task.id, async request => {seen = request; return passing(request, report(request.invocation.packet.criteria));});
+      assert.equal(result.data.result.status, 'PASS', JSON.stringify(result.data.result.reason));
+      return {stored: (await tasks.list()).find(r => r.task.id === task.task.id), manifest: JSON.parse(seen.invocation.packet.contractManifest.content),
+        size: Buffer.byteLength(seen.invocation.packet.contractManifest.content)};
+    };
+    const large = await reviewed(30), whole = large.stored.revisions;
+    assert.equal(whole.length, 30);
+    assert.ok(JSON.stringify(whole.map(({previousTask: {surface: _surface, ...task}}) => task)).length > 512 * 1024, 'the repeated criteria alone exceed the bound');
+    const {revisionRows, revisionRowSemantics, tasks: [kept]} = large.manifest;
+    assert.ok(Object.values(whole[0].previousEvidence).flat().length > 0);
+    assert.deepEqual(kept.revisions.map(r => { const {surfaceDigest: _digest, ...task} = r.previousTask;
+      return {...r, previousTask: {...task, criteria: task.criteria.map(i => revisionRows[i]), surface: fullAudit(large.manifest, r)},
+        previousEvidence: Object.fromEntries(Object.entries(r.previousEvidence).map(([id, refs]) => [id, refs.map(i => revisionRows[i])]))}; }),
+    whole, 'every revision, complete and in order');
+    assert.equal(new Set(revisionRows.map(row => JSON.stringify(row))).size, revisionRows.length, 'each row is kept once');
+    assert.match(revisionRowSemantics, /indexes into revisionRows/u, 'the manifest explains the mapping');
+    // A history that fits keeps its plain form, up to the bound of the whole manifest.
+    const plain = ({manifest, stored, size}) => {
+      assert.ok(size <= 512 * 1024, String(size));
+      assert.ok(!('revisionRows' in manifest) && !('revisionRowSemantics' in manifest), 'nothing is rewritten below the bound');
+      assert.deepEqual(manifest.tasks[0].revisions.map(({previousTask: {criteria: rows}, previousEvidence}) => ({rows, previousEvidence})),
+        stored.revisions.map(({previousTask: {criteria: rows}, previousEvidence}) => ({rows, previousEvidence})));
+    };
+    const some = await reviewed(5), more = await reviewed(10), each = (more.size - some.size) / 5;
+    plain(some); plain(more);
+    const last = 10 + Math.floor((512 * 1024 - more.size) / each);
+    const under = await reviewed(last - 1), over = await reviewed(last + 2);
+    plain(under);
+    assert.ok(under.size > 512 * 1024 - 3 * each, 'the plain form is kept right up to the bound');
+    assert.ok(over.manifest.revisionRows.length > 0, 'and shared right after it');
+    // Distinct criteria leave nothing to share: the bound still holds and no reviewer starts.
+    let distinct = await tasks.create({title: 'Rewritten often', criteria, policyConfigHash, requireSurface: true, surface: versions[0]});
+    for (let i = 0; i < 30; i++) distinct = await tasks.revise(distinct.task.id, {expectedContractHash: taskContractHash(distinct.task), reason: 'Rewrite the criteria.',
+      criteria: criteria.map(c => ({...c, description: `Rewrite ${i}. ${c.description}`}))});
+    await verified(distinct.task.id);
+    const refused = await review(distinct.task.id, async () => {throw new Error('an oversized review must not start');});
+    assert.deepEqual([refused.data.result.status, refused.data.result.reason], ['NOT_RUN', 'scope-too-large']);
+  }),
+
   'surface-inclusion-review': () => reviewFixture(async ({tasks, verified, review, policyConfigHash}) => {
     const surface = audit({included: [['product', 'src/pages/ProductDetailPage.tsx'], ['step', 'src/pages/StepFlow.tsx'],
       ['notes', 'docs/notes/**']]});

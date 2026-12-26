@@ -30,7 +30,7 @@ task 建立回應呈現建議與私人報告位置。writer 自行判斷採納�
 - Positive: `Packet 包含已記錄的 task 意圖、條件、檔案與證據要求。`
 - Negative: `轉送完整 session transcript 與環境。`
 
-大型 surface audit（含完整修訂歷史、discovery 與 post-block exclusions）可使用 digest-bound reference，指向已驗證 snapshot 契約 manifest 中正規化後完全相符的資料。兩輪審查都必須讀取完整 manifest surface。獨立 QA 資料若仍放不下，會完整存入 manifest 的 `qa` 欄位並以相同方式引用，兩輪審查都必須在該處讀取。64 KiB inline packet 與 512 KiB manifest 上限仍有效；小型及舊版 packet 保留 inline 資料。
+大型 surface audit（含完整修訂歷史、discovery 與 post-block exclusions）可使用 digest-bound reference，指向已驗證 snapshot 契約 manifest 中正規化後完全相符的資料。兩輪審查都必須讀取完整 manifest surface。修訂歷史過長、會讓 manifest 超過上限時，重複的條件與證據路徑各只在 `revisionRows` 存一次，各次修訂改列索引，內容不會刪減。獨立 QA 資料若仍放不下，會完整存入 manifest 的 `qa` 欄位並以相同方式引用，兩輪審查都必須在該處讀取。64 KiB inline packet 與 512 KiB manifest 上限仍有效；小型及舊版 packet 保留 inline 資料。
 
 ## REVIEW-RESULT-001
 

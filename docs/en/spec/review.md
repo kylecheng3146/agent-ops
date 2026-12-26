@@ -28,7 +28,7 @@ An independent reviewer MUST receive a minimal packet containing the request, cr
 - Positive: `Packet contains recorded task intent, criteria, files, and evidence requirements.`
 - Negative: `Forward the complete session transcript and environment.`
 
-Large surface audits, including complete revision history, discovery and post-block exclusions, may use a digest-bound reference to an exact normalized match in the validated snapshot contract manifest. Both review rounds must read the complete manifest surface. Independent QA data that still does not fit is stored whole in the manifest `qa` field and referenced the same way; both rounds must read it there. The 64 KiB inline packet and 512 KiB manifest bounds remain enforced; small and legacy packets retain inline data.
+Large surface audits, including complete revision history, discovery and post-block exclusions, may use a digest-bound reference to an exact normalized match in the validated snapshot contract manifest. Both review rounds must read the complete manifest surface. When a long revision history would push the manifest past its bound, each repeated criterion and evidence path is stored once in `revisionRows` and revisions list their indexes; nothing is dropped. Independent QA data that still does not fit is stored whole in the manifest `qa` field and referenced the same way; both rounds must read it there. The 64 KiB inline packet and 512 KiB manifest bounds remain enforced; small and legacy packets retain inline data.
 
 ## REVIEW-RESULT-001
 

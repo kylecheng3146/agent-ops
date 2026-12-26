@@ -1163,8 +1163,22 @@ export async function runReviewCommand(
           if (!rowIndex.has(key)) rowIndex.set(key, revisionSurfaceRows.push(row) - 1);
           return rowIndex.get(key);
         })]))]));
+      // Every revision also repeats its criteria and evidence paths; a history that outgrows the bound keeps each once.
+      const pooledRevisions = () => {
+        const revisionRows: unknown[] = [], rows = new Map<string, number>();
+        const at = (row: unknown) => {
+          const key = JSON.stringify(row);
+          if (!rows.has(key)) rows.set(key, revisionRows.push(row) - 1);
+          return rows.get(key)!;
+        };
+        return {tasks: tasks.map(({task, revisions}) => ({task, revisions: revisions.map(revision => ({...revision,
+          previousTask: {...revision.previousTask, criteria: revision.previousTask.criteria.map(at)},
+          previousEvidence: Object.fromEntries(Object.entries(revision.previousEvidence).map(([id, refs]) => [id, refs.map(at)]))}))})),
+          revisionRows, revisionRowSemantics: "In every revision, previousTask.criteria and each list in previousEvidence are indexes into revisionRows; " +
+            "previousHash is of the previous task with those rows and its complete audit in place."};
+      };
       // Compact: indentation alone pushed a 494 KiB 0.10.2 manifest past the 512 KiB bound.
-      const seal = (qa: {readonly qa?: readonly unknown[]}) => {
+      const seal = (qa: {readonly qa?: readonly unknown[]}, history: {readonly tasks: readonly unknown[]} = {tasks}): {path: string; digest: string; content: string} => {
         const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
         executionTaskContracts: Object.fromEntries(context.records.map(r => [r.task.id, executionContractHash(r.task)])),
         ...(enrolled.length === 0 ? {} : {qaBaselines: Object.fromEntries(enrolled.map(r => [r.task.id, r.createdSourceCommit ?? null]))}),
@@ -1176,7 +1190,8 @@ export async function runReviewCommand(
         ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces: pooled, revisionSurfaceRows,
           revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces; " +
             "each array there lists indexes into revisionSurfaceRows, and the digest is of the audit with those rows in place."}),
-        tasks, superseded: context.historyRecords ?? [], ...qa}));
+        ...history, superseded: context.historyRecords ?? [], ...qa}));
+        if (history.tasks === tasks && Buffer.byteLength(content) > 512 * 1024) return seal(qa, pooledRevisions());
         const digest = sha256(content);
         return {path: ".agent-ops/tasks/review-contracts/" + digest + ".json", digest, content};
       };
