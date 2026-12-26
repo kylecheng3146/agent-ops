@@ -164,7 +164,15 @@ export interface QaPendingAdjudication {
   readonly baseline: QaReference;
   readonly candidate: QaReference;
 }
+/** `pin` names the failure's original report and finding; PASS closes it, FAIL keeps it open on this candidate for good. */
+export interface QaOriginalReplay {
+  readonly pin: string;
+  readonly status: "PASS" | "FAIL" | "UNKNOWN";
+  readonly executions: readonly QaReference[];
+}
 export interface QaReport {
+  /** Original failing tests that the controller ran again on this candidate, because no planned case repeats them exactly. */
+  readonly replays?: readonly QaOriginalReplay[];
   readonly schemaVersion: 1;
   readonly id: string;
   readonly version: QaVersion;

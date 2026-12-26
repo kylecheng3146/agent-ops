@@ -15,6 +15,11 @@ All notable changes to the project are documented here.
 - A delivery with many independent QA cases no longer ends its review in
   `NOT_RUN / scope-too-large`. QA data that does not fit the 64 KiB packet is
   stored whole in the review manifest and both reviewers read it there.
+- A repaired QA finding can close after a replan. The new author never repeats
+  the old test files byte for byte, so the finding used to stay open however
+  often the repair passed. The controller now runs the original failing test
+  itself on the baseline and the new candidate and closes the finding only on
+  a full PASS.
 
 ## [1.4.10] - 2026-12-11
 

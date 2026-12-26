@@ -12,7 +12,7 @@ import { withLegacyQaVersion } from "./policy.js";
 import { qaHistory } from "./decisions.js";
 import { currentQaAttestation } from "./proof.js";
 import { FileQaStore } from "./store.js";
-import type { QaArtifactKind, QaReference, QaVersion } from "./types.js";
+import type { QaArtifactKind, QaAttempt, QaExecution, QaReference, QaReport, QaVersion } from "./types.js";
 
 const exec = promisify(execFile);
 
@@ -125,7 +125,15 @@ export async function sealQaReceiptProof(store: FileQaStore, attestationRef: QaR
   const report = await take("report", attestation.report.digest);
   await take("attempt", report.attempt.digest);
   for (const ref of attestation.decisions) await take("decision", ref.digest);
-  for (const ref of attestation.executions) {
+  const executions = [...attestation.executions];
+  // A failure closed by its original test keeps the failed report, its plan and that test's own runs.
+  for (const replay of report.replays ?? []) {
+    const original = await take("report", replay.pin.split(":")[1]!);
+    const failed = await take("attempt", original.attempt.digest);
+    await take("plan", failed.plan.digest);
+    executions.push(...original.findings[Number(replay.pin.split(":")[2])]!.executions, ...replay.executions);
+  }
+  for (const ref of executions) {
     const execution = await take("execution", ref.digest);
     for (const file of execution.evidenceReferences) {
       if (!/^\.agent-ops\/tasks\/(?:acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(file.path))
@@ -149,6 +157,19 @@ export function validQaReceiptProof(proof: QaReceiptProof, receipt: {readonly ca
       if (typeof sealed.value !== "string" || sealed.digest !== sha256(JSON.stringify(sealed.value)) || path.includes("..")) return false;
     const attestation = proof.artifacts[`attestation/${proof.attestation}`]?.value as {version?: QaVersion; plan?: QaReference; report?: QaReference} | undefined;
     const plan = attestation?.plan === undefined ? undefined : proof.artifacts[`plan/${attestation.plan.digest}`]?.value as {scope?: string} | undefined;
+    const report = proof.artifacts[`report/${attestation?.report?.digest}`]?.value as QaReport | undefined;
+    const intact = (refs: readonly QaReference[]) => refs.every(ref =>
+      (proof.artifacts[`execution/${ref.digest}`]?.value as QaExecution).evidenceReferences.every(file => {
+        const content = proof.evidence[file.path]?.value;
+        return typeof content === "string" && sha256(content) === file.digest;
+      }));
+    for (const replay of report?.replays ?? []) {
+      const [, digest, index] = replay.pin.split(":");
+      const original = proof.artifacts[`report/${digest}`]?.value as QaReport;
+      const failed = proof.artifacts[`attempt/${original.attempt.digest}`]?.value as QaAttempt;
+      if (replay.status !== "PASS" || !proof.artifacts[`plan/${failed.plan.digest}`] || !replay.executions.length ||
+          !intact([...original.findings[Number(index)]!.executions, ...replay.executions])) return false;
+    }
     return attestation?.version?.taskId === taskId && attestation.version.candidateCommit === receipt.candidateHead &&
       attestation.version.sourceFingerprint === receipt.sourceFingerprint && plan?.scope === proof.scope &&
       proof.fullGoal === (proof.scope === "full") && attestation.report !== undefined && proof.artifacts[`report/${attestation.report.digest}`] !== undefined;
@@ -201,6 +222,7 @@ export async function qaReviewData(store: FileQaStore, stored: StoredTaskRecord,
     attempt: attempt === null ? null : {generation: attempt.generation, session: attempt.session, lineage: attempt.lineage ?? null,
       candidateCommit: attempt.version.candidateCommit, materials: attempt.materials.map(m => ({path: m.path, role: m.role, digest: m.digest})), usage: attempt.usage},
     results: report?.results.map(r => ({caseId: r.caseId, status: r.status, observations: r.observations.slice(0, 4).map(o => cut(o, 200))})) ?? [],
+    ...(report?.replays && {replays: report.replays}),
     findings: report?.findings.map(f => ({id: f.id, caseId: f.caseId, blocking: f.blocking, introduced: f.introduced, summary: cut(f.summary)})) ?? [],
     decisions: decisions.map(d => ({questionId: d.questionId, answer: cut(d.answer), answeredBy: d.answeredBy})),
     history: await qaHistory(store, control, version),

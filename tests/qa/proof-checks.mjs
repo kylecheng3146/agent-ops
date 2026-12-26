@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn as nodeSpawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir, mkdtemp, readdir, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -142,6 +142,13 @@ async function fixture(check) {
     await rm(outside, {recursive: true, force: true});
   }
 }
+/** An author's contribution as delivery stores it: private test and helper bytes, nothing committed. */
+const stored = async (f, text, support = 'original', extra = []) => {
+  const head = f.git(['rev-parse', 'HEAD']).trim();
+  const materials = [{path: MATERIAL, role: 'test', digest: await f.store.putMaterial(Buffer.from(text))},
+    {path: 'tests/qa-independent/support.mjs', role: 'helper', digest: await f.store.putMaterial(Buffer.from(support))}, ...extra];
+  return {materials, materialDigest: hash(JSON.stringify(materials)), lineage: {authoredCommit: head, importedCommit: head, stored: true}};
+};
 const control = async f => await f.store.readControl(f.record.task.id);
 /** Test-only native host: scripted events and a fake process identity. Never production QA output. */
 function fakeNative(script) {
@@ -667,10 +674,11 @@ export const proofChecks = {
     await f.commit(2, 'qa', 'later candidate');
     for (const drift of [false, true]) {
       const latest = drift ? await run(answerCase, 'changed') : await run({...nameCase, required: true, criterionIds: ['behavior']});
-      const saved = await f.store.get(latest.report);
+      const {replays, ...saved} = await f.store.get(latest.report);
       assert.equal(saved.results[0].status, 'PASS');
-      assert.ok(saved.findings.some(x => x.blocking));
-      const report = await f.store.put('report', {...saved, findings: []});
+      assert.deepEqual([saved.findings, (replays ?? []).map(r => [r.pin, r.status])], [[], [[`qa:${red.report.digest}:0`, 'PASS']]], 'Only the original files close it');
+      // The seal needs that replay: neither a passing round alone nor a claimed status is enough.
+      const report = await f.store.put('report', drift ? saved : {...saved, replays: [{...replays[0], executions: saved.results[0].executions}]});
       await f.store.updateControl(f.record.task.id, (await control(f)).revision,
         c => ({...c, revision: c.revision + 1, state: 'testing', continuation: true, report}));
       await assert.rejects(seal(), {code: 'QA_BLOCKING_FINDING'});
@@ -678,6 +686,125 @@ export const proofChecks = {
     assert.equal((await run(answerCase)).state, 'testing');
     assert.equal((await seal()).reused, false);
     assert.ok((await f.store.get(red.report)).findings[0].blocking);
+  }),
+  // A new plan has a new author, whose test files never have the old bytes: the controller runs the original ones itself.
+  'qa-original-replay-closes': () => fixture(async f => {
+    const {sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    const {showQa} = await load('runtime/src/qa/decisions.js');
+    const run = async (cases, text = CASE_TEST, support = 'original') => f.execute((await f.prepare({cases})).generation, await stored(f, text, support));
+    await f.commit(3);
+    const red = await run([answerCase, nameCase]);
+    const pin = `qa:${red.report.digest}:0`;
+    assert.deepEqual([red.state, red.pins], ['awaiting-repair', [pin]]);
+    await f.commit(2);
+    const before = f.spawned.count;
+    const green = await run([{...answerCase, expected: 'Two, in other words'}], CASE_TEST + '\n// rewritten', 'rewritten');
+    const report = await f.store.get(green.report);
+    assert.deepEqual([green.state, report.findings], ['testing', []], 'The rewritten test passes and the original one closes its finding');
+    assert.deepEqual(report.replays.map(r => [r.pin, r.status, r.executions.length]), [[pin, 'PASS', 2]]);
+    const [first, second] = await Promise.all(report.replays[0].executions.map(ref => f.store.get(ref)));
+    const failed = await f.store.get((await f.store.get(red.report)).findings[0].executions[0]);
+    assert.deepEqual([first.run.phase, second.run.phase, second.materialDigest], ['baseline', 'candidate', failed.materialDigest], 'The original bytes ran');
+    assert.equal(f.git(['status', '--porcelain']), '', 'No stored test stays in the delivery checkout');
+    assert.deepEqual((await showQa(f.store, f.record.task.id)).replays, [{pin, status: 'PASS'}]);
+    // The same version keeps its observations instead of running them again.
+    const spawned = f.spawned.count;
+    assert.ok(spawned > before);
+    const again = await run([{...answerCase, expected: 'Two, in other words'}], CASE_TEST + '\n// rewritten', 'rewritten');
+    assert.deepEqual((await f.store.get(again.report)).replays, report.replays);
+    const sealed = await sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner});
+    assert.equal(sealed.reused, false);
+    const {qaReviewData, sealQaReceiptProof, validQaReceiptProof} = await load('runtime/src/qa/gate.js');
+    assert.deepEqual((await qaReviewData(f.store, f.record, f.version())).replays, report.replays, 'Both reviewers see it');
+    const proof = await sealQaReceiptProof(f.store, sealed.attestation, f.root);
+    const receipt = {candidateHead: f.version().candidateCommit, sourceFingerprint: f.version().sourceFingerprint};
+    assert.ok(proof.artifacts[`report/${red.report.digest}`]);
+    assert.equal(validQaReceiptProof(proof, receipt, f.record.task.id), true);
+    const lost = {...proof.evidence};
+    delete lost[second.evidenceReferences[1].path];
+    assert.equal(validQaReceiptProof({...proof, evidence: lost}, receipt, f.record.task.id), false, 'A receipt without the replay evidence is invalid');
+    // Sealed means closed: the next candidate does not run it again.
+    await f.commit(2, 'qa', 'next');
+    assert.equal((await f.store.get((await run([answerCase])).report)).replays, undefined);
+  }),
+  'qa-original-replay-guards': async () => {
+    // The delivery took over a path of the original files: the round still ends with a report and the finding stays open.
+    await fixture(async f => {
+      const path = 'tests/qa-independent/moved.mjs', extra = [{path, role: 'helper', digest: await f.store.putMaterial(Buffer.from('original'))}];
+      await f.commit(3);
+      const red = await f.execute((await f.prepare({cases: [answerCase]})).generation, await stored(f, CASE_TEST, 'original', extra));
+      await mkdir(join(f.root, 'tests/qa-independent'), {recursive: true}); await writeFile(join(f.root, path), 'kept');
+      f.git(['add', '-f', path]); await f.commit(2);
+      const round = await f.execute((await f.prepare({cases: [{...nameCase, required: true, criterionIds: ['behavior']}]})).generation, await stored(f, CASE_TEST, 'new'));
+      const report = await f.store.get(round.report);
+      assert.deepEqual([round.pins, report.replays, report.findings.map(x => x.caseId)], [[`qa:${red.report.digest}:0`], undefined, ['case-answer']]);
+      assert.equal(await readFile(join(f.root, path), 'utf8'), 'kept', 'The delivered file is untouched');
+    });
+    // Still broken, and the planned case repeats the original exactly: its own failure stands and nothing runs again.
+    await fixture(async f => {
+      const run = async () => f.execute((await f.prepare({cases: [answerCase]})).generation, await stored(f, CASE_TEST));
+      await f.commit(3);
+      const red = await run();
+      await f.commit(4);
+      const round = await run(), report = await f.store.get(round.report);
+      assert.deepEqual([round.pins, report.replays, report.findings.length], [[`qa:${red.report.digest}:0`], undefined, 1]);
+    });
+    await fixture(async f => {
+      const run = async (cases, text = CASE_TEST) => f.execute((await f.prepare({cases})).generation, await stored(f, text, text === CASE_TEST ? 'original' : 'new'));
+      const other = {...nameCase, required: true, criterionIds: ['behavior']};
+      const open = async (round, pin, statuses) => {
+        const report = await f.store.get(round.report);
+        assert.deepEqual([report.findings.filter(x => x.blocking).map(x => x.caseId), round.pins], [['case-answer'], [pin]]);
+        assert.deepEqual((report.replays ?? []).map(r => r.status), statuses);
+      };
+      await f.commit(3);
+      const red = await run([answerCase]), pin = `qa:${red.report.digest}:0`;
+      // Another round on the commit that failed proves nothing.
+      await open(await run([other], CASE_TEST + '\n// new'), pin, []);
+      // Still broken: the planned case passes, the original test does not.
+      await f.commit(4);
+      await open(await run([other], CASE_TEST + '\n// new'), pin, ['FAIL']);
+      assert.equal(f.git(['status', '--porcelain']), '', 'The original files are removed after a failure too');
+      // A failure stands for its candidate: a lucky second run is a blind retry.
+      f.setMode('always');
+      await open(await run([other], CASE_TEST + '\n// newer'), pin, []);
+      f.setMode();
+      // No usable result is no proof either.
+      await f.commit(2);
+      await f.store.updateControl(f.record.task.id, (await control(f)).revision, c => ({...c, revision: c.revision + 1, continuation: true}));
+      // Passing on the baseline as well, the original no longer proves a repair.
+      f.setMode('always');
+      await open(await run([other], CASE_TEST + '\n// new'), pin, ['UNKNOWN']);
+      await f.store.updateControl(f.record.task.id, (await control(f)).revision, c => ({...c, revision: c.revision + 1, continuation: true}));
+      f.setMode('crash');
+      const crashed = await f.store.get((await run([other], CASE_TEST + '\n// new')).report);
+      assert.deepEqual([crashed.replays.map(r => r.status), crashed.findings.map(x => x.caseId)], [['UNKNOWN'], ['case-answer']]);
+      f.setMode();
+      // Lost original bytes keep it open.
+      await rm(join(f.root, '.git/agent-ops/qa/materials', hash('original')));
+      await open(await run([other], CASE_TEST + '\n// new'), pin, []);
+      // Restored, they may run after an unusable result on the same candidate, and only the original case closes it.
+      assert.equal(await f.store.putMaterial(Buffer.from('original')), hash('original'));
+      const closed = await f.store.get((await run([other], CASE_TEST + '\n// new')).report);
+      assert.deepEqual([closed.replays.map(r => [r.pin, r.status]), closed.findings], [[[pin, 'PASS']], []]);
+      // A planned case that repeats the failure exactly needs no extra run.
+      const exact = await f.store.get((await run([answerCase])).report);
+      assert.deepEqual([exact.replays, exact.findings], [undefined, []]);
+      const first = await f.store.get(red.report);
+      assert.equal(first.replays, undefined, 'A round without an earlier open failure stores none');
+      for (const bad of [{...closed.replays[0], status: 'SKIP'}, {...closed.replays[0], pin: 'qa:0'}, {pin, status: 'PASS'}])
+        await assert.rejects(f.store.put('report', {...closed, replays: [bad]}), {code: 'QA_ARTIFACT_INVALID'});
+    });
+  },
+  // A test that fails before and after the change proves no repair: independent adjudication decides.
+  'qa-original-replay-paired': () => fixture(async f => {
+    const run = async (cases, text) => f.execute((await f.prepare({cases})).generation, await stored(f, text));
+    const paired = {...legacyCase, required: true};
+    await f.commit(2);
+    const red = await run([paired], CASE_TEST);
+    await f.commit(2, 'qa', 'next');
+    const report = await f.store.get((await run([{...nameCase, required: true, criterionIds: ['behavior']}], CASE_TEST + '\n// new')).report);
+    assert.deepEqual([report.replays, report.findings], [undefined, (await f.store.get(red.report)).findings]);
   }),
   'qa-replanned-finding-closure': () => fixture(async f => {
     await qa('runtime/src/qa/proof.js', 'executeQaAttempt');

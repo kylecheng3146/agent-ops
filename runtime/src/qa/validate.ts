@@ -160,7 +160,10 @@ function artifact(kind: QaArtifactKind, v: unknown): boolean {
       return exact(v, [...base, "caseId", "runnerId", "materialDigest", "run", "evidenceReferences"]) && qaId(v.caseId) && qaId(v.runnerId) &&
         hash(v.materialDigest) && executionRun(v.run) && list(v.evidenceReferences, fileReference, 1);
     case "report":
-      return exact(v, [...base, "id", "attempt", "createdAt", "results", "findings", "questions"]) && qaId(v.id) && validQaReference(v.attempt, "attempt") && date(v.createdAt) &&
+      return exact(v, [...base, "id", "attempt", "createdAt", "results", "findings", "questions"], ["replays"]) &&
+        (v.replays === undefined || list(v.replays, r => shape(r, ["pin", "status", "executions"]) && typeof r.pin === "string" && /^qa:[a-f0-9]{64}:\d{1,4}$/u.test(r.pin) &&
+          ["PASS", "FAIL", "UNKNOWN"].includes(r.status as string) && list(r.executions, e => validQaReference(e, "execution")))) &&
+        qaId(v.id) && validQaReference(v.attempt, "attempt") && date(v.createdAt) &&
         list(v.results, reportResult, 1) && new Set(v.results.map(r => (r as RecordValue).caseId)).size === v.results.length && uniqueIds(v.findings, finding) && uniqueIds(v.questions, question);
     case "decision":
       return exact(v, [...base, "plan", "questionId", "answer", "answeredBy", "answeredAt"]) && validQaReference(v.plan, "plan") &&

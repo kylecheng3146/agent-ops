@@ -14,11 +14,11 @@ import { resolveGitCommit, type GitRunner } from "../verify/change-surface.js";
 import type { FileEvidenceStore } from "../verify/evidence.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
 export { withStoredSupport } from "./finding-replay.js";
-import { replayFindings, withStoredSupport } from "./finding-replay.js";
+import { qaCaseIdentity, qaOriginalsToReplay, replayFindings, withStoredSupport, type QaOriginal } from "./finding-replay.js";
 import { placeQaMaterials } from "./materials.js";
 import { legacyQaVersion, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
-import type { QaAttempt, QaAuthorResponse, QaCase, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaPendingAdjudication, QaPlan,
+import type { QaAttempt, QaAuthorResponse, QaCase, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaOriginalReplay, QaPendingAdjudication, QaPlan,
   QaQuestion, QaReference, QaReport, QaSession, QaState, QaUsage, QaVersion } from "./types.js";
 
 const CONTRACT_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash"] as const;
@@ -226,7 +226,24 @@ export interface QaAttemptResult {
   readonly followupWarnings: readonly string[];
 }
 
-async function savedExecution(options: QaAttemptOptions, caseId: string, runnerId: string,
+type ReplayOptions = Omit<QaAttemptOptions, "author">;
+async function runCases(options: ReplayOptions, runnable: readonly QaCase[], stored: readonly QaMaterial[]) {
+  const {store, version} = options, taskId = version.taskId;
+  // Cases become criteria of a QA-only task id, so their evidence never mixes with the delivery task's own.
+  const criteria: AcceptanceCriterion[] = runnable.map(c => ({id: c.id, description: c.expected, verifierIds: [],
+    acceptance: {mode: c.mode as "behavioral" | "invariant", baselineCommit: options.baselineCommit, bindings: c.bindings.map(b => structuredClone(b))}}));
+  const replay = () => replayAcceptance({root: options.root, task: {schemaVersion: 2, id: `${taskId}-qa`, title: "Independent QA cases", criteria},
+    config: options.config, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
+    sourceFingerprint: version.sourceFingerprint, trusted: options.trusted, scope: "project", ...(options.signal === undefined ? {} : {signal: options.signal}),
+    ...(stored.length === 0 ? {} : {untrackedMaterials: stored.map(m => m.path)})});
+  // Stored materials exist in the checkout only under this controller lock, while executing; removed even on failure.
+  return stored.length === 0 ? await replay() : await withPrivateFileLock(join(store.directory, "control", `${taskId}.materials`), store.commonDir, async () => {
+    const remove = await placeQaMaterials(options.root, store, stored);
+    try {return await replay();} finally {await remove();}
+  });
+}
+
+async function savedExecution(options: ReplayOptions, caseId: string, runnerId: string,
   row: {readonly phase: "baseline" | "candidate"; readonly status: string; readonly failureClass: string; readonly reference: string}): Promise<QaReference> {
   const {root} = options;
   const evidence = await options.evidenceStore.load(row.reference) as VerificationEvidence | null;
@@ -247,6 +264,51 @@ async function savedExecution(options: QaAttemptOptions, caseId: string, runnerI
   return await options.store.put("execution", {schemaVersion: 1, version: options.version, caseId, runnerId,
     materialDigest: evidence.acceptance.materialDigest, run, evidenceReferences: [
       {path: row.reference, digest: sha256(evidenceSource)}, {path: artifact, digest: sha256(artifactSource)}]});
+}
+
+type FindingInput = Parameters<typeof qaOriginalsToReplay>[0];
+/** PASS needs the original case, files and runner on this exact version, failing or passing on the baseline as its mode requires. */
+async function originalStatus(options: Pick<ReplayOptions, "store" | "version" | "gitRunner">, original: QaOriginal,
+  refs: readonly QaReference[]): Promise<"PASS" | "FAIL" | "UNKNOWN"> {
+  const {store, version} = options, c = original.case;
+  const runs = await Promise.all(refs.map(ref => store.get({...ref, kind: "execution"})));
+  if (!runs.every(e => e.caseId === c.id && qaVersionMatches(e.version, version)) || qaCaseIdentity(c, version, runs) !== original.identity) return "UNKNOWN";
+  const digests = await originalDigests(options, original);
+  return digests === null ? "UNKNOWN" : qaCaseVerdict(c, runs, digests).status;
+}
+/** null: a developer file the original case binds is gone, so the original operation cannot run here. */
+async function originalDigests(options: Pick<ReplayOptions, "version" | "gitRunner">, original: QaOriginal) {
+  return await bindingMaterialDigests([original.case], options.gitRunner, options.version.candidateCommit, original.materials).catch(error => {
+    if (error instanceof AgentOpsError && error.code === "QA_MATERIAL_CHANGED") return null;
+    throw error;
+  });
+}
+/** The controller itself runs each still open failure's original test; no session is opened and nothing is authored. */
+async function replayOriginals(options: ReplayOptions, input: FindingInput, configured: ReadonlySet<string>): Promise<NonNullable<QaReport["replays"]>> {
+  const replays: QaOriginalReplay[] = [], originals: QaOriginal[] = [];
+  const last = input.control.report === null ? null : await options.store.get({...input.control.report, kind: "report"});
+  for (const original of await qaOriginalsToReplay(input)) {
+    // A pass seen on this exact version stands, like any other execution.
+    const seen = last?.replays?.find(r => r.pin === original.pin);
+    if (seen && await originalStatus(options, original, seen.executions) === "PASS") replays.push(seen);
+    else if (original.case.bindings.every(b => configured.has(b.runnerId)) && await originalDigests(options, original) !== null) originals.push(original);
+  }
+  for (const attempt of unique(originals.map(o => o.attempt))) {
+    const group = originals.filter(o => o.attempt === attempt), refs = new Map<string, QaReference[]>();
+    const rows = await runCases(options, group.map(o => o.case), group[0]!.materials).catch(error => {
+      // The delivery now has its own file at an original path: the original cannot run here and its findings stay open.
+      if (error instanceof AgentOpsError && error.code === "QA_MATERIAL_REJECTED") return null;
+      throw error;
+    });
+    if (rows === null) continue;
+    for (const row of rows)
+      refs.set(row.criterionId, [...refs.get(row.criterionId) ?? [], await savedExecution(options, row.criterionId, row.runnerId, row)]);
+    for (const o of group) {
+      const executions = refs.get(o.case.id) ?? [];
+      replays.push({pin: o.pin, status: await originalStatus(options, o, executions), executions});
+    }
+  }
+  return replays;
 }
 
 /**
@@ -283,18 +345,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const runnable = mechanical.filter(c => !reused.includes(c.id) && c.bindings.every(b => configured.has(b.runnerId)));
   const refs = new Map<string, QaReference[]>(reused.map(id => [id, prior.filter(p => p.execution.caseId === id).map(p => p.ref)]));
   if (runnable.length > 0) {
-    // Cases become criteria of a QA-only task id, so their evidence never mixes with the delivery task's own.
-    const criteria: AcceptanceCriterion[] = runnable.map(c => ({id: c.id, description: c.expected, verifierIds: [],
-      acceptance: {mode: c.mode as "behavioral" | "invariant", baselineCommit: options.baselineCommit, bindings: c.bindings.map(b => structuredClone(b))}}));
-    const replay = () => replayAcceptance({root: options.root, task: {schemaVersion: 2, id: `${taskId}-qa`, title: "Independent QA cases", criteria},
-      config: options.config, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
-      sourceFingerprint: version.sourceFingerprint, trusted: options.trusted, scope: "project", ...(options.signal === undefined ? {} : {signal: options.signal}),
-      ...(stored.length === 0 ? {} : {untrackedMaterials: stored.map(m => m.path)})});
-    // Stored materials exist in the checkout only under this controller lock, while executing; removed even on failure.
-    const rows = stored.length === 0 ? await replay() : await withPrivateFileLock(join(store.directory, "control", `${taskId}.materials`), store.commonDir, async () => {
-      const remove = await placeQaMaterials(options.root, store, stored);
-      try {return await replay();} finally {await remove();}
-    });
+    const rows = await runCases(options, runnable, stored);
     for (const row of rows) refs.set(row.criterionId, [...refs.get(row.criterionId) ?? [], await savedExecution(options, row.criterionId, row.runnerId, row)]);
   }
   const executions = new Map<string, QaExecution[]>();
@@ -322,13 +373,16 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
       expected: bounded(c.expected), actual: bounded(verdict.notes.join(" ")), locations: [], executions: failing});
   }
   const pairedCases = new Set(results.filter(r => r.pendingAdjudications).map(r => r.caseId));
-  const {findings, pairedOnly, pins: originalPins} = await replayFindings({store, control, version, cases: plan.cases, executions,
-    passed: new Set(results.filter(r => r.status === "PASS").map(r => r.caseId))}, fresh, pairedCases);
+  const input = {store, control, version, cases: plan.cases, executions, passed: new Set(results.filter(r => r.status === "PASS").map(r => r.caseId))};
+  const replays = await replayOriginals(options, input, configured);
+  const {findings, pairedOnly, pins: originalPins} = await replayFindings({...input,
+    replayed: new Set(replays.filter(r => r.status === "PASS").map(r => r.pin))}, fresh, pairedCases);
   const attempt = await store.put("attempt", {schemaVersion: 1, id: `attempt-${author.generation}`, version, generation: author.generation,
     plan: control.plan, session: author.session, startedAt: author.startedAt, finishedAt: now(), materials: [...author.materials],
     materialDigest: author.materialDigest, executions: unique([...refs.values()].flat().map(r => r.digest)).map(digest => ({kind: "execution" as const, digest})),
     usage: author.usage, lineage: author.lineage} satisfies QaAttempt);
-  const report: QaReport = {schemaVersion: 1, id: `report-${author.generation}`, version, attempt, createdAt: now(), results, findings, questions: [...author.questions]};
+  const report: QaReport = {schemaVersion: 1, id: `report-${author.generation}`, version, attempt, createdAt: now(), results, findings, questions: [...author.questions],
+    ...(replays.length ? {replays} : {})};
   const reportRef = await store.put("report", report);
   const blocking = findings.filter(f => f.blocking);
   const unmet = plan.cases.filter(c => c.required && c.mode !== "nonmechanical" && verdicts.get(c.id)!.status === "UNKNOWN").map(c => c.id);
@@ -477,8 +531,13 @@ export async function sealQaAttestation(options: QaSealOptions): Promise<{readon
       blockers.push({code: "QA_REQUIRED_CASE_UNMET", detail: `${c.id}: ${verdict.status}`});
   }
   if (!blockers.length) {
-    const unresolved = await replayFindings({store, control, version, cases: plan.cases, executions: observed, passed});
-    for (const f of unresolved.findings) blockers.push({code: "QA_BLOCKING_FINDING", detail: f.id});
+    const input = {store, control, version, cases: plan.cases, executions: observed, passed}, replayed = new Set<string>();
+    // The report's own status is never trusted: the original case is judged again from its executions.
+    for (const original of report.replays?.length ? await qaOriginalsToReplay(input) : []) {
+      const row = report.replays!.find(r => r.pin === original.pin);
+      if (row && await originalStatus(options, original, row.executions) === "PASS") replayed.add(original.pin);
+    }
+    for (const f of (await replayFindings({...input, replayed})).findings) blockers.push({code: "QA_BLOCKING_FINDING", detail: f.id});
   }
   if (!plan.cases.some(c => c.required)) blockers.push({code: "QA_REQUIRED_CASE_UNMET", detail: "the plan has no required case"});
   // Reasoned inspection cannot stand in for a criterion the task itself made mechanically testable.

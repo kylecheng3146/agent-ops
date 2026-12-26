@@ -237,6 +237,14 @@ window; the private records stay.
   ordered actions and expected result. Even a wording change needs separate
   evidence. The planner receives a bounded selection of original cases.
   Omissions, partial coverage and missing evidence keep the finding open.
+  When no planned case repeats a finding exactly, because a new plan had a new
+  author, the controller runs the original case with its stored original files
+  on the baseline and the new candidate itself, without a session. Only a full
+  PASS closes the finding. A FAIL stands for that candidate, and a finding
+  whose files are lost, whose file paths the delivery now uses itself or whose
+  result is UNKNOWN stays open. An invariant test that also failed on the
+  baseline proves no repair and stays with independent adjudication. `qa show`,
+  both reviews and the receipt name these runs.
   Before each new seal QA rechecks failures since the previous seal against
   the candidate being sealed. An intermediate unsealed PASS cannot carry over.
   Nonblocking or unrelated pre-existing findings go to `agent-ops followup`

@@ -26,6 +26,17 @@ interface Replay {
   cases: readonly QaCase[];
   executions: ReadonlyMap<string, readonly QaExecution[]>;
   passed: ReadonlySet<string>;
+  /** Pins whose original test the controller ran again on this candidate and saw pass. */
+  replayed?: ReadonlySet<string>;
+}
+
+/** The failing case with its stored test files, exactly as the report observed it. */
+export interface QaOriginal {
+  readonly pin: string;
+  readonly identity: string;
+  readonly case: QaCase;
+  readonly attempt: string;
+  readonly materials: readonly QaMaterial[];
 }
 
 interface Origin {
@@ -35,10 +46,11 @@ interface Origin {
   identity: string | null;
   required: boolean;
   pairedOnly: boolean;
+  original: QaOriginal | null;
 }
 
 // Execution digests include the actual support files, even when the original plan did not list them.
-function identity(c: QaCase, version: QaVersion, runs: readonly QaExecution[]): string {
+export function qaCaseIdentity(c: QaCase, version: QaVersion, runs: readonly QaExecution[]): string {
   return canonicalJson({config: version.configHash, mode: c.mode,
     preconditions: c.preconditions, actions: c.actions, expected: c.expected,
     bindings: c.bindings.map(b => canonicalJson([b.runnerId, [...b.checkIds].sort(), [...b.redCheckIds ?? []].sort(),
@@ -118,22 +130,29 @@ async function origins({store, control}: Replay): Promise<Map<string, Origin>> {
         finding.executions.every(ref => observed.executions.some(e => e.digest === ref.digest) && attempt.executions.some(e => e.digest === ref.digest)) &&
         runs.every(e => e.caseId === c.id && e.run.phase === "candidate" && qaVersionMatches(e.version, report.version)) &&
         runs.some(e => c.bindings.some(b => b.runnerId === e.runnerId && aggregateAcceptanceRun(e.run, b.checkIds).status === "FAIL"));
-      const signature = valid ? identity(c, report.version, runs) : null;
+      const signature = valid ? qaCaseIdentity(c, report.version, runs) : null;
       const key = signature && c ? obligation(c, signature) : pin;
       const origin = result.get(key) ?? {finding, pin, identity: signature, pairedOnly: !!observed?.pendingAdjudications && !finding.introduced,
-        commits: new Set<string>(), required: c?.required ?? true};
+        commits: new Set<string>(), required: c?.required ?? true,
+        original: signature && c && attempt.lineage?.stored ? {pin, identity: signature, case: c, attempt: report.attempt.digest, materials: attempt.materials} : null};
       origin.commits.add(report.version.candidateCommit);
       result.set(key, origin);
     }
   }
+  // An original test that failed again stands for that candidate: running it once more would be a blind retry.
+  for (const digest of await reportsSinceSeal(store, control)) {
+    const report = await store.get({kind: "report", digest});
+    for (const {pin, status} of report.replays ?? []) if (status === "FAIL")
+      for (const origin of result.values()) if (origin.pin === pin) origin.commits.add(report.version.candidateCommit);
+  }
   return result;
 }
 
-/** Both the attempt and a fresh seal require the original proof on this candidate, even after an unsealed PASS. */
-export async function replayFindings(input: Replay, fresh: readonly QaFinding[] = [], pairedCases = new Set<string>()) {
+/** The failures this round's own cases leave open. */
+async function open(input: Replay): Promise<Map<string, Origin>> {
   const {cases, version, executions, passed} = input;
   const pending = await origins(input);
-  const signatures = new Map(cases.map(c => [c.id, identity(c, version, executions.get(c.id) ?? [])]));
+  const signatures = new Map(cases.map(c => [c.id, qaCaseIdentity(c, version, executions.get(c.id) ?? [])]));
   for (const [key, origin] of pending) {
     if (!origin.identity || origin.commits.has(version.candidateCommit)) continue;
     const covered = new Set(cases.filter(c => passed.has(c.id) && (!origin.required || c.required) &&
@@ -141,6 +160,26 @@ export async function replayFindings(input: Replay, fresh: readonly QaFinding[] 
       .flatMap(c => c.criterionIds));
     if (origin.finding.criterionIds.length && origin.finding.criterionIds.every(id => covered.has(id))) pending.delete(key);
   }
+  return pending;
+}
+
+/**
+ * Failures only their original test can still close: a new plan has a new author, whose files never have the old bytes.
+ * A test that failed on the baseline too cannot prove a repair, so it stays with independent adjudication.
+ */
+export async function qaOriginalsToReplay(input: Replay): Promise<QaOriginal[]> {
+  // This round's own run of the same operation stands, whatever it showed.
+  const repeated = new Set(input.cases.map(c => qaCaseIdentity(c, input.version, input.executions.get(c.id) ?? [])));
+  return [...(await open(input)).values()].flatMap(o => o.original && !o.pairedOnly && !o.commits.has(input.version.candidateCommit) &&
+    !repeated.has(o.original.identity) ? [o.original] : []);
+}
+
+/** Both the attempt and a fresh seal require the original proof on this candidate, even after an unsealed PASS. */
+export async function replayFindings(input: Replay, fresh: readonly QaFinding[] = [], pairedCases = new Set<string>()) {
+  const {cases, version, executions} = input;
+  const pending = await open(input);
+  for (const [key, origin] of pending) if (input.replayed?.has(origin.pin) && !origin.commits.has(version.candidateCommit)) pending.delete(key);
+  const signatures = new Map(cases.map(c => [c.id, qaCaseIdentity(c, version, executions.get(c.id) ?? [])]));
   const pins = new Map<string, string>(), findings: QaFinding[] = [], ids = new Set<string>();
   const pairedOnly = new Set<string>();
   function add(f: QaFinding, paired: boolean, pin?: string) {

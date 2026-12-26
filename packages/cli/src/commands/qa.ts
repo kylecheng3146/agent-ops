@@ -83,6 +83,7 @@ export async function runQaCommand(options: QaCommandOptions): Promise<CliEnvelo
           (show.explain.lastFailure.diagnostics === null ? "" : `; diagnostics ${show.explain.lastFailure.diagnostics}`)].filter(l => l !== null).join("");
       return okEnvelope("QA_SHOWN", data(show === undefined ? {} : {show}, renderQaStatus(status, taskId) + (show === undefined ? "" :
         `\nResults: PASS ${show.results.PASS}, FAIL ${show.results.FAIL}, UNKNOWN ${show.results.UNKNOWN}` +
+        (show.replays ?? []).map(r => `\nOriginal failing test run again: ${r.status} (${r.pin})`).join("") +
         `\nUsage (host-reported only): input ${show.usage.inputTokens}, output ${show.usage.outputTokens}, total ${show.usage.totalTokens}, cost ${show.usage.costUsd}` +
         why + (show.adjudication?.judgments ?? []).map(j =>
           `\nAdjudication (recorded): ${j.caseId}/${j.runnerId}/${j.checkId} ${j.disposition} (${j.location}): ${j.reason}`).join("") +
