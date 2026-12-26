@@ -727,6 +727,38 @@ export const proofChecks = {
     await f.commit(2, 'qa', 'next');
     assert.equal((await f.store.get((await run([answerCase])).report)).replays, undefined);
   }),
+  // The controller closed the finding with the original test; the reviewer gets that test's text beside the rewritten one.
+  'qa-review-material-replayed': () => fixture(async f => {
+    const {sealQaAttestation} = await load('runtime/src/qa/proof.js');
+    const run = async (cases, text = CASE_TEST, support = 'original') => f.execute((await f.prepare({cases})).generation, await stored(f, text, support));
+    await f.commit(3);
+    const red = await run([answerCase, nameCase]);
+    assert.equal(red.state, 'awaiting-repair');
+    await f.commit(2);
+    const green = await run([{...answerCase, expected: 'Two, in other words'}], CASE_TEST + '\n// rewritten', 'rewritten');
+    const report = await f.store.get(green.report);
+    assert.equal(report.replays?.length, 1, 'The original test closed the finding');
+    const sealed = await sealQaAttestation({store: f.store, version: f.version(), tasks: [f.record.task], gitRunner: f.gitRunner});
+    const {sealQaReceiptProof, qaProofMaterials} = await load('runtime/src/qa/gate.js');
+    assert.equal(typeof qaProofMaterials, 'function', 'runtime/src/qa/gate.js must export qaProofMaterials');
+    const proof = await sealQaReceiptProof(f.store, sealed.attestation, f.root);
+    const original = (await f.store.get(red.report)).attempt.digest;
+    const materials = await qaProofMaterials(f.store, proof, report.attempt.digest, f.root);
+    assert.equal(materials[0].attempt, report.attempt.digest, 'The current attempt comes first');
+    for (const digest of [report.attempt.digest, original])
+      for (const m of (await f.store.get({kind: 'attempt', digest})).materials) {
+        const row = materials.find(x => x.attempt === digest && x.materialPath === m.path);
+        assert.ok(row, `Material ${m.path} of attempt ${digest} is attached`);
+        assert.equal(row.content, (await f.store.readMaterial(m.digest)).toString('utf8'));
+      }
+    const files = new Map(materials.map(m => [m.path, m.digest]));
+    assert.ok([...files].every(([path, digest]) => path === `.agent-ops/tasks/qa-material/${digest}`), 'One file per distinct digest');
+    const only = (await f.store.get({kind: 'attempt', digest: original})).materials.find(m => !materials.some(x => x.attempt === report.attempt.digest && x.digest === m.digest));
+    assert.ok(only, 'The original test differs from the rewritten one');
+    const read = f.store.readMaterial.bind(f.store);
+    f.store.readMaterial = async digest => digest === only.digest ? null : await read(digest);
+    await assert.rejects(qaProofMaterials(f.store, proof, report.attempt.digest, f.root), {code: 'QA_MATERIAL_MISSING'});
+  }),
   'qa-original-replay-guards': async () => {
     // The delivery took over a path of the original files: the round still ends with a report and the finding stays open.
     await fixture(async f => {

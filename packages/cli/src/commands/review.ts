@@ -1137,7 +1137,7 @@ export async function runReviewCommand(
         }
       }
       const qaProofs: Array<{taskId: string; path: string; digest: string;
-        materials: Array<{path: string; role: string; digest: string; file: string}>}> = [];
+        materials: Array<{path: string; role: string; digest: string; file: string; attempt: string}>}> = [];
       const enrolled = context.records.filter(r => r.task.qa !== undefined);
       const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
       for (const record of enrolled) {
@@ -1148,7 +1148,7 @@ export async function runReviewCommand(
         for (const {path, digest, content} of materials)
           if (!contractArtifacts.some(a => a.path === path)) contractArtifacts.push({path, digest, content});
         qaProofs.push({taskId: record.task.id, path: artifact.path, digest: artifact.digest,
-          materials: materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path}))});
+          materials: materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path, attempt: m.attempt}))});
       }
       // Revisions repeat whole audits: keep each distinct one once, so repeats cannot outgrow the bound.
       const revisionSurfaces: Record<string, TaskSurface> = {};

@@ -225,11 +225,43 @@ export interface QaReviewMaterial {
   readonly content: string;
   readonly materialPath: string;
   readonly role: string;
+  /** Digest of the sealed attempt that used it; the same file may serve several attempts. */
+  readonly attempt: string;
 }
 const MAX_MATERIAL_BYTES = 4 * 1024 * 1024, MAX_MATERIALS_BYTES = 16 * 1024 * 1024;
 /**
+ * Every material of every attempt the sealed proof holds (current, corrections and their origins, reused comparisons,
+ * replayed originals), the current attempt first; one entry per attempt and material, one file per distinct digest.
+ * Missing, changed, non-UTF-8 or oversized material refuses instead of sending a partial set.
+ */
+export async function qaProofMaterials(store: FileQaStore, proof: QaReceiptProof, current: string, root: string): Promise<QaReviewMaterial[]> {
+  const attempts = Object.entries(proof.artifacts).filter(([key]) => key.startsWith("attempt/"))
+    .map(([key, sealed]) => ({digest: key.slice("attempt/".length), attempt: sealed.value as QaAttempt}))
+    .sort((a, b) => Number(b.digest === current) - Number(a.digest === current));
+  const materials: QaReviewMaterial[] = [], read = new Map<string, string>();
+  let total = 0;
+  for (const {digest: attemptDigest, attempt} of attempts) for (const material of attempt.materials) {
+    let text = read.get(material.digest);
+    if (text === undefined) {
+      // Legacy imports were committed, so their bytes are in the candidate checkout instead of the store.
+      const bytes = await store.readMaterial(material.digest) ?? (attempt.lineage?.stored === true ? null
+        : await readFile(join(root, ...material.path.split("/"))).catch(() => null));
+      total += bytes?.length ?? 0;
+      if (bytes != null && (bytes.length > MAX_MATERIAL_BYTES || total > MAX_MATERIALS_BYTES))
+        throw new AgentOpsError("QA_MATERIAL_TOO_LARGE", `QA material ${material.path} (${bytes.length} bytes, ${total} in total) exceeds the review attachment limit of 4 MiB per file and 16 MiB in all; nothing was truncated or sent.`);
+      text = bytes?.toString("utf8");
+      if (bytes == null || text === undefined || sha256(text) !== material.digest)
+        throw new AgentOpsError("QA_MATERIAL_MISSING", `QA material ${material.path} is missing, not UTF-8 text, or no longer matches its digest ${material.digest}; review needs the exact content of every QA material.`);
+      read.set(material.digest, text);
+    }
+    materials.push({path: `.agent-ops/tasks/qa-material/${material.digest}`, digest: material.digest, content: text,
+      materialPath: material.path, role: material.role, attempt: attemptDigest});
+  }
+  return materials;
+}
+/**
  * Reuse the sealed receipt format so a read-only reviewer can inspect the original controller records, plus every
- * material the proof's attempt used: stored materials are never committed, so the reviewer could not read them otherwise.
+ * material any attempt sealed in the proof used: stored materials are never committed, so the reviewer could not read them otherwise.
  */
 export async function qaReviewArtifact(store: FileQaStore, stored: StoredTaskRecord, version: QaVersion, root: string):
   Promise<{readonly path: string; readonly digest: string; readonly content: string; readonly materials: readonly QaReviewMaterial[]}> {
@@ -249,21 +281,8 @@ export async function qaReviewArtifact(store: FileQaStore, stored: StoredTaskRec
   const content = JSON.stringify({schemaVersion: 1, proof, historicalDecisions,
     integrity: {sealedValue: "sha256(JSON.stringify(value))", qaArtifactReference: "sha256(canonicalJson(value))", replayFileReference: "sha256(value as raw UTF-8 text)"},
     authority: "Only proof.attestation names current QA proof; historicalDecisions retain their original versions and are not answers to a new plan."}), digest = sha256(content);
-  const attempt = await store.get({...(await store.get({...attestation.report, kind: "report"})).attempt, kind: "attempt"});
-  const materials: QaReviewMaterial[] = [];
-  let total = 0;
-  for (const material of attempt.materials) {
-    // Legacy imports were committed, so their bytes are in the candidate checkout instead of the store.
-    const bytes = await store.readMaterial(material.digest) ?? (attempt.lineage?.stored === true ? null
-      : await readFile(join(root, ...material.path.split("/"))).catch(() => null));
-    total += bytes?.length ?? 0;
-    if (bytes != null && (bytes.length > MAX_MATERIAL_BYTES || total > MAX_MATERIALS_BYTES))
-      throw new AgentOpsError("QA_MATERIAL_TOO_LARGE", `QA material ${material.path} (${bytes.length} bytes, ${total} in total) exceeds the review attachment limit of 4 MiB per file and 16 MiB in all; nothing was truncated or sent.`);
-    const text = bytes?.toString("utf8");
-    if (bytes == null || text === undefined || sha256(text) !== material.digest)
-      throw new AgentOpsError("QA_MATERIAL_MISSING", `QA material ${material.path} is missing, not UTF-8 text, or no longer matches its digest ${material.digest}; review needs the exact content of every QA material.`);
-    materials.push({path: `.agent-ops/tasks/qa-material/${material.digest}`, digest: material.digest, content: text, materialPath: material.path, role: material.role});
-  }
+  const current = (await store.get({...attestation.report, kind: "report"})).attempt.digest;
+  const materials = await qaProofMaterials(store, proof, current, root);
   return {path: `.agent-ops/tasks/qa-proof/${stored.task.id}-${digest}.json`, digest, content, materials};
 }
 

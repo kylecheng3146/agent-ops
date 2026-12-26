@@ -396,10 +396,12 @@ canonical JSON object; execution evidence references hash the original raw UTF-8
 string in `entry.value`. Verify each representation against its own identity.
 
 QA materials are never committed, so both reviewer clones also receive each
-material the proof's attempt used as a plain file
+material any attempt sealed in the proof used (the current attempt, corrections
+and their origins, reused comparisons and replayed originals) as a plain file
 `.agent-ops/tasks/qa-material/<digest>` holding its exact bytes, unredacted and
 outside the 64 KiB inline task data. The manifest's `qaProofs[].materials`
-lists each one's `path`, `role`, `digest` and `file`; `shasum -a 256 <file>`
+lists each one's `path`, `role`, `digest`, `file` and the `attempt` digest that
+used it, one file per distinct digest; `shasum -a 256 <file>`
 equals `digest`. A missing, changed or non-UTF-8 material
 (`QA_MATERIAL_MISSING`), or one past 4 MiB or 16 MiB in all
 (`QA_MATERIAL_TOO_LARGE`), refuses review; nothing is truncated. A material

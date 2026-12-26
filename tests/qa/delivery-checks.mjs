@@ -679,6 +679,39 @@ export const deliveryChecks = {
     const previous = [data.history.report, ...data.history.previousReports];
     assert.equal(new Set(previous.map(r => r.attempt.digest)).size, previous.length, 'History reports name distinct attempts');
   }),
+  // A corrected proof also seals the failed original attempt; the reviewer gets that attempt's test text too.
+  'qa-review-material-attempts': () => fixture(async f => {
+    const {result} = await correctionTrial(f, 'correct');
+    assert.equal(result.state, 'passed');
+    const {qaReviewArtifact, qaDeliveryVersion, qaDeliveryTree} = await need('runtime/src/qa/gate.js', 'qaReviewArtifact', 'qaProofMaterials');
+    const report = await f.store.get(result.report);
+    const origin = await f.store.get(report.correction.origin);
+    const attempts = [report.attempt.digest, origin.attempt.digest];
+    assert.notEqual(attempts[0], attempts[1], 'The correction ran in its own attempt');
+    const version = qaDeliveryVersion({tasks: qaDeliveryTree((await f.tasks.read()).tasks, result.taskId).map(r => r.task), config,
+      candidateCommit: f.git(['rev-parse', 'HEAD']), sourceFingerprint: await f.fingerprint()});
+    const {materials} = await qaReviewArtifact(f.store, await f.record(result.taskId), version, f.root);
+    assert.equal(materials[0].attempt, attempts[0], 'The current attempt comes first');
+    for (const digest of attempts) {
+      const attempt = await f.store.get({kind: 'attempt', digest});
+      assert.ok(attempt.materials.length > 0);
+      for (const m of attempt.materials) {
+        const row = materials.find(x => x.attempt === digest && x.materialPath === m.path);
+        assert.ok(row, `Material ${m.path} of attempt ${digest} is attached`);
+        assert.deepEqual([row.digest, row.role, row.path], [m.digest, m.role, `.agent-ops/tasks/qa-material/${m.digest}`]);
+        assert.equal(row.content, (await f.store.readMaterial(m.digest)).toString('utf8'), 'Exact stored bytes');
+      }
+    }
+    // A material the original attempt used that is gone refuses review instead of sending the current attempt alone.
+    const lost = (await f.store.get({kind: 'attempt', digest: attempts[1]})).materials.find(m => !materials.some(x => x.attempt === attempts[0] && x.digest === m.digest));
+    assert.ok(lost, 'The corrected test differs from the original one');
+    const {sealQaReceiptProof, qaProofMaterials} = await load('runtime/src/qa/gate.js');
+    const proof = await sealQaReceiptProof(f.store, result.attestation, f.root);
+    const read = f.store.readMaterial.bind(f.store);
+    f.store.readMaterial = async digest => digest === lost.digest ? null : await read(digest);
+    await assert.rejects(qaProofMaterials(f.store, proof, attempts[0], f.root), {code: 'QA_MATERIAL_MISSING'});
+    f.store.readMaterial = read;
+  }),
   'qa-correction-case-set': () => fixture(async f => {
     const {result, events} = await correctionTrial(f, 'extra');
     const report = await f.store.get(result.report);
@@ -1239,7 +1272,7 @@ export const deliveryChecks = {
     assert.deepEqual(sent.contractArtifacts.filter(a => a.path.startsWith('.agent-ops/tasks/qa-material/')),
       materials.map(({path, digest, content}) => ({path, digest, content})), 'Every material travels with the review command');
     assert.deepEqual(JSON.parse(sent.contractManifest.content).qaProofs.map(p => p.materials),
-      [materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path}))], 'and the manifest says which file is which');
+      [materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path, attempt: m.attempt}))], 'and the manifest says which file is which, for which attempt');
     // Text the secret redactor would rewrite (but that is not credential-shaped) is attached byte-identical.
     const {redactSecrets} = await load('runtime/src/security/redact.js');
     const redactable = `${materials[0]?.content ?? ''}// password = "hunter2"\n`;

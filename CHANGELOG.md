@@ -6,7 +6,8 @@ All notable changes to the project are documented here.
 
 - Final reviewers of an enrolled delivery can now read the independent QA test
   files. QA materials are never committed, so the review snapshot carries each
-  material the QA proof used as `.agent-ops/tasks/qa-material/<digest>` with its
+  material any attempt of the QA proof used (including corrections and replayed
+  originals) as `.agent-ops/tasks/qa-material/<digest>` with its
   exact content, indexed by path, role and digest in the manifest's
   `qaProofs[].materials`; its SHA-256 equals the recorded digest. A missing or
   changed material (`QA_MATERIAL_MISSING`) or an oversized one
