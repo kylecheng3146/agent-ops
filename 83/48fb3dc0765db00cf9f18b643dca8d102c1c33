@@ -1,0 +1,9 @@
+worktree: manifest-revisions (agent-ops/manifest-revisions)
+session: 530ebf0e-d557-4552-a96f-b582bee35d35
+agent-ops task task-9e842e56-1cab-4d47-ad97-136d91a2add6: Keep long revision histories within the review manifest bound
+intent: Store each criterion and evidence path that the revisions of one manifest share once and let revisions list indexes, only when the plain manifest would pass 512 KiB. Lose nothing, keep every manifest that fits byte for byte, and keep the bound.
+criteria:
+- revision-history-fits: A review of a task whose repeated revision history alone would push the review manifest past 512 KiB runs. The manifest keeps every revision, complete and in order: each criterion and evidence path that revisions share is stored once in revisionRows, revisions list their indexes, and putting those rows and the named audit back gives exactly the stored revision. The manifest explains this mapping. Both language review specs and the changelog describe it. A history of distinct criteria that is still over 512 KiB after sharing ends in NOT_RUN scope-too-large without truncation or a started reviewer.
+- other-manifests-unchanged: A manifest that fits 512 KiB in its plain form is byte for byte the manifest written before, without revisionRows and with whole criteria and evidence paths in its revisions; sharing starts only when the complete plain manifest, audit rows and QA data included, would pass that size. Shared audit rows, QA data stored in the manifest and their digests behave as before.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/6ec35a2c77a2215be4035cc1994e174afcb76e6c2fe25f47eabf6e865cc493cc-8348fb3dc0765db00cf9f18b643dca8d102c1c33.json
+receipt-sha256: 1751d6f05ec68a3054f6254750c0387abd2d4118783df95602fe7f9e4e8927f5
