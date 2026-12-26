@@ -64,7 +64,7 @@ export const QA_ACTIONS: readonly QaAction[] = ["plan", "run", "show", "respond"
 export type CliAction = QaAction | EscapesAction | FollowupAction | RunAction | ConfigAction | TaskAction | TrustAction | ReviewAction | WorktreeAction;
 
 export interface ParsedArgs {
-  learningAction?: "list" | "run" | "show" | "replay" | "rollback" | "retire" | "retry" | "questions";
+  learningAction?: "list" | "run" | "show" | "replay" | "rollback" | "retire" | "retry" | "questions" | "history";
   learningId?: string;
   learningReceipt?: string;
   learningSuite?: string;
@@ -1418,7 +1418,7 @@ function parseLearningArgs(argv: readonly string[]): ParsedArgs {
   const args: ParsedArgs = {command: "learn", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
   if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "learn", json: argv.includes("--json")};
   const action = argv[0] === undefined || argv[0].startsWith("-") ? "list" : argv[0];
-  if (!["list", "run", "show", "replay", "rollback", "retire", "retry", "questions"].includes(action)) invalidValue("learn action", action);
+  if (!["list", "run", "show", "replay", "rollback", "retire", "retry", "questions", "history"].includes(action)) invalidValue("learn action", action);
   args.learningAction = action as ParsedArgs["learningAction"];
   const seen = new Set<string>();
   for (let i = argv[0] === action ? 1 : 0; i < argv.length; i++) {

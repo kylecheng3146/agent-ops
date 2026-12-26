@@ -393,9 +393,9 @@ process.exitCode = await runCli(
           const root = args.scope === "user"
             ? process.env.AGENT_OPS_HOME ?? homedir()
             : process.cwd();
-          // qa show only reads saved state: it starts nothing, background learning included.
+          // qa show, learn history and learn questions only read saved state: they start and import nothing, background learning included.
           if (args.scope !== "user" && !["init", "update", "uninstall", "followup", "escapes", "office"].includes(args.command) &&
-            !(args.command === "qa" && args.action === "show")) {
+            !(args.command === "qa" && args.action === "show") && !(args.command === "learn" && ["history", "questions"].includes(args.learningAction ?? ""))) {
             const collected = await reconcileRepositoryFollowups(root);
             for (const warning of [...collected.warnings, ...await reconcileRepositoryLearning(root, args.command !== "learn")]) process.stderr.write(`Warning: ${warning}\n`);
           }

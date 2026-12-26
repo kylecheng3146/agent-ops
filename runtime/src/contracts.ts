@@ -179,6 +179,8 @@ export interface LearningConfig {
   scheduling?: "advisory-frequency";
 }
 
+export type HistoryRetrieval = "shadow" | "ranked";
+
 export interface AgentOpsConfig {
   schemaVersion: typeof CONFIG_SCHEMA_VERSION;
   profiles: Profile[];
@@ -193,6 +195,8 @@ export interface AgentOpsConfig {
   /** Optional explicit registration; absence never enables model spending. */
   learning?: LearningConfig;
   criteriaAdvisory?: CriteriaAdvisoryConfig;
+  /** Absent: history cases are picked by shared paths. `shadow` also records the ranked order; `ranked` supplies it. */
+  historyRetrieval?: HistoryRetrieval;
   /** Project-only opt-in. Omission preserves the legacy path and spending. */
   qa?: import("./qa/types.js").QaConfig;
 }

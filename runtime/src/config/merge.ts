@@ -10,6 +10,7 @@ import type {
   VerificationCommand,
   LearningConfig,
   CriteriaAdvisoryConfig,
+  HistoryRetrieval,
   WorktreeConfig
 } from "../contracts.js";
 import type { QaConfig } from "../qa/types.js";
@@ -42,6 +43,7 @@ export interface ConfigProvenance {
   worktree?: EffectiveValue<WorktreeConfig>;
   learning?: EffectiveValue<LearningConfig>;
   criteriaAdvisory?: EffectiveValue<CriteriaAdvisoryConfig>;
+  historyRetrieval?: EffectiveValue<HistoryRetrieval>;
   qa?: EffectiveValue<QaConfig>;
 }
 
@@ -256,6 +258,7 @@ export function mergeConfigLayers(
   let worktree: EffectiveValue<WorktreeConfig> | undefined;
   let learning: EffectiveValue<LearningConfig> | undefined;
   let criteriaAdvisory: EffectiveValue<CriteriaAdvisoryConfig> | undefined;
+  let historyRetrieval: EffectiveValue<HistoryRetrieval> | undefined;
   let qa: EffectiveValue<QaConfig> | undefined;
 
   for (const layer of layers) {
@@ -269,6 +272,7 @@ export function mergeConfigLayers(
     // Registration is repository-specific; user defaults cannot enable automatic experiments.
     if (layer.source === "project" && layer.config.learning !== undefined) learning = effective(layer.config.learning, layer);
     if (layer.source === "project" && layer.config.criteriaAdvisory !== undefined) criteriaAdvisory = effective(layer.config.criteriaAdvisory, layer);
+    if (layer.source === "project" && layer.config.historyRetrieval !== undefined) historyRetrieval = effective(layer.config.historyRetrieval, layer);
     // A user-level default must never enroll a project without its own opt-in.
     if (layer.source === "project" && layer.config.qa !== undefined) qa = effective(layer.config.qa, layer);
     for (const profile of layer.config.profiles) {
@@ -332,6 +336,7 @@ export function mergeConfigLayers(
     reviewRoles: [...reviewRoles.values()],
     ...(learning === undefined ? {} : {learning}),
     ...(criteriaAdvisory === undefined ? {} : {criteriaAdvisory}),
+    ...(historyRetrieval === undefined ? {} : {historyRetrieval}),
     ...(qa === undefined ? {} : {qa}),
     ...(worktree === undefined ? {} : { worktree })
   };
@@ -356,6 +361,7 @@ export function mergeConfigLayers(
         }),
     ...(learning === undefined ? {} : {learning: learning.value}),
     ...(criteriaAdvisory === undefined ? {} : {criteriaAdvisory: criteriaAdvisory.value}),
+    ...(historyRetrieval === undefined ? {} : {historyRetrieval: historyRetrieval.value}),
     ...(qa === undefined ? {} : {qa: qa.value}),
     ...(worktree === undefined ? {} : { worktree: worktree.value })
   };

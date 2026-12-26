@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile as execute} from 'node:child_process';
-import {chmod, mkdir, readFile, rm, utimes, writeFile} from 'node:fs/promises';
+import {chmod, mkdir, readdir, readFile, rm, utimes, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -122,6 +122,31 @@ export const adviceChecks = {
       const prior = {...next.report.snapshot, history: [{id: 'historical-context-changed'}]};
       await writeFile(next.reportPath, JSON.stringify({...next.report, snapshot: prior}));
       assert.equal((await m.readCriteriaReview(f.root, unrelated)).stale, false, 'History changes alone never make a revise due');
+    });
+  },
+  'learning-history-modes': async () => {
+    const m = await adviceModules();
+    await withRepository(async f => {
+      const c = await delivered(m, f), store = new m.FileLearningStore(f.commonDir), [real] = await store.caseIds(), saved = await store.artifact('cases', real);
+      // Closer in every signal, but its receipt no longer proves it.
+      await store.addCase({...saved, provenance: {...saved.provenance, receiptDigest: 'e'.repeat(64)}, tasks: saved.tasks.map(t => ({...t, goal: 'Follow the source work again'}))});
+      const records = async kind => Promise.all((await readdir(join(store.directory, kind)).catch(() => [])).map(async n => JSON.parse(await readFile(join(store.directory, kind, n), 'utf8'))));
+      const run = async (id, options) => {
+        const spy = modelSpy(() => advice), before = (await records('retrieval')).length;
+        const result = await m.runCriteriaReview({root: f.root, commonDir: f.commonDir, learningSource: f.source, target: 'codex', runner: spy.runner,
+          task: {...c.records[0].task, id, surface, goal: 'Follow the source work again'}, ...options});
+        assert.equal(result.report.status, 'COMPLETED', JSON.stringify(result)); assert.equal(spy.requests.length, 1, 'No mode adds a model call');
+        const rows = await records('retrieval');
+        return {ids: result.report.snapshot.history.map(h => h.id), added: rows.length - before, record: rows.find(r => r.taskId === id), use: (await records('uses')).find(u => u.taskId === id), warnings: result.warnings};
+      };
+      const off = await run('task-mode-off', {});
+      assert.deepEqual([off.ids, off.added, 'retrieval' in off.use], [[real], 0, false], 'Without the setting nothing changes');
+      const shadow = await run('task-mode-shadow', {historyRetrieval: 'shadow'});
+      assert.deepEqual([shadow.ids, shadow.added, shadow.record?.supplied, 'retrieval' in shadow.use], [off.ids, 1, 'current', false]);
+      assert.deepEqual([shadow.record.visible, shadow.record.current.ids, shadow.record.ranked.ids], [2, [real], [real]], 'An unproven case is ordered but never supplied');
+      assert.ok(Number.isSafeInteger(shadow.record.milliseconds) && shadow.record.current.bytes > 0);
+      const ranked = await run('task-mode-ranked', {historyRetrieval: 'ranked'});
+      assert.deepEqual([ranked.ids, ranked.record.supplied, ranked.use.retrieval], [[real], 'ranked', 'ranked']);
     });
   },
   'learning-suite-eligibility': async () => {
@@ -424,6 +449,11 @@ export const automationChecks = {
       const receipts = join(f.commonDir, 'agent-ops/receipts');
       const before = await Promise.all((await readdir(receipts)).filter(n => n.endsWith('.json')).map(async n => [n, await readFile(join(receipts, n), 'utf8')]));
       const cli = await fixtureCli(f, {...config, reviewRoles: [{role: 'independent-review', targets: ['codex']}]});
+      // Commands that only report leave the missed delivery for an ordinary command, so what they report is what is stored.
+      for (const action of ['history', 'questions']) {
+        await cli.run(['learn', action]).catch(() => undefined);
+        assert.deepEqual(await store.caseIds(), [], `learn ${action} imports nothing`);
+      }
       await cli.run(['config', 'explain']);
       const ids = await store.caseIds(); assert.equal(ids.length, 1, 'A normal CLI use must recover the missed sealed delivery');
       await cli.run(['config', 'explain']); assert.deepEqual(await store.caseIds(), ids, 'Reconciliation is idempotent');

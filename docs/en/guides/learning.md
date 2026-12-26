@@ -172,6 +172,20 @@ its own; matches rank by overlapping non-hub paths, then newest first. These are
 unvalidated**, not verification evidence or experimentally adopted experience.
 No match adds no history. Exact references and model-reported use are recorded;
 old advice snapshots remain historical and are not rerun when history changes.
+The project field `historyRetrieval` changes how those cases are chosen; the three-case,
+12,000-byte and proof limits stay. `"ranked"` scores shared non-hub paths 35%, wording of
+goal, intent and criteria 25%, declared repair/ordinary type and scenario dimensions 20%,
+past reported use 15% and age in whole days since delivery 5%. A signal nobody recorded stays neutral. A case needs a
+shared path or clearly shared wording, so none may be supplied. Unused cases sink but are
+never excluded, and when all three were loaded before, the last place goes to a related
+case that never was. `"shadow"` still supplies the present order and only records both.
+Either runs locally without another model call and falls back to the present order.
+A task without audited paths is given no history either way, and no comparison is recorded.
+Remove the field to return to it; like any configuration change it needs renewed trust.
+`agent-ops learn history` summarizes the recorded comparisons and replays past advisories
+from what existed then, naming how many could not be rebuilt. It compares retrieval only:
+cases the model never saw are not known to help.
+
 That same existing data-only call may optionally propose source-linked candidates;
 an empty list is valid. There is no extra proposal CLI invocation, though the
 existing call gains bounded input/output tokens. Candidate authors and composition

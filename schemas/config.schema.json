@@ -465,6 +465,9 @@
         }
       }
     },
+    "historyRetrieval": {
+      "enum": ["shadow", "ranked"]
+    },
     "criteriaAdvisory": {
       "type": "object",
       "additionalProperties": false,

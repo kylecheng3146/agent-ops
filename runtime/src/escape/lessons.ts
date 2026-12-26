@@ -159,7 +159,7 @@ const wild = /[*?]/u;
 /** A plain path overlaps a glob that matches it; two wildcard globs overlap when one static prefix contains the other. */
 // ponytail: two wildcard globs are compared by static prefix only (src/**/*.md "overlaps" src/x/**); fine for a non-blocking notice.
 export function globsOverlap(a: string, b: string): boolean {
-  if (!wild.test(a)) return globMatcher(b)(a);
+  if (!wild.test(a)) return wild.test(b) ? globMatcher(b)(a) : a === b;
   if (!wild.test(b)) return globMatcher(a)(b);
   const [pa, pb] = [a, b].map(glob => glob.slice(0, glob.search(wild)));
   return pa!.startsWith(pb!) || pb!.startsWith(pa!);

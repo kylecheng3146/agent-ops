@@ -55,6 +55,7 @@ export async function reviewCreatedCriteria(root: string, task: AgentTask, rerun
     let result = await runCriteriaReview({root, task, parent, target: selection?.target,
       model: selection?.model, effort: selection?.effort, verification,
       ...(commonDir === undefined || checkouts === undefined ? {} : {commonDir, learningSource: {commonDir, mainRoot: checkouts.mainRoot, git: worktreeDependencies().git}}),
+      ...(config?.config.historyRetrieval === undefined ? {} : {historyRetrieval: config.config.historyRetrieval}),
       rerun, ...(trigger === undefined ? {} : {trigger}), signal: controller.signal, runner: registeredRunProofRunner(),
       unavailableCode,
       log: async (report, path) => {

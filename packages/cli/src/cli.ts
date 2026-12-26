@@ -113,6 +113,7 @@ export const COMMAND_HELP_TEXT: Readonly<Record<TopLevelCommand, string>> = {
        agent-ops learn retire [<adopted-version-digest>] --reason <text> [--json]
        agent-ops learn retry <automatic-job-digest> [--json]
        agent-ops learn questions [--suite <path>] [--json]
+       agent-ops learn history [--json]
 
 Explicit committed human-confirmed learning setup enables one repository-local background
 experiment on ordinary CLI use when an advisory has supplied a new applicable candidate.

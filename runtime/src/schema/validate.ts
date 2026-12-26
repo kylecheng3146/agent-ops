@@ -489,7 +489,7 @@ export function validateConfig(value: unknown): ValidationResult<AgentOpsConfig>
     "securityExceptions",
     "verification",
     "worktree",
-    "learning", "qa", "criteriaAdvisory"
+    "learning", "qa", "criteriaAdvisory", "historyRetrieval"
   ], CONFIG_SCHEMA_VERSION);
   if (isFailure(root)) {
     return root;
@@ -743,6 +743,8 @@ export function validateConfig(value: unknown): ValidationResult<AgentOpsConfig>
       return failure("INVALID_CRITERIA_ADVISORY", "$.criteriaAdvisory",
         "Expected nonempty unique targets and optional read-only host settings (agy model only).");
   }
+  if (root.historyRetrieval !== undefined && root.historyRetrieval !== "shadow" && root.historyRetrieval !== "ranked")
+    return failure("INVALID_HISTORY_RETRIEVAL", "$.historyRetrieval", "Expected shadow or ranked; omit the field for the present order.");
   if (root.learning !== undefined && !validLearningConfig(root.learning)) {
     return failure("INVALID_LEARNING_SETUP", "$.learning", "Learning registration requires bounded suite identity, confirmation flags and explicit settings.");
   }

@@ -67,6 +67,10 @@ All notable changes to the project are documented here.
   and leaves out those its strategy came from. `agent-ops learn questions`
   checks a bank and drafts unlabelled questions from sealed deliveries. A plain
   suite keeps its limit of 16 cases.
+- `historyRetrieval: "shadow" | "ranked"` (opt-in) orders past deliveries for the
+  criteria advisory by paths, wording, type and dimensions, past use and age.
+  Shadow supplies the present order and records both without another model
+  call. `agent-ops learn history` compares them and replays past advisories.
 
 ## [1.4.10] - 2026-12-11
 

@@ -310,7 +310,7 @@ native run 的 coordinator 最終驗收 MUST NOT 為同一份審查中已經回�
 - Note: standalone `review`、`batch` 與 child handoff 保留程序內 retry，永不讀寫 checkpoint。有未提交修改的 coordinator checkout 永不重放，原樣保留給既有 repair 處理。
 
 新的一般 criteria advice 可額外載入最多三筆路徑相關的完成歷史案例，總量限制
-12,000 bytes。這是歷史參考，轉用尚未驗證，不是 verify 證據或已採用經驗。
+12,000 bytes；選用 `historyRetrieval` 排序時，也接受用詞明顯相同的案例。這是歷史參考，轉用尚未驗證，不是 verify 證據或已採用經驗。
 僅提供去秘密後的最終事實及確切來源，不加入未採用的原始建議；無符合就不加入。
 私存確切載入引用及模型自報用途；history／library 更新不重跑舊快照。
 既有 data-only 呼叫可選擇回傳來源連結候選（含空清單），增加受限輸入／輸出

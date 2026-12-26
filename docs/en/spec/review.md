@@ -355,7 +355,8 @@ most once per immutable final attempt.
 - Note: Standalone `review`, `batch` and child handoff keep their in-process retry and never read or write checkpoints. An uncommitted coordinator checkout is never replayed; it is left untouched for the existing repair.
 
 New ordinary criteria advice may additionally load at most three path-relevant
-completed historical cases within 12,000 bytes. This is historical reference
+completed historical cases within 12,000 bytes; the opt-in `historyRetrieval`
+order also accepts cases related by clearly shared wording. This is historical reference
 whose transfer is unvalidated, not verification evidence or adopted experience.
 Only redacted final facts and exact provenance are supplied, never raw unadopted
 recommendations. No match adds no history. Exact loaded references and

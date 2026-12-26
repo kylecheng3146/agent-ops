@@ -6,6 +6,8 @@ import {readDeliveredReceipt} from "../../../../runtime/src/followup/receipt.js"
 import {calculateConfigHash} from "../../../../runtime/src/config/hash.js";
 import {digest, invalid, object, parseSuite, redactData} from "../../../../runtime/src/learning/data.js";
 import {bankStatus, draftQuestions, isBank, parseBank} from "../../../../runtime/src/learning/bank.js";
+import {replayRetrieval} from "../../../../runtime/src/learning/intake.js";
+import {retrievalSummary} from "../../../../runtime/src/learning/ranking.js";
 import {FileLearningStore} from "../../../../runtime/src/learning/store.js";
 import {scheduleGroups} from "../../../../runtime/src/learning/schedule.js";
 import {advisoryAlignment, advisoryTargetMismatch, manualLearningSettings} from "../../../../runtime/src/learning/setup.js";
@@ -65,6 +67,12 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
       drafts, unreadableDeliveries: unreadable,
       next: "Drafts carry no answers. One session labels, another one verifies the source, the gap and the labels; only a person records human approval or sets humanConfirmed."};
     return okEnvelope("LEARNING_QUESTIONS", {...result, text: JSON.stringify(result, null, 2)});
+  }
+  if (action === "history") {
+    const {rows, ...replay} = await replayRetrieval(context.commonDir);
+    const result = {recorded: await retrievalSummary(context.commonDir), replay,
+      note: "The replay rebuilds past advisories from what existed then. Neither part shows that a case the model never saw would have helped."};
+    return okEnvelope("LEARNING_HISTORY", {...result, rows, text: JSON.stringify(result, null, 2)});
   }
   if (action === "retry") {
     await (await productionLearningAutomation(cwd)).retry(args.learningId!);

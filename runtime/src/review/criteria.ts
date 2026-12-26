@@ -3,7 +3,7 @@ import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
-import type {AgentTask, ReviewTargetId} from "../contracts.js";
+import type {AgentTask, HistoryRetrieval, ReviewTargetId} from "../contracts.js";
 import {canonicalJson} from "../config/hash.js";
 import {includedGlobs, pathMatchedLessons, type EscapeLesson} from "../escape/lessons.js";
 import {sha256} from "../fs/hash.js";
@@ -17,7 +17,8 @@ import {buildTargetInvocation} from "./invocation.js";
 import {extractReviewObject} from "./extract.js";
 import {extractUsage, type ReviewUsage} from "./usage.js";
 import {FileLearningStore, matchingExperiences, type ExperienceContext} from "../learning/store.js";
-import {matchingCompletedCases, type HistoricalCaseContext, type LearningSource} from "../learning/intake.js";
+import {compareRetrieval, matchingCompletedCases, queryOf, type HistoricalCaseContext, type LearningSource, type RetrievalComparison} from "../learning/intake.js";
+import {workKind} from "../learning/ranking.js";
 import {CandidateStore, validateHistoricalAdvice, historicalAdviceSchema, type HistoricalAdvice} from "../learning/history.js";
 import {isLoginFailure, isNetworkFailure} from "./host-sandbox.js";
 
@@ -144,6 +145,7 @@ export interface CriteriaReviewOptions {
   commonDir?: string;
   /** Source validation is available only for ordinary data-only advisory, never formal reviewers. */
   learningSource?: LearningSource;
+  historyRetrieval?: HistoryRetrieval;
   rerun?: boolean;
   trigger?: CriteriaReviewTrigger;
   signal?: AbortSignal;
@@ -229,8 +231,16 @@ export async function runCriteriaReview(options: CriteriaReviewOptions): Promise
   const experiences = options.commonDir === undefined ? [] : await matchingExperiences(options.commonDir,
     includedGlobs(task.surface, options.parent?.surface),
     target === undefined || model === undefined || effort === undefined ? undefined : {target, model, effort}).catch(() => {learningWarnings.push("Local learning context unavailable; baseline advisory retained."); return [];});
-  const history = options.learningSource === undefined ? [] : await matchingCompletedCases(options.learningSource,
-    includedGlobs(task.surface, options.parent?.surface)).catch(() => {learningWarnings.push("Historical context unavailable; baseline advisory retained."); return [];});
+  let comparison: RetrievalComparison | undefined;
+  const history = options.learningSource === undefined ? [] : await (async source => {
+    const query = options.historyRetrieval === undefined ? null : queryOf(criteriaSnapshot(task, options.parent), workKind([{...task}]));
+    if (query !== null) try {
+      const both = await compareRetrieval(source, query);
+      comparison = both.comparison;
+      return options.historyRetrieval === "ranked" ? both.ranked : both.current;
+    } catch {learningWarnings.push("Ranked history unavailable; the present order was used.");}
+    return await matchingCompletedCases(source, includedGlobs(task.surface, options.parent?.surface));
+  })(options.learningSource).catch(() => {learningWarnings.push("Historical context unavailable; baseline advisory retained."); return [];});
   const path = reportPath(root, task.id),
     snapshot = criteriaSnapshot(task, options.parent, options.verification, await matchedLessons(root, task, options.parent), experiences, history);
   const snapshotHash = sha256(canonicalJson(snapshot)), started = Date.now();
@@ -329,7 +339,8 @@ export async function runCriteriaReview(options: CriteriaReviewOptions): Promise
           await candidates.enqueue({taskId: task.id, attemptId: report.attemptId, snapshotHash: report.snapshotHash,
             history, candidates: report.advice?.candidates ?? []});
           await new FileLearningStore(options.learningSource.commonDir).archive("uses", {taskId: task.id,
-            attemptId: report.attemptId, loadedHistory: history, modelReportedUses: report.advice?.historicalUses ?? []});
+            attemptId: report.attemptId, loadedHistory: history, modelReportedUses: report.advice?.historicalUses ?? [],
+            ...(options.historyRetrieval === "ranked" && comparison !== undefined ? {retrieval: "ranked"} : {})});
         }
         if (options.commonDir !== undefined && experiences.length > 0) {
           const used = experiences.flatMap(experience => {
@@ -341,6 +352,13 @@ export async function runCriteriaReview(options: CriteriaReviewOptions): Promise
             status: report.status, loaded: experiences, modelReportedUses: used});
         }
       } catch {warnings.push("Advisory report could not be saved; this is not proof of a completed review.");}
+      // The other order's cases were never shown, so this says how the orders differ, not which one helps. Recorded last and
+      // on its own, so an optional comparison never costs the report or a use record.
+      try {
+        if (options.commonDir !== undefined && comparison !== undefined && report.invocations > 0)
+          await new FileLearningStore(options.commonDir).archive("retrieval", {taskId: task.id, attemptId: report.attemptId, startedAt: report.startedAt,
+            supplied: options.historyRetrieval === "ranked" ? "ranked" : "current", ...comparison});
+      } catch {warnings.push("The order comparison could not be recorded.");}
     }
     try {await options.log?.(report, path);} catch {warnings.push("Advisory local log could not be written.");}
     if (directory !== undefined) await rm(directory, {recursive: true, force: true}).catch(() => undefined);

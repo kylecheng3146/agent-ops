@@ -86,7 +86,7 @@ export class FileLearningStore {
           (h.from === null || (v.versions as unknown[]).includes(h.from)) && (h.to === null || (v.versions as unknown[]).includes(h.to)))) invalid("Invalid learning state; preserved.");
     return v as unknown as LearningState;
   }
-  async archive(kind: "trials" | "versions" | "uses" | "cases", value: unknown): Promise<string> {
+  async archive(kind: "trials" | "versions" | "uses" | "cases" | "retrieval", value: unknown): Promise<string> {
     const safe = redactData(value), id = digest(safe), body = JSON.stringify(safe);
     if (Buffer.byteLength(body) > 4 * 1024 * 1024) invalid("Learning artifact exceeds 4 MiB.");
     const path = join(this.directory, kind, id + ".json");
