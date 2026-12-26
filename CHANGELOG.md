@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-26
+
 - A task whose large surface audit was revised many times no longer ends in
   `NOT_RUN / scope-too-large` because of its own history. The review manifest
   keeps each distinct earlier audit once in `revisionSurfaces`, and every
