@@ -7,7 +7,7 @@ import { AgentOpsError } from "../fs/paths.js";
 import { nativeProcessGroupAlive, signalNativeProcessGroup } from "../run/hosts/util.js";
 import { nativeProcessIdentity } from "../run/transport.js";
 import type { FileQaStore } from "./store.js";
-import type { QaControl, QaOwner, QaSelfTest, QaSession, QaState, QaUsage } from "./types.js";
+import type { QaContribution, QaControl, QaOwner, QaSelfTest, QaSession, QaState, QaUsage } from "./types.js";
 
 const exec = promisify(execFile);
 /** Agy keeps its read-only reviewer uses; it is never a writable QA author. */
@@ -110,6 +110,32 @@ export async function qaOwnerStatus(owner: QaOwner, probe: QaProcessProbe = nati
   return probe.groupAlive(owner.processId) ? "live" : "dead";
 }
 
+/** Whether another live controller is executing this task's stored material; a dead one never blocks. */
+export async function qaExecuting(control: QaControl | null, controllerId: string | null, probe: QaProcessProbe = nativeQaProbe): Promise<boolean> {
+  const executor = control?.executor;
+  return executor !== undefined && executor.controllerId !== controllerId && await probe.identity(executor.processId) === executor.processIdentity;
+}
+/**
+ * Execution, judgment and sealing hold no session, so the controller itself is registered until its round is over:
+ * a second controller is refused instead of making both fail.
+ */
+export async function startQaExecution(store: FileQaStore, released: QaControl, controllerId: string, now: string,
+  probe: QaProcessProbe = nativeQaProbe): Promise<QaControl> {
+  const processIdentity = await probe.identity(process.pid);
+  // Without an identity its end could never be confirmed; a paid author answer is then still stored, unregistered.
+  if (processIdentity === null) return released;
+  return await store.updateControl(released.taskId, released.revision, saved => ({...saved!, revision: saved!.revision + 1,
+    executor: {controllerId, processId: process.pid, processIdentity}, updatedAt: now})).catch(stale);
+}
+export async function endQaExecution(store: FileQaStore, taskId: string, controllerId: string, now: string): Promise<void> {
+  // A concurrent answer or stop may move the revision once; a leftover entry ends with this process anyway.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const saved = await store.readControl(taskId).catch(() => null);
+    if (saved?.executor?.controllerId !== controllerId) return;
+    const {executor: _ended, ...rest} = saved;
+    if (await store.updateControl(taskId, saved.revision, () => ({...rest, revision: rest.revision + 1, updatedAt: now})).then(() => true, () => false)) return;
+  }
+}
 export interface QaClaim {
   readonly taskId: string;
   readonly controllerId: string;
@@ -137,6 +163,8 @@ export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promis
     current = await store.updateControl(claim.taskId, current.revision, saved => ({...saved!, revision: saved!.revision + 1,
       owner: null, state: "blocked", updatedAt: claim.now}));
   }
+  if (await qaExecuting(current, claim.controllerId, claim.probe))
+    throw new AgentOpsError("QA_WRITER_LIVE", "Another controller is still executing QA for this task; wait for it.");
   // A saved self-test stop holds even when the controller ended before it could disable continuation.
   if (current !== null && (!current.continuation || current.selfTest?.rounds.at(-1)?.outcome === "stopped") && claim.explicit !== true)
     throw new AgentOpsError("QA_CONTINUATION_DISABLED", "QA was stopped for this task; only an explicit QA command may continue it.");
@@ -153,6 +181,9 @@ export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promis
     // An owned generation cannot also hold a sealed verdict; a claimed native pause is consumed.
     attestation: null, progress: saved?.progress ?? null, updatedAt: claim.now,
     ...(saved?.decisions === undefined ? {} : {decisions: saved.decisions}),
+    ...(saved?.executor?.controllerId === claim.controllerId ? {executor: saved.executor} : {}),
+    // Stored work survives only a claim made to execute it; a new planner or author replaces it.
+    ...(saved?.contribution !== undefined && saved.contribution.session.sessionId === claim.session.sessionId ? {contribution: saved.contribution} : {}),
     // A resumed session, or an automatic replacement for one that was still correcting, keeps the count.
     ...(saved?.selfTest !== undefined && (saved.selfTest.sessionId === claim.session.sessionId ||
       ((claim.explicit !== true || claim.failover === true) && saved.selfTest.rounds.at(-1)?.outcome === "correction")) ? {selfTest: saved.selfTest} : {})}));
@@ -182,6 +213,10 @@ export async function recordQaSelfTest(store: FileQaStore, held: QaControl, self
     if (!owns(current, held)) throw new AgentOpsError("QA_STALE_WRITER", "Stop or takeover fenced this QA self-test.");
     return {...current, revision: current.revision + 1, selfTest, updatedAt: now};
   }).catch(stale);
+}
+/** Saves the stored answer of the author that just released this generation. */
+export async function keepQaContribution(store: FileQaStore, released: QaControl, contribution: QaContribution, now: string): Promise<QaControl> {
+  return await store.updateControl(released.taskId, released.revision, current => ({...current!, revision: current!.revision + 1, contribution, updatedAt: now})).catch(stale);
 }
 type ReleasePatch = Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native" | "adjudication">>;
 /** Releases only the exact generation and owner that claimed it; anything else is a stale result. */
@@ -226,7 +261,9 @@ export async function stopQa(store: FileQaStore, taskId: string, now: string, pr
         "The registered QA process group has not stopped; ownership is preserved and takeover is refused.");
     }
   }
-  return await store.updateControl(taskId, fenced.revision, saved => ({...saved!, revision: saved!.revision + 1,
+  // A round still executing can no longer save anything, so a stop frees its place at once.
+  const {executor: _fenced, ...rest} = fenced;
+  return await store.updateControl(taskId, fenced.revision, () => ({...rest, revision: rest.revision + 1,
     owner: null, state: "stopped", continuation: false, updatedAt: now}));
 }
 

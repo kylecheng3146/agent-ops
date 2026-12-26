@@ -6,6 +6,7 @@ import { canonicalJson } from "../config/hash.js";
 import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { materialPath } from "../schema/acceptance.js";
+import { withPrivateFileLock } from "../security/permissions.js";
 import type { FileQaStore } from "./store.js";
 import type { QaAuthorResponse, QaMaterial, QaMaterialLineage } from "./types.js";
 
@@ -157,6 +158,27 @@ export async function placeQaMaterials(root: string, store: FileQaStore, materia
     throw error;
   }
   return remove;
+}
+
+/** Only the holder may place or remove QA copies in a delivery checkout. */
+export async function withQaMaterialLock<T>(store: FileQaStore, taskId: string, action: () => Promise<T>): Promise<T> {
+  return await withPrivateFileLock(join(store.directory, "control", `${taskId}.materials`), store.commonDir, action);
+}
+/**
+ * An interrupted execution leaves its copies in the delivery checkout. Only a file that is still untracked and still has
+ * the stored bytes is removed; anything else is the developer's.
+ */
+export async function removeLeftQaMaterials(root: string, materials: readonly QaMaterial[]): Promise<void> {
+  if (materials.length === 0) return;
+  const left = new Set(nulList(await gitOutput(root, ["ls-files", "--others", "-z", "--", ...materials.map(m => `:(literal)${m.path}`)])));
+  for (const {path, digest} of materials) {
+    if (!left.has(path) || qaMaterialPathReason(path) !== null || await realFile(root, path) !== null) continue;
+    const file = join(root, ...path.split("/"));
+    if (sha256(await readFile(file)) !== digest) continue;
+    await rm(file);
+    for (let parts = path.split("/").slice(0, -1); parts.length > 0; parts = parts.slice(0, -1))
+      if (!await rmdir(join(root, ...parts)).then(() => true, () => false)) break;
+  }
 }
 
 /**

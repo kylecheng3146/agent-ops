@@ -196,13 +196,22 @@ export function parseQaArtifact<K extends QaArtifactKind>(kind: K, value: unknow
   return structuredClone(value) as QaArtifacts[K];
 }
 /** Strict: an unknown key, a stale binding shape or a non-material role is a rejected response, not a partial one. */
+const requestedEdits = (v: unknown) => list(v, e => shape(e, ["path", "reason"]) && text(e.path) && text(e.reason));
+const authorNotes = (v: unknown) => list(v, o => shape(o, ["caseId", "notes"]) && qaId(o.caseId) && strings(o.notes, text, 1));
+/** Only a freshly authored answer is kept, so its lineage names one commit. */
+function contribution(v: unknown): boolean {
+  return shape(v, ["plan", "session", "startedAt", "usage", "materials", "materialDigest", "lineage", "observations", "questions", "requestedEdits"], ["selfTest"]) &&
+    validQaReference(v.plan, "plan") && session(v.session) && date(v.startedAt) && usage(v.usage) && list(v.materials, material) && hash(v.materialDigest) &&
+    shape(v.lineage, ["authoredCommit", "importedCommit"], ["stored"]) && commitIdentity(v.lineage.authoredCommit) &&
+    v.lineage.importedCommit === v.lineage.authoredCommit && v.lineage.stored === ((v.materials as unknown[]).length > 0 ? true : undefined) &&
+    authorNotes(v.observations) && uniqueIds(v.questions, question) && requestedEdits(v.requestedEdits) && (v.selfTest === undefined || selfTest(v.selfTest));
+}
 export function parseQaAuthorResponse(v: unknown): QaAuthorResponse {
   if (!shape(v, ["schemaVersion", "generation", "plan", "candidateCommit", "materials", "requestedEdits", "observations", "questions"]) ||
       v.schemaVersion !== 1 || !integer(v.generation, 1) || !hash(v.plan) || !commitIdentity(v.candidateCommit) ||
       !list(v.materials, m => shape(m, ["path", "role", "caseIds"]) && text(m.path) && oneOf(m.role, ["test", "fixture", "helper"]) && strings(m.caseIds, qaId, 1)) ||
       new Set(v.materials.map(m => (m as RecordValue).path)).size !== v.materials.length ||
-      !list(v.requestedEdits, e => shape(e, ["path", "reason"]) && text(e.path) && text(e.reason)) ||
-      !list(v.observations, o => shape(o, ["caseId", "notes"]) && qaId(o.caseId) && strings(o.notes, text, 1)) || !uniqueIds(v.questions, question))
+      !requestedEdits(v.requestedEdits) || !authorNotes(v.observations) || !uniqueIds(v.questions, question))
     throw new AgentOpsError("QA_RESPONSE_INVALID", "QA author response has an unsupported schema or invalid bounded data.");
   return structuredClone(v) as unknown as QaAuthorResponse;
 }
@@ -223,7 +232,8 @@ function adjudication(v: unknown): boolean {
 }
 export function parseQaControl(v: unknown): QaControl {
   if (!shape(v, ["schemaVersion", "taskId", "revision", "generation", "state", "continuation", "owner", "plan", "attempt", "report", "attestation", "progress", "updatedAt"],
-      ["decisions", "native", "adjudication", "failedReplay", "selfTest"]) || (v.selfTest !== undefined && !selfTest(v.selfTest)) ||
+      ["decisions", "native", "adjudication", "failedReplay", "selfTest", "contribution", "blocker", "executor"]) || (v.executor !== undefined && !(shape(v.executor, ["controllerId", "processId", "processIdentity"]) &&
+        text(v.executor.controllerId, 256) && integer(v.executor.processId, 1) && text(v.executor.processIdentity, 256))) || (v.blocker !== undefined && !text(v.blocker, 256)) || (v.contribution !== undefined && !contribution(v.contribution)) || (v.selfTest !== undefined && !selfTest(v.selfTest)) ||
       (v.failedReplay !== undefined && !(shape(v.failedReplay, ["pairs", "materialDigest", "executions"]) && executionPairs(v.failedReplay.pairs) &&
         hash(v.failedReplay.materialDigest) && list(v.failedReplay.executions, r => validQaReference(r, "execution"), 2, 2))) || (v.adjudication !== undefined && !adjudication(v.adjudication)) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
       (v.native !== undefined && !(shape(v.native, ["session", "nativeSessionId", "checkout", "reason", "resetAt", "observedAt"]) && session(v.native.session) &&

@@ -36,6 +36,13 @@ All notable changes to the project are documented here.
   `QA_AUTHOR_SELF_TEST_STOPPED`; a failed install stops with `QA_SETUP_FAILED`
   before any author session. The self-test is saved as diagnosis only: baseline
   and candidate still run in their own clean clones, and only they can seal.
+- An interrupted QA continues inside its own task. A controller killed after
+  the author answered re-uses the stored material, questions and usage instead
+  of paying for another author, and removes its own unchanged copies from the
+  checkout. `qa show` now names the owner, what can be reused and the next step,
+  and finds a task held by another worktree. Without the task contract it
+  reports saved state only, never a current PASS. Finished tasks are no longer
+  run again by `verify`.
 
 ## [1.4.10] - 2026-12-11
 

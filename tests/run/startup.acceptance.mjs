@@ -42,6 +42,7 @@ import {materialStoreChecks, helperMaterialChecks} from '../qa/material-store-ch
 import {hostFailoverChecks} from '../qa/host-failover-checks.mjs';
 import {authorTurnEndChecks} from '../qa/author-turn-end-checks.mjs';
 import {authorSelfTestChecks} from '../qa/author-self-test-checks.mjs';
+import {recoveryChecks} from '../qa/recovery-checks.mjs';
 import {redactionChecks} from '../security/redaction-checks.mjs';
 import {batchPrecheckChecks} from '../review/batch-precheck-checks.mjs';
 import {severityBlockingChecks} from '../review/severity-blocking-checks.mjs';
@@ -180,6 +181,7 @@ const checks = {
   ...hostFailoverChecks,
   ...authorTurnEndChecks,
   ...authorSelfTestChecks,
+  ...recoveryChecks,
   ...redactionChecks,
   ...batchPrecheckChecks,
   ...helperMaterialChecks,

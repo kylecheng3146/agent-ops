@@ -6,7 +6,7 @@ import { gitRunner } from "../escape/rules.js";
 import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { collectQaFollowups } from "../followup/intake.js";
-import { readPrivateFile, withPrivateFileLock } from "../security/permissions.js";
+import { readPrivateFile } from "../security/permissions.js";
 import { qaTaskContractHash, qaTreeContractHash } from "../task/contract.js";
 import { replayAcceptance, replayQaFailure, type AcceptanceReplayOptions } from "../verify/acceptance-replay.js";
 import { aggregateAcceptanceRun, makeAcceptanceRun, type AcceptanceAggregate, type AcceptanceRun } from "../verify/acceptance-protocol.js";
@@ -16,7 +16,7 @@ import type { VerificationProcessRunner } from "../verify/spawn.js";
 export { withStoredSupport } from "./finding-replay.js";
 import { qaCaseIdentity, qaOriginalsToReplay, replayFindings, sealedCorrections, withStoredSupport, type QaOriginal } from "./finding-replay.js";
 import { validCorrection } from "./correction.js";
-import { placeQaMaterials } from "./materials.js";
+import { placeQaMaterials, withQaMaterialLock } from "./materials.js";
 import { qaContractsMatch, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
 import type { QaAttempt, QaAuthorResponse, QaCase, QaCorrection, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaOriginalReplay, QaPendingAdjudication, QaPlan,
@@ -242,7 +242,7 @@ async function runCases(options: ReplayOptions, runnable: readonly QaCase[], sto
     }};
   const replay = async () => {await (historical ? replayQaFailure(input, version.candidateCommit) : replayAcceptance(input)); return refs;};
   // Stored materials exist in the checkout only under this controller lock, while executing; removed even on failure.
-  return stored.length === 0 ? await replay() : await withPrivateFileLock(join(store.directory, "control", `${taskId}.materials`), store.commonDir, async () => {
+  return stored.length === 0 ? await replay() : await withQaMaterialLock(store, taskId, async () => {
     const remove = await placeQaMaterials(options.root, store, stored);
     try {return await replay();} finally {await remove();}
   });
@@ -417,8 +417,10 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const repairable = (f: QaFinding) => !options.adjudicate || !pairedOnly.has(f.id);
   const state: QaState = noProgress ? "blocked" : blocking.some(repairable) ? "awaiting-repair"
     : blocking.length + unmet.length + environment.length > 0 ? "blocked" : open.length > 0 ? "awaiting-input" : "testing";
-  const saved = await store.updateControl(taskId, control.revision, current => ({...current!, revision: current!.revision + 1, state, attempt, report: reportRef,
-    progress, continuation: !noProgress, updatedAt: now()})).catch(error => {
+  const saved = await store.updateControl(taskId, control.revision, current => {
+    const {contribution: _recorded, ...rest} = current!;
+    return {...rest, revision: rest.revision + 1, state, attempt, report: reportRef, progress, continuation: !noProgress, updatedAt: now()};
+  }).catch(error => {
     if (error instanceof AgentOpsError && error.code === "QA_CONTROL_CHANGED")
       throw new AgentOpsError("QA_STALE_WRITER", "QA control moved (stop, takeover or another result); this result is rejected.", {cause: error});
     throw error;

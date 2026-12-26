@@ -289,12 +289,35 @@ export interface QaFailedReplay {
   readonly materialDigest: string;
   readonly executions: readonly QaReference[];
 }
+/**
+ * An author's answer whose bytes are stored but whose checks are not recorded yet. A controller that ends in between
+ * continues from here, questions and usage included, instead of paying for another author.
+ */
+export interface QaContribution {
+  readonly plan: QaReference;
+  readonly session: QaSession;
+  readonly startedAt: string;
+  readonly usage: QaUsage;
+  readonly materials: readonly QaMaterial[];
+  readonly materialDigest: string;
+  readonly lineage: QaMaterialLineage;
+  readonly observations: QaAuthorResponse["observations"];
+  readonly questions: readonly QaQuestion[];
+  readonly requestedEdits: QaAuthorResponse["requestedEdits"];
+  readonly selfTest?: QaSelfTest;
+}
+export interface QaExecutor {readonly controllerId: string; readonly processId: number; readonly processIdentity: string}
 export interface QaControl {
+  readonly contribution?: QaContribution;
   /** Self-test rounds of the current author session; a resumed session keeps its count. */
   readonly selfTest?: QaSelfTest;
   readonly adjudication?: QaAdjudication;
   /** A corrected test that failed on the baseline or the original failing commit. Running it again cannot clear it. */
   readonly failedReplay?: QaFailedReplay;
+  /** Why the last finished round could not go on: its blocker or error code. The next claim drops it. */
+  readonly blocker?: string;
+  /** The controller that now executes, judges or seals stored material. No session owns the control meanwhile. */
+  readonly executor?: QaExecutor;
   readonly schemaVersion: 1;
   readonly taskId: string;
   readonly revision: number;

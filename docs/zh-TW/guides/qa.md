@@ -111,7 +111,7 @@ planner 可用 `agy`、`codex`、`claude`，author 只可用 `codex` 和 `claude
 | --- | --- |
 | `agent-ops qa plan --task <id> --yes` | 在獨立唯讀工作階段規劃或重新規劃。對尚未登記、仍在進行中的根 task 會**採用** QA（此後為必要），若實作已開始則標記為**晚**（late）規劃。 |
 | `agent-ops qa run --task <id> --yes [--base <ref>]` | 在已 commit 的候選版本上撰寫、匯入、執行並封存；回報真實狀態。 |
-| `agent-ops qa show --task <id> [--json]` | 從私有狀態讀取計畫、結果、問題、native 暫停與用量；不啟動任何模型、host 或 runner。 |
+| `agent-ops qa show --task <id> [--json]` | 從私有狀態讀取計畫、結果、問題、native 暫停與用量，並列出 owner、可沿用的部分與下一步；也能找到其他 worktree 的 task。不啟動任何模型、host 或 runner。 |
 | `agent-ops qa respond --task <id> --question <id> --answer <text>` | 記錄一則真人對 QA 所提問題的回答。 |
 | `agent-ops qa stop --task <id>` | 隔離並停止此 task 的一般 QA 寫入者；在明確執行 `qa plan` 或 `qa run` 前不會繼續。隔離 clone 會保留供診斷。 |
 
@@ -119,6 +119,21 @@ planner 可用 `agy`、`codex`、`claude`，author 只可用 `codex` 和 `claude
 或 NOT_REQUIRED）、未解決的阻擋問題、待回答問題與阻擋原因，並與 verify 覆蓋率分開。
 Office 在房間詳細資料與 QA 狀態看板上以「獨立 QA」顯示同樣內容，和「驗證」分開。
 閒置、停止或已結束的 QA 檢視會在一般的兩小時視窗後從 Office 退場；私有紀錄保留。
+
+## 中斷之後
+
+重新執行同一個 `verify --task`、`qa run` 或交付即可。QA 會先確認原程序與程序群組已結束，
+再以新的 generation 接管，因此只有一個 controller 能成功。它在執行與封存期間都會登記，第二個會以 `QA_WRITER_LIVE` 被拒絕。仍有效的部分會沿用：目前的計畫、
+已儲存的 author 素材及其問題、完成的執行結果或封存證據。只有缺少或過期的部分才重做。
+執行中斷時留在 checkout 的素材副本，若未追蹤且內容未變會自動移除；改過的副本屬於你，QA 會停下。
+
+`qa show` 列出 owner（`live`、`exited`、`unidentified` 或沒有）、可沿用的部分與下一步。
+人工停止、native 拒絕、同一失敗重複、author 測試始終未就緒，或 author 的 provider 額度用盡且重置時間不明之後，
+以及缺少必要環境、由 run 擁有、owner 存活或身分不明時，
+QA 都不會自行恢復。額度用盡的 planner 在 `qa show` 所列時間之後才會再啟動；provider 未回報時為五分鐘到兩小時。某一輪未通過時，會列出已存的原因，以及由人處理後要執行的指令；採用哪種處理方式由人決定。已完成或封存的 task 不再執行。若沒有任何 checkout 保有該 task 的合約，
+`qa show` 會以 `contract:missing` 回報已存狀態，絕不當成目前的 PASS。若某個 checkout 的 task 狀態無法讀取，則會指出該 checkout。
+
+舊版 `agent-ops` 會拒絕讀取含有已儲存 author 素材的 QA 紀錄，不會因此放棄 owner 或停止狀態。
 
 ## 修復、問題與控制
 

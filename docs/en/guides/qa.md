@@ -252,7 +252,7 @@ The notes grant no waiver and do not record an adjudication.
 | --- | --- |
 | `agent-ops qa plan --task <id> --yes` | Plan or re-plan in a separate read-only session. On an active, not yet enrolled root task it **adopts** QA (required from then on), marked **late** once implementation has started. |
 | `agent-ops qa run --task <id> --yes [--base <ref>]` | Author, import, execute and seal on the committed candidate; reports the real state. |
-| `agent-ops qa show --task <id> [--json]` | Plan, results, findings, questions, native pause and usage from private state. Starts no model, host or runner. |
+| `agent-ops qa show --task <id> [--json]` | Plan, results, findings, questions, native pause and usage from private state, then the owner, the parts that can be reused and the next step. It also finds a task held by another worktree. Starts no model, host or runner. |
 | `agent-ops qa respond --task <id> --question <id> --answer <text>` | Records one genuine human answer to a question QA asked. |
 | `agent-ops qa stop --task <id>` | Fences and stops this task's ordinary QA writer; continuation stays off until an explicit `qa plan` or `qa run`. The isolated clone is kept for diagnosis. |
 
@@ -262,6 +262,33 @@ blockers, separately from verify coverage. Office shows the same in a room's
 details and on the QA board panel, labelled **Independent QA** apart from Verify.
 An idle, halted or finished QA view retires from Office after the usual two-hour
 window; the private records stay.
+
+## After an interruption
+
+Run the same `verify --task`, `qa run` or delivery again. QA first confirms that
+the saved process and its process group are gone, then takes over with a new
+generation, so only one controller can win. It stays registered while it
+executes and seals; a second one is refused with `QA_WRITER_LIVE`. It continues
+from what is still valid: a current plan, stored author material with its
+questions, finished executions, or the seal. Only a missing or outdated part is
+made again. A killed execution's copies in the checkout are removed when they
+are untracked and unchanged; an edited copy is yours and stops QA.
+
+`qa show` names the owner (`live`, `exited`, `unidentified` or none), what can
+be reused and the next step. QA does not resume by itself after a stop, a native
+denial, a repeated failure, an author test that never became ready or a provider
+limit of the author without a known reset, while a required environment is
+missing, while a run owns it, or while an owner is alive or unidentified. A
+limited planner starts again after the time `qa show` names, or five minutes to
+two hours when the provider reported none. When a round ended without PASS, it
+lists the saved reasons and the command to run once a person has resolved them;
+which remedy fits is that person's decision. Finished and archived tasks are
+never run again. When no checkout has the task's contract, `qa show` reports the
+saved state with `contract:missing`, never as a current PASS. A checkout whose
+task state cannot be read is named instead.
+
+An older `agent-ops` version refuses a QA record that names stored author
+material. It does not drop its owner or a stop.
 
 ## Repair, questions and control
 

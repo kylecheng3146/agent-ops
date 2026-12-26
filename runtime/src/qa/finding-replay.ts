@@ -141,6 +141,15 @@ async function* failureReports(store: FileQaStore, control: QaControl, version: 
   }
 }
 
+/** The stored files of every failure since the last seal: the controller may have placed any of them to run an original again. */
+export async function qaFailureMaterials(store: FileQaStore, control: QaControl): Promise<QaMaterial[]> {
+  const materials: QaMaterial[] = [];
+  if (control.report === null) return materials;
+  const {version} = await store.get({...control.report, kind: "report"});
+  for await (const {attempt} of failureReports(store, control, version)) if (attempt.lineage?.stored) materials.push(...attempt.materials);
+  return materials;
+}
+
 /** Bounded planner context only. Never truncate an operation or use this list to decide closure. */
 export async function qaReplayCases(store: FileQaStore, control: QaControl, version: QaVersion): Promise<QaCase[]> {
   const cases = new Map<string, QaCase>();

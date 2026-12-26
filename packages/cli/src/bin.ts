@@ -661,7 +661,7 @@ process.exitCode = await runCli(
           if (args.command === "qa") {
             return await runQaCommand({args, root, deliver: runDeliveryQa,
               adopt: async (taskId, expectedContractHash, reason) => await taskService.adoptQa(taskId, {expectedContractHash, reason}),
-              loadConfig: async () => (await loadEffectiveConfig(root, "project")).config,
+              loadConfig: async (at = root) => (await loadEffectiveConfig(at, "project")).config,
               fingerprint: async base => await qaSourceFingerprint(root, base, true),
               inRun: process.env.AGENT_OPS_RUN_ID !== undefined || await runPolicyContext(root) !== null});
           }

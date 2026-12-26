@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { lstat, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentOpsConfig, ReviewTargetId } from "../contracts.js";
@@ -15,12 +15,13 @@ import type { VerificationProcessRunner } from "../verify/spawn.js";
 import { adjudicateQa } from "./adjudication.js";
 import { resumeQaAuthor, runQaAuthor, type QaAuthorResult } from "./author.js";
 import { FULL_QA_SCOPE, qaDeliveryTree, qaDeliveryVersion, type QaDeliveryScope } from "./gate.js";
-import { storeQaMaterials } from "./materials.js";
+import { qaFailureMaterials } from "./finding-replay.js";
+import { removeLeftQaMaterials, storeQaMaterials, withQaMaterialLock } from "./materials.js";
 import type { QaPlannerRunner } from "./planner-pool.js";
 import { runQaPlanning } from "./planning.js";
 import { qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
 import { changedQaMaterial, currentQaAttestation, executeQaAttempt, qaContractsMatch, qaUsageSum, sealQaAttestation } from "./proof.js";
-import { claimQaControl, configuredQaHosts, releaseQaControl, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
+import { claimQaControl, configuredQaHosts, endQaExecution, keepQaContribution, qaExecuting, releaseQaControl, startQaExecution, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
 import type { FileQaStore } from "./store.js";
 import type { QaAuthorResponse, QaControl, QaPlan, QaReference, QaState, QaUsage, QaVersion } from "./types.js";
 
@@ -110,6 +111,10 @@ function planTrigger(plan: QaPlan | null, current: QaVersion, options: Pick<QaDe
  * repair or blocked state returns its blockers; nothing here waives a failure.
  */
 export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliveryResult> {
+  try {return await deliver(options);}
+  finally {await endQaExecution(options.store, options.rootTaskId, options.controllerId, (options.now ?? (() => new Date().toISOString()))());}
+}
+async function deliver(options: QaDeliveryOptions): Promise<QaDeliveryResult> {
   const now = options.now ?? (() => new Date().toISOString());
   const log = options.log ?? (() => undefined);
   requireQaPlatform(options.platform);
@@ -117,6 +122,10 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   const tree = qaDeliveryTree(options.records, taskId);
   const root = tree[0];
   if (root?.task.qa === undefined) throw new AgentOpsError("QA_NOT_ENROLLED", `${taskId} is not an enrolled delivery root; QA is not required.`);
+  if (await qaExecuting(await store.readControl(taskId), options.controllerId, options.probe))
+    throw new AgentOpsError("QA_WRITER_LIVE", `Another controller is still executing QA for ${taskId}; wait for it.`);
+  // Also before planning: a new plan drops the stored work that names an interrupted execution's copies.
+  await clearInterrupted(options);
   const tasks = tree.map(r => r.task), scope = options.scope ?? FULL_QA_SCOPE;
   const version = async () => qaDeliveryVersion({tasks, config: options.config,
     candidateCommit: await resolveGitCommit(options.gitRunner, "HEAD"), sourceFingerprint: await options.fingerprint()});
@@ -131,6 +140,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   };
   // Unchanged conditions: the sealed verdict stands and no model is called.
   if (!options.planOnly && await currentQaAttestation(store, current) !== null) return await result("passed");
+  // A finished or archived delivery is history: its QA is never repeated or changed.
+  if (root.status !== "active") throw new AgentOpsError("QA_TASK_NOT_ACTIVE", `${taskId} is ${root.status}; finished deliveries are never re-judged by QA.`);
   // Without a runner QA may bind, every case would be nonmechanical: stop before any planner or author spends.
   requireQaRunners(options.config, options.trusted, taskId);
   // QA authors from and executes an exact commit; uncommitted work would be proof of nothing.
@@ -178,7 +189,9 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
   if (baselineCommit === undefined) throw new AgentOpsError("QA_BASELINE_REQUIRED", `${taskId} has no immutable creation baseline for red checks.`);
   const head = current.candidateCommit;
   // The previous author's stored (or legacy committed) materials still describe this plan: re-execute them, no new session.
-  const previous = control.attempt === null ? null : await store.get({...control.attempt, kind: "attempt"});
+  // Work an interrupted controller stored but never recorded comes first and keeps its questions, usage and self-test.
+  const pending = control.contribution;
+  const previous = pending ?? (control.attempt === null ? null : await store.get({...control.attempt, kind: "attempt"}));
   const reusable = previous !== null && previous.plan.digest === planRef.digest && previous.lineage !== undefined &&
     await changedQaMaterial(store, previous, options.gitRunner, head) === null;
   let author: Parameters<typeof executeQaAttempt>[0]["author"];
@@ -186,8 +199,12 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     const held = await claimQaControl(store, {taskId, controllerId: options.controllerId, session: previous!.session, state: "testing",
       ...(options.explicit === undefined ? {} : {explicit: options.explicit}), now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
     const released = await releaseQaControl(store, held, {state: "testing"}, now());
-    author = {session: previous!.session, generation: released.generation, startedAt: now(), usage: UNKNOWN_USAGE, materials: previous!.materials,
-      materialDigest: previous!.materialDigest, observations: [], questions: [],
+    await startQaExecution(store, released, options.controllerId, now(), options.probe);
+    if (pending !== undefined) log(`QA for ${taskId}: continuing with the material an interrupted run stored; no new author session.`);
+    requestedEdits = pending?.requestedEdits ?? [];
+    author = {session: previous!.session, generation: released.generation, startedAt: pending?.startedAt ?? now(), usage: pending?.usage ?? UNKNOWN_USAGE,
+      materials: previous!.materials, materialDigest: previous!.materialDigest, observations: pending?.observations ?? [], questions: pending?.questions ?? [],
+      ...(pending?.selfTest === undefined ? {} : {selfTest: pending.selfTest}),
       // The same candidate keeps its lineage; stored materials name the new candidate, a legacy import the earlier import commit.
       lineage: previous!.lineage!.importedCommit === head ? previous!.lineage! : previous!.lineage!.stored === true
         ? {...previous!.lineage!, importedCommit: head} : previous!.materials.length === 0 ? {authoredCommit: head, importedCommit: head}
@@ -219,16 +236,30 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
         trigger: previous === null ? ["attempt:missing"] : previous.plan.digest !== planRef.digest ? ["plan:changed"] : ["material:changed"]});
     }
     sessions++; usage = qaUsageSum(usage, authored.usage); requestedEdits = authored.inspected.requestedEdits;
+    const running = await startQaExecution(store, authored.control, options.controllerId, now(), options.probe);
     const material = await storeQaMaterials({checkout: authored.checkout, target: options.root, inspected: authored.inspected, store});
+    const submitted = {session: authored.session, startedAt, usage: authored.usage, materials: material.materials, materialDigest: material.materialDigest,
+      lineage: material.lineage, observations: authored.response.observations, questions: authored.response.questions,
+      ...(authored.selfTest === undefined ? {} : {selfTest: authored.selfTest})};
+    await keepQaContribution(store, running, {...submitted, plan: planRef, requestedEdits}, now());
     // Stored bytes are digest-checked; the isolated clone is no longer diagnostic.
     if (parent !== undefined) await removeTemporary(parent);
-    author = {session: authored.session, generation: authored.control.generation, startedAt, usage: authored.usage, materials: material.materials,
-      materialDigest: material.materialDigest, lineage: material.lineage, observations: authored.response.observations, questions: authored.response.questions,
-      ...(authored.selfTest === undefined ? {} : {selfTest: authored.selfTest})};
+    author = {...submitted, generation: authored.control.generation};
   }
+  // The reason a round ended is saved for qa show, which cannot tell it from the state alone.
+  const ended = async (blocker: string) => {
+    const saved = await store.readControl(taskId);
+    if (saved !== null && saved.owner === null && saved.state !== "passed" && saved.state !== "stopped" && saved.blocker !== blocker)
+      await store.updateControl(taskId, saved.revision, latest => ({...latest!, revision: latest!.revision + 1, blocker: blocker.slice(0, 256), updatedAt: now()})).catch(() => undefined);
+  };
+  const noted = async (error: unknown) => {
+    // Another writer's control is not this round's to describe.
+    if (error instanceof AgentOpsError && error.code !== "QA_STALE_WRITER" && error.code !== "QA_CONTROL_CHANGED") await ended(error.code);
+    throw error;
+  };
   const executed = await executeQaAttempt({store, adjudicate: true, root: options.root, version: current, baselineCommit, config: options.config,
     trusted: options.trusted, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
-    author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
+    author, now, ...(options.signal === undefined ? {} : {signal: options.signal})}).catch(noted);
   const pins = executed.pins;
   if (executed.correction || executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
     let decision;
@@ -236,7 +267,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication, executed.correction);
     } catch (error) {
       // Only a pre-claim failure on our unchanged report can still offer repair guidance here.
-      if (executed.state !== "awaiting-repair" || (await store.readControl(taskId))?.revision !== executed.revision) throw error;
+      if (executed.state !== "awaiting-repair" || (await store.readControl(taskId))?.revision !== executed.revision) return await noted(error);
       const code = error instanceof AgentOpsError ? error.code : "unknown";
       return await result(executed.state, [...executed.blockers, `adjudication:failed:${code}`], pins);
     }
@@ -244,6 +275,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
       usage = sessions ? qaUsageSum(usage, decision.failedUsage) : decision.failedUsage;
       sessions++;
     }
+    // A zero-spend call only asks for a session; it says nothing about the round.
+    if (decision.blocker !== undefined && decision.blocker !== "qa:session-required") await ended(decision.blocker);
     if (decision.blocker !== undefined) return await result(executed.state, [...executed.blockers, decision.blocker], pins);
     if (!decision.reused) {
       usage = sessions ? qaUsageSum(usage, decision.assessment.usage) : decision.assessment.usage;
@@ -257,10 +290,22 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     await sealQaAttestation({store, version: current, tasks, gitRunner: options.gitRunner, now});
   } catch (error) {
     // Seal refusals (unmet case, missing decision or environment, mechanical downgrade) leave QA testing, not passed.
+    if (error instanceof AgentOpsError && error.code.startsWith("QA_")) await noted(error).catch(() => undefined);
     if (error instanceof AgentOpsError && error.code.startsWith("QA_")) return await result("testing", [error.message], pins);
     throw error;
   }
   return await result("passed");
+}
+
+/** Copies left by an execution that died: removed under the lock a live execution holds, before the checkout is read. */
+async function clearInterrupted({store, root, rootTaskId}: QaDeliveryOptions): Promise<void> {
+  const control = await store.readControl(rootTaskId);
+  if (control === null) return;
+  const attempt = control.attempt === null ? null : await store.get({...control.attempt, kind: "attempt"}).catch(() => null);
+  const materials = [...control.contribution?.materials ?? [], ...(attempt?.lineage?.stored === true ? attempt.materials : []),
+    ...await qaFailureMaterials(store, control).catch(() => [])];
+  const present = await Promise.all(materials.map(m => lstat(join(root, ...m.path.split("/"))).then(() => true, () => false)));
+  if (present.includes(true)) await withQaMaterialLock(store, rootTaskId, async () => await removeLeftQaMaterials(root, materials));
 }
 
 /** Required questions of the current plan and report without a genuine recorded answer. */
