@@ -4,7 +4,7 @@ import type {AgentOpsConfig} from "../contracts.js";
 import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../security/permissions.js";
 import {candidateKey, CandidateStore, type CandidateRecord} from "./history.js";
 import {digest, hash, invalid, object, parseProposal, redactData, LEARNING_LIMITS, type Proposal} from "./data.js";
-import {EVALUATOR, learningConditions, runLearningTrial, type LearningCall} from "./experiment.js";
+import {EVALUATOR, learningConditions, runLearningTrial, type LearningCall, type LearningSettings} from "./experiment.js";
 import {FileLearningStore, type LearningState} from "./store.js";
 import {resolveLearningSetup, type LearningSetup} from "./setup.js";
 import type {LearningSource} from "./intake.js";
@@ -45,6 +45,8 @@ export class LearningAutomation {
     this.candidates = new CandidateStore(options.commonDir);
     this.path = join(this.store.directory, "automation.json");
   }
+  /** Active strategies, history and recovery of one provider, model and effort. */
+  group(settings: LearningSettings): FileLearningStore {return this.store.forGroup(settings);}
   day(): string {return (this.options.now?.() ?? new Date()).toISOString().slice(0, 10);}
   async read(): Promise<AutomationState> {
     const raw = await readPrivateFile(this.path, this.options.commonDir);
@@ -108,10 +110,10 @@ export class LearningAutomation {
         if (!await this.options.alive(job.owner)) {job.status = "failed"; job.reason = "OWNER_EXITED_NO_RETRY";}
       }
       if (state.jobs.some(j => ["launching", "running"].includes(j.status))) return null;
-      const {state: baseline, version} = await this.store.current();
       for (const item of prepared) {
         if (!authority.allowed) {state.waiting[item.id] = authority.reason; continue;}
         if (item.setup.status !== "eligible" || item.candidate === null) {state.waiting[item.id] = item.setup.reason; continue;}
+        const {state: baseline, version} = await this.group(item.setup.settings).current();
         let proposal: Proposal;
         try {proposal = appendToBaseline(item.candidate.proposal, version?.proposal.strategies ?? []);}
         catch {state.waiting[item.id] = "CANDIDATE_CONFLICTS_WITH_BASELINE"; continue;}
@@ -165,7 +167,7 @@ export class LearningAutomation {
     if (digest(candidate) !== digest(job.input.candidate)) return false;
     const setup = await resolveLearningSetup({...this.options, config, candidate});
     if (setup.status !== "eligible" || setup.fingerprint !== job.input.setup.fingerprint) return false;
-    const baseline = await this.store.read();
+    const baseline = await this.group(setup.settings).read();
     return baseline.generation === job.input.baseline.generation && baseline.active === job.input.baseline.active;
   }
   async execute(id: string, token: string, call: LearningCall): Promise<void> {
@@ -185,7 +187,7 @@ export class LearningAutomation {
         });
         return await call(prompt, schema);
       };
-      const result = await runLearningTrial({store: this.store, settings: setup.settings, suite: setup.suite, suiteCommit: setup.suiteCommit,
+      const result = await runLearningTrial({store: this.group(setup.settings), settings: setup.settings, suite: setup.suite, suiteCommit: setup.suiteCommit,
         source: {receipt: source.provenance.receiptDigest, taskId: source.tasks[0]!.id, commit: source.provenance.candidateHead,
           evidence: {history: candidate.history}}, suppliedCandidates: [proposal], baselineState: job.input.baseline,
         call: counted, isCurrent: async () => await this.current(job)});

@@ -221,8 +221,10 @@ function cancelled(signal?: AbortSignal): void {
 export async function runCriteriaReview(options: CriteriaReviewOptions): Promise<CriteriaReviewView> {
   const {root, task, signal} = options;
   const learningWarnings: string[] = [];
+  const {target, model, effort} = options;
   const experiences = options.commonDir === undefined ? [] : await matchingExperiences(options.commonDir,
-    includedGlobs(task.surface, options.parent?.surface)).catch(() => {learningWarnings.push("Local learning context unavailable; baseline advisory retained."); return [];});
+    includedGlobs(task.surface, options.parent?.surface),
+    target === undefined || model === undefined || effort === undefined ? undefined : {target, model, effort}).catch(() => {learningWarnings.push("Local learning context unavailable; baseline advisory retained."); return [];});
   const history = options.learningSource === undefined ? [] : await matchingCompletedCases(options.learningSource,
     includedGlobs(task.surface, options.parent?.surface)).catch(() => {learningWarnings.push("Historical context unavailable; baseline advisory retained."); return [];});
   const path = reportPath(root, task.id),

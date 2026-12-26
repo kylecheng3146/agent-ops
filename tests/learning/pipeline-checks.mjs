@@ -361,12 +361,12 @@ export const automationChecks = {
       const trial = await x.m.runLearningTrial({store: x.controller.store, settings: x.settings, suite: x.suite,
         suiteCommit: await checkedGit(x.f.root, ['rev-parse', 'HEAD']), call: null,
         source: {receipt: x.history[0].provenance.receiptDigest, taskId: x.history[0].tasks[0].id, commit: x.history[0].provenance.candidateHead, evidence: {}}});
-      await x.controller.store.adopt(await x.controller.store.read(), {proposal: previous, trial: trial.artifact,
+      await x.controller.group(x.settings).adopt(await x.controller.group(x.settings).read(), {proposal: previous, trial: trial.artifact,
         source: {receipt: trial.trial.source.receipt, taskId: trial.trial.source.taskId, commit: trial.trial.source.commit}, previous: null});
       const job = await x.controller.reconcile(); assert.ok(job);
       const result = await x.run(job, x.call({composition: {...proposal, strategies: [...previous.strategies, ...proposal.strategies]}}));
       assert.equal(result.status, 'adopted', result.reason);
-      const active = (await x.controller.store.current()).version;
+      const active = (await x.controller.group(x.settings).current()).version;
       assert.deepEqual(active.proposal.strategies, [...previous.strategies, ...proposal.strategies]);
       assert.equal(result.invocations, 7);
       assert.equal(await x.controller.reconcile(), null, 'An already adopted scoped addition is a no-op');
@@ -386,7 +386,9 @@ export const automationChecks = {
       assert.equal(state.jobs.length, 0, '--no-execute cannot launch or reserve an unrelated pending trial');
       assert.equal(result.data.trial.status, 'NOT_RUN');
       for (const args of [['show', result.data.artifact], ['replay', result.data.artifact], ['list'], ['retire', '--reason', 'Passive control']]) {
-        await cli.run(['learn', ...args]); assert.equal((await x.controller.read()).jobs.length, 0);
+        // Nothing is adopted here, so retiring is refused.
+        if (args[0] === 'retire') await assert.rejects(cli.run(['learn', ...args])); else await cli.run(['learn', ...args]);
+        assert.equal((await x.controller.read()).jobs.length, 0);
       }
       const reserved = await x.controller.reconcile(); await x.controller.fail(reserved.id, reserved.token, 'Fixture terminal job');
       await cli.run(['learn', 'retry', reserved.id]); await cli.run(['learn', 'list']);
@@ -439,10 +441,10 @@ export const automationChecks = {
       const trial = await x.controller.store.artifact('trials', result.trial);
       assert.equal(x.m.replayLearningTrial(trial).status, 'PASS');
       assert.equal(await readFile(x.history[0].provenance.receiptPath, 'utf8'), before);
-      await x.controller.store.recover('retire', 'Fixture retirement');
+      await x.controller.group(x.settings).recover('retire', 'Fixture retirement');
       assert.equal(await x.controller.reconcile() === null, true, 'Returning to the same baseline cannot repeat an adopted experiment');
-      await x.controller.store.recover('rollback', 'Fixture rollback', result.adopted);
-      assert.equal((await x.controller.store.read()).active, result.adopted);
+      await x.controller.group(x.settings).recover('rollback', 'Fixture rollback', result.adopted);
+      assert.equal((await x.controller.group(x.settings).read()).active, result.adopted);
     });
     await automationFixture(async x => {
       const job = await x.controller.reconcile(), result = await x.run(job, x.call({perfect: true}));
@@ -467,7 +469,7 @@ export const automationChecks = {
         return reply;
       };
       const result = await x.run(await x.controller.reconcile(), model);
-      assert.notEqual(result.status, 'adopted', mode); assert.equal((await x.controller.store.read()).active, null);
+      assert.notEqual(result.status, 'adopted', mode); assert.equal((await x.controller.group(x.settings).read()).active, null);
     });
   },
   'learning-automation-accounting': async () => {
@@ -524,7 +526,7 @@ export const automationChecks = {
       const first = await x.controller.reconcile(); await x.run(first, x.call({fail: true}));
       x.setDay('2026-11-10T00:00:00Z');
       assert.equal(await x.controller.reconcile(), null, 'Failure never retries on a new day');
-      await x.controller.store.recover('retire', 'No active experience to retire');
+      await x.controller.group(x.settings).recover('retire', 'No active experience to retire');
       assert.equal(await x.controller.reconcile() === null, true, 'Bookkeeping alone cannot retry unchanged evaluation inputs');
       await x.enqueue({...proposal, strategies: [{...proposal.strategies[0], id: 'renamed'}]}, 'another-author');
       assert.equal(await x.controller.reconcile(), null, 'Canonical content ignores advisory author and strategy IDs');
@@ -567,14 +569,14 @@ export const automationChecks = {
         if (drift === 'policy') x.setAuthority('changed-policy');
         if (drift === 'model') x.setConfig(c => ({...c, learning: {...c.learning, settings: {...c.learning.settings, model: 'model-2027-01'}}}));
         if (drift === 'suite') await writeFile(join(x.f.root, 'evaluation.json'), '{}');
-        if (drift === 'library') await x.controller.store.recover('retire', 'Concurrent library change');
+        if (drift === 'library') await x.controller.group(x.settings).recover('retire', 'Concurrent library change');
         if (drift === 'source') await rm(x.history[0].provenance.receiptPath);
       };
       let changed = false;
       const model = x.call({hook: async () => {if (!changed) {changed = true; await mutate();}}});
       const result = await x.run(job, model);
       assert.equal(result.status, 'failed', drift); assert.equal(x.prompts.length, 1, 'Drift stops further spending');
-      assert.equal((await x.controller.store.read()).active, null);
+      assert.equal((await x.controller.group(x.settings).read()).active, null);
     });
     if (process.platform !== 'win32') await automationFixture(async x => {
       const bin = join(x.f.root, 'fake-models'), calls = join(x.f.root, 'model-calls.jsonl');
@@ -683,7 +685,7 @@ async function legacyManualChecks() {
     const listing = (await cli(['list'])).data;
     assert.equal(listing.state.schemaVersion, 1); assert.equal(listing.state.active, null);
     assert.equal(listing.automation.quota.attempts, 0);
-    assert.equal((await cli(['retire', '--reason', 'Legacy manual retirement'])).code, 'LEARNING_RECOVERED');
+    await assert.rejects(cli(['retire', '--reason', 'Nothing adopted yet']), /No adopted version/u);
     // Recovery CLI reads the unchanged schema-1 version format, without an automation-specific field.
     const store = new m.FileLearningStore(f.commonDir);
     const previous = await store.adopt(await store.read(), {proposal, trial: artifact,

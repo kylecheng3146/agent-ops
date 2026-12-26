@@ -38,7 +38,12 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
   if (action === "list") {
     const mismatch = context.config === undefined ? null : advisoryTargetMismatch(context.config);
     const alignment = context.config === undefined ? null : advisoryAlignment(context.config, process.env.AGENT_OPS_HOST);
-    const current = {...await store.current(), automation: await (await productionLearningAutomation(cwd)).status(),
+    const registered = context.config?.learning?.settings;
+    const groups = await Promise.all((await store.groups()).map(async settings => ({settings, ...await store.forGroup(settings).current()})));
+    const former = await store.read();
+    const current = {...await (registered === undefined ? store : store.forGroup(registered)).current(), groups,
+      // An earlier adoption whose trial names no settings is kept, listed and never applied.
+      ...(former.active !== null && await store.versionGroup(former.active) === null ? {unbound: former.active} : {}), automation: await (await productionLearningAutomation(cwd)).status(),
       ...(alignment === null ? {} : {advisoryAlignment: alignment}),
       ...(mismatch === null ? {} : {advisoryTargetMismatch: mismatch})};
     return okEnvelope("LEARNING_STATE", {...current, text: JSON.stringify(current, null, 2)});
@@ -48,8 +53,15 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
     return okEnvelope("LEARNING_RETRY_QUEUED", {text: "Retry requested; the next ordinary CLI use checks current authority, conditions and UTC daily quota. Prior attempts remain counted."});
   }
   if (action === "rollback" || action === "retire") {
-    const state = await store.recover(action, args.reason!, args.learningId);
-    return okEnvelope("LEARNING_RECOVERED", {state, text: `Learning ${action}; active revision ${state.active ?? "baseline"}.`});
+    const active = action === "retire" ? (await Promise.all((await store.groups()).map(async settings => {
+      const group = store.forGroup(settings); return {group, active: (await group.read()).active};}))).filter(g => g.active !== null) : [];
+    const chosen = args.learningId === undefined ? active : active.filter(g => g.active === args.learningId);
+    if (action === "retire" && chosen.length !== 1) invalid(active.length === 0 ? "No adopted version to retire."
+      : `Name the adopted version to retire: ${active.map(g => `${g.active} (${Object.values(g.group.group!).join("/")})`).join(", ")}.`);
+    const group = action === "retire" ? chosen[0]!.group
+      : store.forGroup(await store.versionGroup(args.learningId!) ?? invalid("This version's trial names no provider, model and effort."));
+    const state = await group.recover(action, args.reason!, args.learningId);
+    return okEnvelope("LEARNING_RECOVERED", {state, text: `Learning ${action}${group.group === undefined ? "" : ` for ${Object.values(group.group).join("/")}`}; active revision ${state.active ?? "baseline"}.`});
   }
   if (action === "show" || action === "replay") {
     const trial = await store.artifact("trials", args.learningId!) as LearningTrial;

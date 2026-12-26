@@ -119,11 +119,13 @@ const emptyTrials = () => ({events: 0, PASS: 0, RETAIN_BASELINE: 0, NOT_RUN: 0, 
 
 async function learningActions(common: string, warnings: string[]) {
   try {
-    const {state} = await new FileLearningStore(common).current();
-    const counts = {adopt: 0, rollback: 0, retire: 0, active: state.active !== null};
-    for (const {action} of state.history) {
+    const store = new FileLearningStore(common);
+    const states = await Promise.all([store, ...(await store.groups()).map(group => store.forGroup(group))].map(async s => (await s.current()).state));
+    const counts = {adopt: 0, rollback: 0, retire: 0, active: states.some(state => state.active !== null)};
+    for (const {action} of states.flatMap(state => state.history)) {
       if (typeof action !== "string") throw new Error("Invalid action");
-      counts[action]++;
+      // The adoption a group carried over is already counted where it was made.
+      if (action !== "carry") counts[action]++;
     }
     return counts;
   } catch {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {mkdtemp, readFile, readdir, rm, stat, symlink, writeFile} from "node:fs/promises";
+import {mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {dirname, join} from "node:path";
 import {digest, improves, parseProposal, parseSuite, scoreReply, type LearningSuite, type Proposal} from "../../runtime/src/learning/data.js";
 import {FileLearningStore, matchingExperiences} from "../../runtime/src/learning/store.js";
 import {runLearningTrial, replayLearningTrial, targetLearningCall, LEARNING_CALL_TIMEOUT_MS, learningConditions, evaluationPrompt, type LearningCall, type LearningTrial} from "../../runtime/src/learning/experiment.js";
@@ -49,7 +49,7 @@ function fixtureCall(options: {fail?: boolean; noGain?: boolean; inconsistent?: 
 }
 async function fixture(check: (store: FileLearningStore, root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "learning-test-"));
-  try {await check(new FileLearningStore(root), root);} finally {await rm(root, {recursive: true, force: true});}
+  try {await check(new FileLearningStore(root, settings), root);} finally {await rm(root, {recursive: true, force: true});}
 }
 const trial = (store: FileLearningStore, call: LearningCall | null = fixtureCall()) => runLearningTrial({store, settings, source, suiteCommit: "c".repeat(40), suite, call});
 
@@ -62,9 +62,9 @@ test("paired learning replays, reserves independent tasks, revalidates compositi
       ["initialState", "redo", "timeBoundary", "identitySwitch", "concurrency"], "Composition can keep a strategy dimension");
     assert.equal(authoring.length, 2); assert.equal(result.trial.evaluations.length, 6);
     assert.deepEqual(replayLearningTrial(result.trial), {status: "PASS", reason: "HELDOUT_IMPROVEMENT"});
-    const fresh = new FileLearningStore(root), loaded = await matchingExperiences(root, ["src/queue/send.ts"]);
+    const fresh = new FileLearningStore(root, settings), loaded = await matchingExperiences(root, ["src/queue/send.ts"], settings);
     assert.equal(loaded.length, 1); assert.equal(loaded[0].revision, result.adopted); assert.deepEqual(loaded[0].source, {receipt: source.receipt, taskId: source.taskId, commit: source.commit});
-    assert.deepEqual(await matchingExperiences(root, ["src/date.ts"]), []);
+    assert.deepEqual(await matchingExperiences(root, ["src/date.ts"], settings), []);
     assert.equal((await fresh.version(result.adopted!)).trial, result.artifact);
     if (process.platform !== "win32") assert.equal((await stat(store.path)).mode & 0o777, 0o600);
     const saved = await store.artifact("trials", result.artifact) as LearningTrial;
@@ -132,7 +132,7 @@ test("unchanged compositions, including strategy/path reorderings, cannot be pro
       {id: "history-b", paths: ["src/old-c/**"], cue: "Prior context B", check: "Prior check B"}
     ] : [];
     if (reorder) {
-      const archived = await store.archive("trials", {fixture: "Previously adopted library"});
+      const archived = await store.archive("trials", {fixture: "Previously adopted library", settings});
       await store.adopt(await store.read(), {proposal: {...proposal, strategies}, trial: archived,
         source: {receipt: source.receipt, taskId: source.taskId, commit: source.commit}, previous: null});
     }
@@ -185,7 +185,7 @@ test("reordering applicable old paths with unrelated additions cannot manufactur
       snapshot: {...c.snapshot, surface: {included: [{path: c.expected.length ? "src/history-a/send.ts" : "src/history-b/date.ts"}]}}} : c)};
     const prior = {...proposal, strategies: [{id: "history", paths: ["src/history-a/**", "src/history-b/**"],
       cue: "Prior context", check: "Prior check"}]};
-    const archived = await store.archive("trials", {fixture: "Previously adopted library"});
+    const archived = await store.archive("trials", {fixture: "Previously adopted library", settings});
     await store.adopt(await store.read(), {proposal: prior, trial: archived,
       source: {receipt: source.receipt, taskId: source.taskId, commit: source.commit}, previous: null});
     const before = await store.read();
@@ -222,7 +222,7 @@ test("adoption cannot overwrite a concurrent revision; recovery preserves histor
     const stale = await store.adopt(before, {...(await store.version(first.adopted!)), previous: first.adopted});
     assert.equal(stale, null); assert.equal((await store.read()).active, null);
     await store.recover("rollback", "Restore previously proven revision", first.adopted!);
-    assert.equal((await new FileLearningStore(root).read()).active, first.adopted);
+    assert.equal((await new FileLearningStore(root, settings).read()).active, first.adopted);
     assert.equal((await store.read()).history.length, 3);
     await assert.rejects(store.recover("rollback", "Unknown version", "f".repeat(64)));
     await assert.rejects(store.recover("retire", " "));
@@ -244,7 +244,7 @@ test("adopted experience reaches a subsequent advisory and records concrete mode
         recommendation: "Add an idempotency criterion", reason: `Use retry experience to cover redelivery [experience:retry-writes@${adopted}]`}], limitations: []}),
         stderr: chunks(""), completion: Promise.resolve({exitCode: 0, signal: null}), terminateTree: async () => {}};
     }};
-    const result = await runCriteriaReview({root, commonDir: root, task, target: "codex", runner});
+    const result = await runCriteriaReview({root, commonDir: root, task, ...settings, runner});
     assert.equal(result.report.status, "COMPLETED"); assert.match(requests[0].stdin!, /retry-writes/);
     assert.equal((result.report.snapshot.experiences as any[])[0].revision, adopted);
     assert.equal(JSON.stringify(task), original);
@@ -279,8 +279,9 @@ test("learning data rejects policy overrides, duplicate cases, answer leakage an
     await store.archive("trials", {record: "token=private-value"});
     const path = join(store.directory, "trials", digest({record: "token=[REDACTED_VALUE]"}) + ".json");
     assert.doesNotMatch(await readFile(path, "utf8"), /private-value/);
-    await symlink(join(root, "outside"), join(store.directory, "state.json"));
-    await assert.rejects(store.read());
+    await mkdir(dirname(store.path), {recursive: true});
+    await symlink(join(root, "outside"), store.path);
+    await assert.rejects(store.read(), {code: "PRIVATE_STATE_PATH_INVALID"});
   });
 });
 

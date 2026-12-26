@@ -1446,7 +1446,7 @@ function parseLearningArgs(argv: readonly string[]): ParsedArgs {
       args.learningTarget = value as ReviewTargetId;
     }
   }
-  if (["show", "replay", "rollback", "retry"].includes(action) !== (args.learningId !== undefined))
+  if (action !== "retire" && ["show", "replay", "rollback", "retry"].includes(action) !== (args.learningId !== undefined))
     throw new CliArgumentError("CLI_MISSING_VALUE", "show/replay/rollback/retry need exactly one artifact or adopted version digest.");
   if (action === "run" && (!args.learningReceipt || !args.learningSuite || !args.learningModel))
     throw new CliArgumentError("CLI_MISSING_VALUE", "learn run needs --receipt, --suite and --model.");

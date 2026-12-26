@@ -148,7 +148,8 @@ export async function runLearningTrial(options: {
   options = structuredCloneInputs(options);
   if (!text(options.settings.model, 256) || !/\d/u.test(options.settings.model) || /^(?:auto|default|latest|sonnet|opus)$/iu.test(options.settings.model))
     invalid("Learning requires an explicit versioned model ID, never a moving alias.");
-  const {state, version} = await options.store.current();
+  const store = options.store.forGroup(options.settings);
+  const {state, version} = await store.current();
   const suite = parseSuite(redactData(options.suite));
   const conditions = learningConditions(options.settings, evaluationSchema);
   const trial: LearningTrial = {schemaVersion: 1, evaluator: EVALUATOR, settings: options.settings, conditions, source: options.source,
@@ -228,8 +229,8 @@ export async function runLearningTrial(options: {
     trial.status = "NOT_RUN";
     trial.reason = error instanceof Error && /^[A-Z_]+$/u.test(error.message) ? error.message : "INVALID_OR_INCOMPLETE_EXECUTION";
   }
-  const artifact = await options.store.archive("trials", trial);
-  const adopted = trial.status !== "PASS" || trial.composition === null ? null : await options.store.adopt(state,
+  const artifact = await store.archive("trials", trial);
+  const adopted = trial.status !== "PASS" || trial.composition === null ? null : await store.adopt(state,
     {proposal: trial.composition, trial: artifact, source: {receipt: options.source.receipt, taskId: options.source.taskId,
       commit: options.source.commit}, previous: state.active}, options.isCurrent);
   return {trial, artifact, adopted};

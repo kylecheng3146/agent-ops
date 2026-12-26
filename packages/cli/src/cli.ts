@@ -110,7 +110,7 @@ export const COMMAND_HELP_TEXT: Readonly<Record<TopLevelCommand, string>> = {
        agent-ops learn run --receipt <receipt-file> --suite <committed-path> --model <versioned-id> [--target <configured-target>] [--task <id>] [--no-execute] [--json]
        agent-ops learn <show|replay> <trial-digest> [--json]
        agent-ops learn rollback <adopted-version-digest> --reason <text> [--json]
-       agent-ops learn retire --reason <text> [--json]
+       agent-ops learn retire [<adopted-version-digest>] --reason <text> [--json]
        agent-ops learn retry <automatic-job-digest> [--json]
 
 Explicit committed human-confirmed learning setup enables one repository-local background
