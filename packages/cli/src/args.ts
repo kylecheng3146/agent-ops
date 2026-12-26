@@ -64,7 +64,7 @@ export const QA_ACTIONS: readonly QaAction[] = ["plan", "run", "show", "respond"
 export type CliAction = QaAction | EscapesAction | FollowupAction | RunAction | ConfigAction | TaskAction | TrustAction | ReviewAction | WorktreeAction;
 
 export interface ParsedArgs {
-  learningAction?: "list" | "run" | "show" | "replay" | "rollback" | "retire" | "retry";
+  learningAction?: "list" | "run" | "show" | "replay" | "rollback" | "retire" | "retry" | "questions";
   learningId?: string;
   learningReceipt?: string;
   learningSuite?: string;
@@ -1418,7 +1418,7 @@ function parseLearningArgs(argv: readonly string[]): ParsedArgs {
   const args: ParsedArgs = {command: "learn", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
   if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "learn", json: argv.includes("--json")};
   const action = argv[0] === undefined || argv[0].startsWith("-") ? "list" : argv[0];
-  if (!["list", "run", "show", "replay", "rollback", "retire", "retry"].includes(action)) invalidValue("learn action", action);
+  if (!["list", "run", "show", "replay", "rollback", "retire", "retry", "questions"].includes(action)) invalidValue("learn action", action);
   args.learningAction = action as ParsedArgs["learningAction"];
   const seen = new Set<string>();
   for (let i = argv[0] === action ? 1 : 0; i < argv.length; i++) {
@@ -1432,7 +1432,7 @@ function parseLearningArgs(argv: readonly string[]): ParsedArgs {
     if (token === "--json") {args.json = true; continue;}
     if (token === "--no-execute" && action === "run") {args.learningNoExecute = true; continue;}
     if (!(action === "run" ? ["--receipt", "--suite", "--model", "--target", "--task"] :
-      action === "retire" || action === "rollback" ? ["--reason"] : []).includes(token))
+      action === "retire" || action === "rollback" ? ["--reason"] : action === "questions" ? ["--suite"] : []).includes(token))
       throw new CliArgumentError("CLI_UNKNOWN_OPTION", `Unknown learn option: ${token}`, token);
     const value = readOptionValue(argv, i++, token);
     if (value.trim() === "" || value.includes("\0")) invalidValue(token, value);

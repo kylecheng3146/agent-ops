@@ -60,22 +60,48 @@ export function casePaths(snapshot: Record<string, unknown>): string[] {
     invalid("Each case needs an explicit repository-relative included surface.");
   return surface.included.map(row => row.path as string);
 }
-export function parseSuite(value: unknown): LearningSuite {
+/** A suite a person registers holds up to 16 cases; one locked from a question bank up to 20. */
+export const LOCKED_CASES = 20;
+/** Ids a program generated: task uuids, digests and commits, also shortened to seven characters, matched as whole words. */
+// ponytail: a plain-word task id (e.g. "billing") cannot be told from ordinary text and is not detected; add when deliveries use them.
+export function sourceIdMatcher(ids: readonly unknown[]): {mentions(value: unknown): boolean; hide<T>(value: T): T} {
+  const known = [...new Set(ids.filter((id): id is string => typeof id === "string" &&
+    (/^[0-9a-f]{12,}$/u.test(id) || /^task-[0-9a-f]{8}-[0-9a-f-]{27}$/u.test(id))))].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  // A full id cannot collide with ordinary text, so it counts wherever it occurs, also inside a file name such as <digest>-<commit>.json.
+  // A shortened commit or digest counts only as a whole word; an escaped line break or tab before it is a boundary too.
+  const label = (id: string) => `source-${known.indexOf(id) + 1}`;
+  const short = /(?:(?<![0-9A-Za-z])|(?<=\\[ntr]))[0-9a-f]{7,}(?![0-9A-Za-z])/gu;
+  const prefixOf = (w: string) => known.find(id => /^[0-9a-f]+$/u.test(id) && id.startsWith(w));
+  const scrub = (line: string) => known.reduce((text, id) => text.replaceAll(id, label(id)), line)
+    .replace(short, w => {const id = prefixOf(w); return id === undefined ? w : label(id);});
+  const strings = (v: unknown): string[] => typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) :
+    object(v) ? Object.entries(v).flatMap(([k, x]) => [k, ...strings(x)]) : [];
+  // Keys too: evidence maps contracts and results by task id. Each id keeps its own label, so entries never merge.
+  const clean = (v: unknown): unknown => typeof v === "string" ? scrub(v) : Array.isArray(v) ? v.map(clean) :
+    object(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [scrub(k), clean(x)])) : v;
+  return {mentions: value => strings(value).some(line => scrub(line) !== line), hide: <T>(value: T) => clean(value) as T};
+}
+/** One frozen case's task snapshot and expected scenarios; a bank question carries the same pair. */
+export function checkCaseInput(snapshot: unknown, expected: unknown): asserts snapshot is Record<string, unknown> {
+  if (!object(snapshot) || !text(snapshot.originalGoal, 8192) ||
+      !Array.isArray(snapshot.criteria) || snapshot.criteria.length < 2 || snapshot.criteria.length > 5 ||
+      !snapshot.criteria.every(c => object(c) && text(c.id, 64) && text(c.description, 8192)) ||
+      !Array.isArray(expected) || new Set(expected).size !== expected.length ||
+      !expected.every(d => SCENARIO_DIMENSIONS.includes(d as never))) invalid("Invalid case or expected scenario set.");
+  casePaths(snapshot as LearningCase["snapshot"]);
+}
+export function parseSuite(value: unknown, maximum = 16): LearningSuite {
   if (!object(value) || !exact(value, ["schemaVersion", "cases"]) || value.schemaVersion !== 1 ||
-      !Array.isArray(value.cases) || value.cases.length < 4 || value.cases.length > 16) invalid("Suite needs 4–16 frozen cases.");
+      !Array.isArray(value.cases) || value.cases.length < 4 || value.cases.length > maximum) invalid(`Suite needs 4–${maximum} frozen cases.`);
   const ids = new Set<string>(), inputs = new Set<string>();
   const cases = value.cases.map(row => {
     if (!object(row) || !exact(row, ["id", "split", "snapshot", "expected"]) || !text(row.id, 64) || ids.has(row.id) ||
-        !["probe", "holdout"].includes(String(row.split)) || !object(row.snapshot) || !text(row.snapshot.originalGoal, 8192) ||
-        !Array.isArray(row.snapshot.criteria) || row.snapshot.criteria.length < 2 || row.snapshot.criteria.length > 5 ||
-        !row.snapshot.criteria.every(c => object(c) && text(c.id, 64) && text(c.description, 8192)) ||
-        !Array.isArray(row.expected) || new Set(row.expected).size !== row.expected.length ||
-        !row.expected.every(d => SCENARIO_DIMENSIONS.includes(d as never))) invalid("Invalid case or expected scenario set.");
-    const input = digest(row.snapshot);
-    casePaths(row.snapshot);
+        !["probe", "holdout"].includes(String(row.split))) invalid("Invalid case or expected scenario set.");
+    checkCaseInput(row.snapshot, row.expected);
+    const expected = row.expected as string[], input = digest(row.snapshot);
     if (inputs.has(input)) invalid("Probe and holdout tasks must have distinct inputs.");
     ids.add(row.id); inputs.add(input);
-    return {id: row.id, split: row.split as LearningCase["split"], snapshot: row.snapshot, expected: [...row.expected] as string[]};
+    return {id: row.id, split: row.split as LearningCase["split"], snapshot: row.snapshot, expected: [...expected]};
   });
   if (cases.filter(c => c.split === "probe").length < 2 || cases.filter(c => c.split === "holdout").length < 2)
     invalid("Reserve at least two independent holdout tasks and two probes.");

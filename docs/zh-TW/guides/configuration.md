@@ -516,6 +516,10 @@ suite 至少需兩個不同 probe 與兩個獨立 holdout、受限且適用的�
 改善。設定遺失、未確認、無效、洩漏、dirty 或不適用時，顯示 waiting 原因且
 不呼叫實驗模型。
 
+`suitePath` 也可指向題庫（`"schemaVersion": 2`、`questions`，最多 200 題、512 KiB）。
+此時 `suiteDigest` 與 `humanConfirmed` 涵蓋整份題庫，任何變更（含撤銷）都須重新註冊。
+見[題庫](learning.md#題庫)。
+
 一般 CLI 檢查持久待辦，同 repository 同時最多一個背景實驗。日界為
 00:00 UTC，每日兩次自動嘗試、每輪十二次額外 CLI 呼叫，失敗也計入。
 provider request 數、token、金額是不同量測；跨日不重跑相同條件，基礎設施

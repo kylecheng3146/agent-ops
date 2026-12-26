@@ -94,6 +94,37 @@ baseline。舊的共用指標保持不變；只有 trial 紀錄能證明設定�
 本版沒有永久 daemon、cron、新相依套件、跨 repository／雲端分享、訓練、候選修改評分規則，
 或自動修補產品程式碼。
 
+## 題庫
+
+題庫（schema version 2，`{"schemaVersion": 2, "questions": […]}`）記錄每一題的來源與
+負責確認的人。每個版本固定包含：
+
+- `id`、`version`、`split`，以及 `group`（同一個根本問題）。同組或目標幾乎相同的題目
+  不得同時出現在兩個 split（`BANK_SPLIT_LEAKAGE`）。
+- `origin` `{kind, ref}`，kind 為 `qa`、`review`、`escape`、`decision` 或 `delivery`；
+  來源為交付時，ref 為 `<receipt digest>:<task id>`。
+- `snapshot`：任務最初寫下的內容；`expected`：該內容漏掉的情境。
+- `evidence`：有預期缺漏時為 `{cause, verification}`，沒有時為 `{noGap}`。正常交付不能
+  證明沒有缺漏，驗證者須再確認一次。
+- `labeller` `{session, at}` 與 `verifier` `{session, at, verdict}`，不得是同一個工作階段。
+- `grade` 為 `objective` 或 `judgment`；`approval` 為人工授權政策下的
+  `{"kind":"policy","policy":…}`，或針對該題的 `{"kind":"human","by":…,"at":…}`。
+  `judgment` 題必須是後者。
+- `withdrawn`：`null` 或 `{by, at, reason}`。保留原紀錄，以新版本更正。
+
+未驗證、自我驗證、有衝突、未核准、已被取代及已撤銷的題目不會採用。
+`agent-ops learn questions [--suite <路徑>]` 列出這些題目與原因，並從完成交付草擬
+未標註的題目。不呼叫模型、不寫入檔案，也不會代填標註、核准或 `humanConfirmed`。
+
+每輪最多 20 題，兩個 split 各半並跨組抽取。每個 split 有 30% 固定回歸題（所有候選都相同），
+與策略路徑或 dimension 相關的題目最多占 50%，其餘依候選輪替。沒有其他題目可用時，
+相關題才會超過一半。合格題不足時全部採用，但每個 split 仍須至少兩題（否則為 `BANK_INSUFFICIENT`），並涵蓋策略的
+路徑與 dimension（否則為 `SUITE_INAPPLICABLE`）。候選來源交付的題目及其整組都會排除；題目文字以程式產生的 id 指名這些交付
+（例如修復目標）時也會排除。已採用或提出的策略文字若含來源的 receipt、commit、
+case 或 task id，不會被改寫，試驗會在下一次模型呼叫前以 `SOURCE_ID_IN_STRATEGY`
+停止。純文字的 task id 不會被偵測。選題只取決於題庫與候選內容，
+所有比較共用同一份鎖定清單，不因結果重抽。
+
 ## 自動歷史收錄與條件式實驗
 
 每次合格的 final sealed、contract-bound 完成交付（包含一般成功與修復）以完整

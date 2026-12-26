@@ -119,6 +119,41 @@ task → commit → verify → two fresh reviews → finish chain remains requir
 There is no permanent daemon, cron, extra dependency, cross-repository/cloud sharing,
 training, editable grading policy or automatic repair of product code.
 
+## Question bank
+
+A question bank (schema version 2, `{"schemaVersion": 2, "questions": […]}`) records where
+every evaluation question came from and who vouched for it. Each version of a question has
+exactly:
+
+- `id`, `version`, `split`, and `group`: one underlying problem. A group, or two nearly
+  identical goals, never appear in both splits (`BANK_SPLIT_LEAKAGE`).
+- `origin` `{kind, ref}` with kind `qa`, `review`, `escape`, `decision` or `delivery`;
+  when a delivery is the source, ref is `<receipt digest>:<task id>`.
+- `snapshot`: the task as first written, and `expected`: what that text left out.
+- `evidence`: `{cause, verification}` when something is expected, `{noGap}` when nothing is.
+  An ordinary delivery proves no absence, so its verifier looks again.
+- `labeller` `{session, at}` and `verifier` `{session, at, verdict}`; one session cannot be both.
+- `grade` `objective` or `judgment`, and `approval`: `{"kind":"policy","policy":…}` under a
+  policy a person authorized, or `{"kind":"human","by":…,"at":…}` for this question. A
+  `judgment` question needs the second.
+- `withdrawn`: `null` or `{by, at, reason}`. Keep the entry; correct it with a new version.
+
+Unverified, self-verified, conflicting, unapproved, superseded and withdrawn questions are
+left out. `agent-ops learn questions [--suite <path>]` lists them with the reason and drafts
+unlabelled questions from sealed deliveries. It calls no model, writes nothing and never fills
+in a label, an approval or `humanConfirmed`.
+
+A trial uses at most 20 questions, half per split and sampled across groups. In each split
+30% are a fixed regression set that is the same for every candidate, questions related to
+the strategy by path or dimension fill up to 50%, and the rest rotates with the candidate.
+More related ones are used only when nothing else is left. Fewer eligible ones are all used; each split still needs two (otherwise `BANK_INSUFFICIENT`)
+and must cover the strategy's paths and dimension (otherwise `SUITE_INAPPLICABLE`). Questions from the deliveries the candidate was written from, and their
+whole groups, are left out, and so is a question whose text names one of those deliveries
+by a generated id, as a repair goal does. A strategy, adopted or proposed, whose text names
+the source's receipt, commit, case or task id is never rewritten: the trial stops before
+its next model call with `SOURCE_ID_IN_STRATEGY`. Plain-word task ids are not detected. The choice follows from bank and candidate only, so every
+comparison uses the same locked list and results never change it.
+
 ## Automatic history and conditional experiments
 
 Every eligible final sealed, contract-bound delivery, including ordinary successes

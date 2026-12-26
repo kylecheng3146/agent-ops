@@ -593,6 +593,11 @@ answers/results out of candidate authoring sources and snapshots. The example
 it is not proof of production improvement. Missing, unconfirmed, invalid, leaked,
 dirty or inapplicable setup leaves observable waiting reasons with no experiment calls.
 
+`suitePath` may instead name a question bank (`"schemaVersion": 2`, `questions`, up to 200
+entries and 512 KiB). `suiteDigest` and `humanConfirmed` then cover the whole bank, so any
+change to it, including a withdrawal, needs a new registration. See
+[Question bank](learning.md#question-bank).
+
 Normal CLI use checks durable pending work; at most one repository-local background
 experiment runs at a time. The boundary is 00:00 UTC: two automatic attempts/day,
 twelve extra CLI invocations/trial, including failures. Provider request count,

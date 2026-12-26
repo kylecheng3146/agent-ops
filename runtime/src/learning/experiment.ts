@@ -11,7 +11,8 @@ import {runVerificationCommand, type VerificationProcessRunner} from "../verify/
 import {SCENARIO_DIMENSIONS} from "../surface/schema.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {FileLearningStore, type LearningState} from "./store.js";
-import {casePaths, digest, exact, improves, invalid, lacksHeadroom, LEARNING_LIMITS, noCaseRegressions, object, parseProposal, parseSuite, redactData, scoreReply, strategyDigest, text,
+import type {HistoricalCaseContext} from "./intake.js";
+import {casePaths, sourceIdMatcher, digest, exact, improves, invalid, lacksHeadroom, LEARNING_LIMITS, noCaseRegressions, object, parseProposal, LOCKED_CASES, parseSuite, redactData, scoreReply, strategyDigest, text,
   type CaseResult, type LearningSuite, type Proposal, type Score} from "./data.js";
 
 export interface LearningSettings {target: ReviewTargetId; model: string; effort: string}
@@ -89,14 +90,14 @@ function pairedVerdict(trial: LearningTrial, base: readonly Evaluation[], compos
 export function replayLearningTrial(trial: LearningTrial): {status: LearningTrial["status"]; reason: string} {
   if (trial.evaluator !== EVALUATOR) {
     try {
-      const suite = parseSuite(trial.suite);
+      const suite = parseSuite(trial.suite, LOCKED_CASES);
       const scores = trial.calls.filter(c => c.stage.startsWith("baseline-")).map(c => scoreReply(c.result.value, suite).score);
       // Another evaluator's trial would still be evaluated today. That says nothing about adoption.
       if (scores.length === LEARNING_LIMITS.repetitions && !lacksHeadroom(scores)) return {status: "NOT_RUN", reason: "EVALUATOR_CHANGED_WITH_HEADROOM"};
     } catch { /* An unreadable old answer supports no statement. */ }
     return {status: "NOT_RUN", reason: "EVALUATOR_CHANGED"};
   }
-  parseSuite(trial.suite); parseProposal(trial.baseline);
+  parseSuite(trial.suite, LOCKED_CASES); parseProposal(trial.baseline);
   if (trial.calls.length > LEARNING_LIMITS.invocations || trial.candidates.length > LEARNING_LIMITS.candidates)
     return {status: "NOT_RUN", reason: "QUOTA_EXCEEDED"};
   if (trial.calls.some(c => c.result.failure !== undefined))
@@ -140,6 +141,19 @@ export function replayLearningTrial(trial: LearningTrial): {status: LearningTria
   return pairedVerdict(trial, trial.evaluations.filter(e => e.label === "baseline"), trial.evaluations.filter(e => e.label === "composition"));
 }
 
+/** What the model may learn from: the work itself, never which receipt, commit, case or task it was. */
+function sourceFacts(source: LearningTrial["source"]): unknown {
+  const {evidence} = source, history = sourceHistory(evidence);
+  // A supplied delivery is reduced to its work: where its receipt lies and which commits it moved stay out.
+  return sourceIdMatcher(sourceNames(source)).hide(history === null ? evidence : {...evidence as object, history: history.map(({paths, tasks}) =>
+    ({paths, tasks: tasks.map(({goal, criteria}) => ({goal, criteria}))}))});
+}
+// Every task of the delivery, its parent and siblings included, wherever the evidence lists one.
+const taskIds = (value: unknown): unknown[] => Array.isArray(value) ? value.flatMap(taskIds) : !object(value) ? [] :
+  Object.entries(value).flatMap(([key, v]) => ["taskId", "parentTaskId"].includes(key) ? [v] : taskIds(v));
+const sourceHistory = (evidence: unknown) => object(evidence) && Array.isArray(evidence.history) ? evidence.history as HistoricalCaseContext[] : null;
+const sourceNames = ({receipt, taskId, commit, evidence}: LearningTrial["source"]): unknown[] => [receipt, taskId, commit, ...taskIds(evidence),
+  ...(sourceHistory(evidence) ?? []).flatMap(h => [h.id, h.provenance.receiptDigest, h.provenance.candidateHead, ...h.tasks.flatMap(t => [t.id, t.parentTaskId])])];
 export async function runLearningTrial(options: {
   store: FileLearningStore; settings: LearningSettings; source: LearningTrial["source"]; suiteCommit: string; suite: LearningSuite;
   call: LearningCall | null; isCurrent?: () => Promise<boolean>;
@@ -150,12 +164,15 @@ export async function runLearningTrial(options: {
     invalid("Learning requires an explicit versioned model ID, never a moving alias.");
   const store = options.store.forGroup(options.settings);
   const {state, version} = await store.current();
-  const suite = parseSuite(redactData(options.suite));
+  const suite = parseSuite(redactData(options.suite), LOCKED_CASES);
   const conditions = learningConditions(options.settings, evaluationSchema);
   const trial: LearningTrial = {schemaVersion: 1, evaluator: EVALUATOR, settings: options.settings, conditions, source: options.source,
     suiteCommit: options.suiteCommit, suite, baselineState: state,
     baseline: version?.proposal ?? {strategies: [], expectedImprovement: "Unmodified advisory", failureCondition: "No comparison evidence"},
     candidates: [], composition: null, calls: [], evaluations: [], status: "NOT_RUN", reason: "NOT_RUN"};
+  // Text that names the source is never rewritten, so replay matches; a strategy or case naming it stops the trial before any call.
+  const ids = sourceIdMatcher(sourceNames(options.source));
+  const named = (proposals: readonly Proposal[]) => {if (proposals.some(p => ids.mentions(p))) throw new Error("SOURCE_ID_IN_STRATEGY");};
   if (options.suppliedCandidates !== undefined) {
     if (options.suppliedCandidates.length < 1 || options.suppliedCandidates.length > LEARNING_LIMITS.candidates) invalid("Invalid supplied candidate count.");
     trial.suppliedCandidates = options.suppliedCandidates.map(parseProposal);
@@ -189,7 +206,8 @@ export async function runLearningTrial(options: {
     if (options.call === null) throw new Error("NOT_RUN");
     if (options.baselineState !== undefined && digest(options.baselineState) !== digest(state)) throw new Error("BASELINE_CHANGED");
     const sourceGoal = object(options.source.evidence) ? options.source.evidence.goal : undefined;
-    if (suite.cases.some(c => c.snapshot.originalGoal === sourceGoal)) throw new Error("SOURCE_CASE_LEAKAGE");
+    if (suite.cases.some(c => c.snapshot.originalGoal === sourceGoal) || ids.mentions(suite.cases.map(c => c.snapshot))) throw new Error("SOURCE_CASE_LEAKAGE");
+    named([trial.baseline, ...trial.suppliedCandidates ?? []]);
     await evaluate("baseline", trial.baseline);
     if (lacksHeadroom(trial.evaluations.map(e => e.score))) {
       trial.status = "RETAIN_BASELINE"; trial.reason = "NO_HOLDOUT_HEADROOM";
@@ -200,10 +218,11 @@ export async function runLearningTrial(options: {
         "Preserve useful prior experience. Each proposal is {strategies:[{id,paths,cue,check}],expectedImprovement,failureCondition}. " +
         "Use stable ids to revise a strategy; decline with {candidates:[]} if no transferable improvement is supported. " +
         "Never include case answers or grading rules in a strategy. Return {candidates:[proposal]}.",
-      {source: options.source, baseline: trial.baseline, probes: contrasts()}), proposalsSchema) : {candidates: trial.suppliedCandidates};
+      {source: sourceFacts(options.source), baseline: trial.baseline, probes: contrasts()}), proposalsSchema) : {candidates: trial.suppliedCandidates};
       if (!object(response) || !exact(response, ["candidates"]) || !Array.isArray(response.candidates) || response.candidates.length > LEARNING_LIMITS.candidates)
         invalid("Invalid candidate proposal count.");
       trial.candidates = response.candidates.map(parseProposal);
+      named(trial.candidates);
       if (trial.candidates.length === 0) {trial.status = "RETAIN_BASELINE"; trial.reason = "NO_ENTRY";}
       else {
         const unique = new Set([strategyDigest(trial.baseline.strategies)]);
@@ -215,7 +234,8 @@ export async function runLearningTrial(options: {
         trial.composition = parseProposal(await invoke("compose", dataPrompt("Compose one revised complete strategy library from execution contrasts. " +
           "Resolve duplicate or conflicting advice; explain expectedImprovement and failureCondition. " +
           "Retain baseline content when contrasts do not support change. Return one proposal object; no grading or executable policy fields.",
-        {source: options.source, baseline: trial.baseline, candidates: trial.candidates, probes: contrasts()}), proposalSchema));
+        {source: sourceFacts(options.source), baseline: trial.baseline, candidates: trial.candidates, probes: contrasts()}), proposalSchema));
+        named([trial.composition]);
         if (unchangedComposition(suite, trial.baseline, trial.composition)) {
           trial.status = "RETAIN_BASELINE"; trial.reason = "UNCHANGED_COMPOSITION";
         } else {

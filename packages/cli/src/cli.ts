@@ -112,6 +112,7 @@ export const COMMAND_HELP_TEXT: Readonly<Record<TopLevelCommand, string>> = {
        agent-ops learn rollback <adopted-version-digest> --reason <text> [--json]
        agent-ops learn retire [<adopted-version-digest>] --reason <text> [--json]
        agent-ops learn retry <automatic-job-digest> [--json]
+       agent-ops learn questions [--suite <path>] [--json]
 
 Explicit committed human-confirmed learning setup enables one repository-local background
 experiment on ordinary CLI use when an advisory has supplied a new applicable candidate.
@@ -121,7 +122,8 @@ automatically retry, including after day rollover. retry requests a new accounte
 Passive import alone never launches experiments. Manual experiments use existing CLI
 quota: at most 2 candidates, 1 composition and 12 extra CLI invocations per round.
 Model ID must be explicit; tools remain read-only. The frozen committed suite needs
-at least 2 probe and 2 distinct held-out tasks. Expected labels never reach authoring
+at least 2 probe and 2 distinct held-out tasks. learn questions checks a question bank and
+drafts unlabelled questions from sealed deliveries; it calls no model and writes nothing. Expected labels never reach authoring
 or solver prompts. No improvement, inconsistent repetitions or incomplete execution
 retains baseline. --no-execute records NOT_RUN without model calls. replay validates
 and re-scores saved execution evidence without provider calls; fresh model runs may

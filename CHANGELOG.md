@@ -57,6 +57,12 @@ All notable changes to the project are documented here.
   the models the criteria advisory used most in the last 30 days. Advisory
   reports now record model and effort. A provider limit pauses that provider
   without spending another attempt on it.
+- `learning.suitePath` can name a question bank: each question version records
+  its origin, evidence, labeller, a different verifier, approval and
+  withdrawal. A trial locks at most 20 eligible questions, sampled by problem,
+  and leaves out those its strategy came from. `agent-ops learn questions`
+  checks a bank and drafts unlabelled questions from sealed deliveries. A plain
+  suite keeps its limit of 16 cases.
 
 ## [1.4.10] - 2026-12-11
 

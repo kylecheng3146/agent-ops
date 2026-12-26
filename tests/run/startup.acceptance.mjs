@@ -23,6 +23,7 @@ import {serialWorkerChecks} from './serial-workers-checks.mjs';
 import {pipelineChecks} from '../learning/pipeline-checks.mjs';
 import {scoringChecks} from '../learning/scoring-checks.mjs';
 import {groupChecks} from '../learning/group-checks.mjs';
+import {bankChecks} from '../learning/bank-checks.mjs';
 import {intakeChecks} from '../followup/intake-checks.mjs';
 import {assessmentChecks} from '../followup/assessment-checks.mjs';
 import {repairChecks} from '../followup/repair-checks.mjs';
@@ -186,6 +187,7 @@ const checks = {
   ...recoveryChecks,
   ...scoringChecks,
   ...groupChecks,
+  ...bankChecks,
   ...redactionChecks,
   ...batchPrecheckChecks,
   ...helperMaterialChecks,

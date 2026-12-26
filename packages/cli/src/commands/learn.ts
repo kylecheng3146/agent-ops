@@ -1,9 +1,11 @@
 import {productionLearningAutomation} from "../learning-deps.js";
 import {basename, resolve} from "node:path";
-import {AgentOpsError} from "../../../../runtime/src/fs/paths.js";
+import {readFile} from "node:fs/promises";
+import {AgentOpsError, resolveContainedPath} from "../../../../runtime/src/fs/paths.js";
 import {readDeliveredReceipt} from "../../../../runtime/src/followup/receipt.js";
 import {calculateConfigHash} from "../../../../runtime/src/config/hash.js";
 import {digest, invalid, object, parseSuite, redactData} from "../../../../runtime/src/learning/data.js";
+import {bankStatus, draftQuestions, isBank, parseBank} from "../../../../runtime/src/learning/bank.js";
 import {FileLearningStore} from "../../../../runtime/src/learning/store.js";
 import {scheduleGroups} from "../../../../runtime/src/learning/schedule.js";
 import {advisoryAlignment, advisoryTargetMismatch, manualLearningSettings} from "../../../../runtime/src/learning/setup.js";
@@ -50,6 +52,19 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
       ...(alignment === null ? {} : {advisoryAlignment: alignment}),
       ...(mismatch === null ? {} : {advisoryTargetMismatch: mismatch})};
     return okEnvelope("LEARNING_STATE", {...current, text: JSON.stringify(current, null, 2)});
+  }
+  if (action === "questions") {
+    // Reads the working copy, so a bank can be checked before it is committed and registered. Nothing is written.
+    const path = args.learningSuite ?? context.config?.learning?.suitePath;
+    const raw = path === undefined ? null : await readFile(await resolveContainedPath(cwd, path), "utf8");
+    const value: unknown = raw === null ? null : JSON.parse(raw), bank = isBank(value) ? parseBank(value) : null;
+    const {drafts, unreadable} = await draftQuestions(context, bank);
+    const state = bank === null ? null : bankStatus(bank);
+    const result = {path: path ?? null, digest: bank === null ? null : digest(value),
+      bank: state === null ? null : {eligible: state.eligible.map(q => ({id: q.id, version: q.version, split: q.split, approval: q.approval!.kind})), excluded: state.excluded},
+      drafts, unreadableDeliveries: unreadable,
+      next: "Drafts carry no answers. One session labels, another one verifies the source, the gap and the labels; only a person records human approval or sets humanConfirmed."};
+    return okEnvelope("LEARNING_QUESTIONS", {...result, text: JSON.stringify(result, null, 2)});
   }
   if (action === "retry") {
     await (await productionLearningAutomation(cwd)).retry(args.learningId!);

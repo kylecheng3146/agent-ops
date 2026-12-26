@@ -1,7 +1,8 @@
 import type {AgentOpsConfig, LearningConfig, ReviewRoleConfig, ReviewTargetId} from "../contracts.js";
 import {criteriaAdvisorySettings, resolveCriteriaAdvisory} from "../review/roles.js";
 import {globsOverlap} from "../escape/lessons.js";
-import {casePaths, digest, exact, object, parseProposal, parseSuite, redactData, text, type LearningSuite} from "./data.js";
+import {casePaths, digest, exact, object, parseProposal, parseSuite, redactData, sourceIdMatcher, text, type LearningSuite} from "./data.js";
+import {candidateSourceIds, isBank, parseBank, selectQuestions, type SelectedQuestion} from "./bank.js";
 import {candidateAuthorSnapshot, validateHistoricalAdvice, type CandidateRecord} from "./history.js";
 import type {LearningSettings} from "./experiment.js";
 import {readCompletedCase, type LearningSource} from "./intake.js";
@@ -31,6 +32,8 @@ export function validLearningConfig(v: unknown): v is LearningConfig {
 export interface EligibleLearningSetup {
   status: "eligible"; reason: "READY"; suite: LearningSuite; suiteCommit: string; suiteDigest: string;
   settings: LearningSettings; registration: LearningConfig; fingerprint: string;
+  /** Which bank questions, in which version, the suite was locked to. Absent for a plain suite. */
+  questions?: SelectedQuestion[];
 }
 export type LearningSetup = {status: "waiting"; reason: string} | EligibleLearningSetup;
 /** Criteria advisory runs on independent-review targets; an experiment on another target measures a model the advice never uses. */
@@ -106,11 +109,16 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
     if (!metadata.startsWith("100644 blob ") && !metadata.startsWith("100755 blob ")) return wait("SUITE_NOT_COMMITTED");
     if ((await git(["status", "--porcelain", "--", registration.suitePath])).trim() !== "") return wait("SUITE_DIRTY");
     const raw = await git(["show", `${suiteCommit}:${registration.suitePath}`]);
-    if (Buffer.byteLength(raw) > 64 * 1024) return wait("SUITE_OVERSIZED");
-    const value: unknown = JSON.parse(raw);
+    if (Buffer.byteLength(raw) > 512 * 1024) return wait("SUITE_OVERSIZED");
+    const value: unknown = JSON.parse(raw), banked = isBank(value);
+    if (!banked && Buffer.byteLength(raw) > 64 * 1024) return wait("SUITE_OVERSIZED");
     if (digest(value) !== registration.suiteDigest) return wait("SUITE_DIGEST_CHANGED");
     if (digest(redactData(value)) !== digest(value)) return wait("SUITE_SENSITIVE");
-    const suite = parseSuite(value), proposal = parseProposal(options.candidate.proposal);
+    const proposal = parseProposal(options.candidate.proposal);
+    const selected = banked ? selectQuestions(parseBank(value), options.candidate) : {suite: parseSuite(value), questions: undefined};
+    if ("reason" in selected) return wait(selected.reason);
+    const {suite, questions} = selected;
+    if (Buffer.byteLength(JSON.stringify(suite)) > 64 * 1024) return wait("SUITE_OVERSIZED");
     // Optional context/experiences could embed answers or prior held-out results; registered snapshots contain task facts only.
     const allowed = ["taskId", "originalGoal", "intent", "criteria", "surface", "verification", "assignedScope", "child"];
     if (suite.cases.some(c => Object.keys(c.snapshot).some(k => !allowed.includes(k)))) return wait("SUITE_CONTEXT_LEAKAGE");
@@ -126,6 +134,10 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
     };
     const sourceExposure = exposure(options.candidate);
     if (sourceExposure !== null) return wait(sourceExposure);
+    // Reported here, before an attempt is reserved, as well as by the trial itself.
+    const named = sourceIdMatcher(candidateSourceIds(options.candidate));
+    if (named.mentions(suite.cases.map(c => c.snapshot))) return wait("SOURCE_CASE_LEAKAGE");
+    if (named.mentions(proposal)) return wait("SOURCE_ID_IN_STRATEGY");
     try {
       if (options.candidate.history.length < 1 || options.candidate.history.length > 3 ||
           !validateHistoricalAdvice({candidates: [{sourceCaseIds: options.candidate.history.map(h => h.id), proposal}]},
@@ -148,6 +160,6 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
       (s.dimension !== undefined && !suite.cases.some(c => c.split === split && c.expected.includes(s.dimension!)))))) return wait("SUITE_INAPPLICABLE");
     return {status: "eligible", reason: "READY", suite, suiteCommit, suiteDigest: registration.suiteDigest,
       settings: structuredClone(settings), registration: structuredClone(registration),
-      fingerprint: setupFingerprint(registration, suite, settings)};
+      ...(questions === undefined ? {} : {questions}), fingerprint: setupFingerprint(registration, suite, settings)};
   } catch {return wait("SUITE_INVALID_OR_UNAVAILABLE");}
 }

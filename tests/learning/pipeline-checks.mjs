@@ -630,6 +630,70 @@ export const automationChecks = {
       assert.equal(x.launches.length, 0);
     });
   },
+  'learning-bank-trial': async () => {
+    await automationFixture(async x => {
+      const goals = ['Send invoices safely on repeat clicks', 'Show totals with separators', 'Import a calendar without repeat events', 'Rename the settings page'];
+      const row = (c, i) => ({id: `question-${i}`, version: 1, group: `problem-${i}`, split: c.split, origin: {kind: 'escape', ref: `source-${i}`}, snapshot: {...c.snapshot, originalGoal: goals[i]}, expected: c.expected,
+        grade: 'objective', evidence: c.expected.length ? {cause: 'A repeat was never stated', verification: 'Red to green'} : {noGap: 'Reviewed: nothing missing'},
+        labeller: {session: 'labeller', at: '2026-11-01T00:00:00Z'}, verifier: {session: 'verifier', at: '2026-11-02T00:00:00Z', verdict: 'confirmed'}, approval: {kind: 'policy', policy: 'policy-1'}, withdrawn: null});
+      const register = async (questions, note) => {
+        const bank = {schemaVersion: 2, questions};
+        await writeFile(join(x.f.root, 'evaluation.json'), JSON.stringify(bank)); await checkedGit(x.f.root, ['add', 'evaluation.json']); await checkedGit(x.f.root, ['commit', '-qm', note]);
+        return x.m.digest(bank);
+      };
+      const registered = suiteDigest => x.setConfig(c => ({...c, learning: {...c.learning, suiteDigest}}));
+      const questions = x.suite.cases.map(row), signed = await register(questions, 'Register a question bank');
+      assert.equal(await x.controller.reconcile(), null); assert.equal((await x.controller.status()).waiting[x.id], 'SUITE_DIGEST_CHANGED', 'A person registers the bank; it never registers itself');
+      registered(signed);
+      const job = await x.controller.reconcile(); assert.ok(job, 'A registered question bank starts a trial');
+      assert.deepEqual(job.input.setup.questions.map(q => `${q.id}@${q.version}`), questions.map(q => `${q.id}@1`), 'The locked list and versions are on record');
+      const prompts = x.prompts, done = await x.run(job); assert.equal(done.status, 'adopted', done.reason);
+      const trial = await x.controller.store.artifact('trials', done.trial);
+      assert.deepEqual(trial.suite, job.input.setup.suite, 'Every comparison used the locked questions');
+      for (const prompt of prompts) assert.doesNotMatch(prompt, /question-\d|problem-\d|A repeat was never stated|Reviewed: nothing missing|"expected"/u, 'Labels, reasons and ids stay out of every prompt');
+      const [source] = await x.m.matchingCompletedCases(x.f.source, ['source.txt']);
+      for (const prompt of prompts) for (const identity of [source.id, ...Object.values(source.provenance).filter(v => typeof v === 'string'), ...source.tasks.map(t => t.id)])
+        assert.ok(!prompt.includes(identity), 'Which delivery a strategy came from stays out of every prompt');
+      // Withdrawing one question during a trial ends it; the withdrawn bank then has too few left.
+      await x.controller.group(x.settings).recover('retire', 'Measure again');
+      // A trial started by hand reads the same work from the receipt, whose evidence repeats those identities.
+      const {collectLearningSource} = await load('packages/cli/src/commands/learn.js'), manual = [];
+      const byHand = await collectLearningSource(x.f.source, source.provenance.receiptPath);
+      assert.ok(JSON.stringify(byHand.evidence).includes(byHand.taskId), 'The receipt evidence does name its task');
+      const answer = x.call();
+      // A delivery with several tasks lists its parent and siblings too; none of them is named either.
+      const parent = 'task-00000000-0000-4000-8000-000000000001', sibling = 'task-00000000-0000-4000-8000-000000000002';
+      const several = {...byHand, evidence: {...byHand.evidence, task: {...byHand.evidence.task, parentTaskId: parent}, verification: [...byHand.evidence.verification, {taskId: sibling, status: 'PASS'}]}};
+      const proposing = reply => async (prompt, schema) => {manual.push(prompt); return prompt.startsWith('Propose') ? {value: {candidates: [reply]}, usage: null, durationMs: 1, conditions: x.m.digest(x.m.learningConditions(x.settings, schema))} : await answer(prompt, schema);};
+      const traced = await x.m.runLearningTrial({store: x.controller.store, settings: x.settings, source: several, suiteCommit: job.input.setup.suiteCommit, suite: job.input.setup.suite, call: proposing(proposal)});
+      assert.ok(traced.trial.calls.some(c => c.stage === 'propose') && traced.trial.calls.some(c => c.stage === 'compose'), traced.trial.reason);
+      for (const prompt of manual) for (const identity of [byHand.receipt, byHand.commit.slice(0, 7), byHand.taskId, source.id, parent, sibling]) assert.ok(!prompt.includes(identity), 'Nor may a trial started by hand name it');
+      // A proposed strategy naming its source is never rewritten into a different one: the trial stops instead.
+      const named = {...proposal, strategies: [{...proposal.strategies[0], cue: `Unlike task ${byHand.taskId} at ${byHand.commit.slice(0, 9)}, state repeats`}]};
+      const stoppedByName = await x.m.runLearningTrial({store: x.controller.store, settings: x.settings, source: byHand, suiteCommit: job.input.setup.suiteCommit, suite: job.input.setup.suite, call: proposing(named)});
+      assert.deepEqual([stoppedByName.trial.status, stoppedByName.trial.reason, stoppedByName.trial.calls.map(c => c.stage).includes('compose')], ['NOT_RUN', 'SOURCE_ID_IN_STRATEGY', false]);
+      await x.enqueue({...proposal, strategies: [{...proposal.strategies[0], cue: 'A further cue'}]}, 'author-next');
+      const second = await x.controller.reconcile(); assert.ok(second);
+      const withdrawn = questions.map((q, i) => i === 0 ? {...q, withdrawn: {by: 'person', at: '2026-11-03T00:00:00Z', reason: 'Label was wrong'}} : q);
+      const next = await register(withdrawn, 'Withdraw one question'), calls = prompts.length;
+      const stopped = await x.run(second); assert.deepEqual([stopped.status, stopped.invocations, prompts.length], ['failed', 0, calls]);
+      registered(next); assert.equal(await x.controller.reconcile(), null);
+      assert.ok(Object.values((await x.controller.status()).waiting).includes('BANK_INSUFFICIENT'));
+      const {draftQuestions} = await load('runtime/src/learning/bank.js');
+      assert.equal((await draftQuestions(x.f.source, null)).unreadable, 0, 'Sealed deliveries stay readable as question sources');
+      // A candidate supplied from history, whose author saw the case and its provenance, stops before any call when its text names them.
+      const fromHistory = [], withHistory = {...byHand, evidence: {...byHand.evidence, history: [source]}};
+      const trialOf = suppliedCandidates => x.m.runLearningTrial({store: x.controller.store, settings: x.settings, source: withHistory,
+        suiteCommit: job.input.setup.suiteCommit, suite: job.input.setup.suite, suppliedCandidates, call: async (prompt, schema) => {fromHistory.push(prompt); return await answer(prompt, schema);}});
+      for (const text of [`As in case ${source.id}`, `Digest ${source.provenance.receiptDigest}`, `At ${source.provenance.candidateHead.slice(0, 8)}`]) {
+        const supplied = await trialOf([{...proposal, strategies: [{...proposal.strategies[0], cue: text}]}]);
+        assert.deepEqual([supplied.trial.status, supplied.trial.reason, fromHistory.length], ['NOT_RUN', 'SOURCE_ID_IN_STRATEGY', 0], text);
+      }
+      // Hex that only looks like an id, and words that merely contain one, are left alone.
+      const plain = await trialOf([{...proposal, strategies: [{...proposal.strategies[0], cue: `Compare ${'f'.repeat(9)} with deadbeef, state repeats`}]}]);
+      assert.notEqual(plain.trial.reason, 'SOURCE_ID_IN_STRATEGY', plain.trial.reason);
+    });
+  },
   'learning-automation-recovery': async () => {
     await automationFixture(async x => {
       const first = await x.controller.reconcile(); await x.run(first, x.call({fail: true}));
@@ -826,6 +890,7 @@ const documentationChecks = async () => {
     }
     assert.ok(texts[0].includes('`dimension`') && texts[0].includes('SUITE_INAPPLICABLE'), `${lang} learning guide documents the strategy dimension`);
     assert.ok(texts[0].includes('domain.md'), `${lang} learning guide documents hub-path retrieval`);
+    assert.ok(/schema version 2/u.test(texts[0]) && texts[0].includes('agent-ops learn questions'), `${lang} learning guide documents the question bank format`);
     assert.doesNotMatch(texts[0], /There is no background model work|本版沒有背景模型工作/);
   }
   const changelog = await readFile(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');
