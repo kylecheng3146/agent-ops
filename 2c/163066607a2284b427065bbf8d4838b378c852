@@ -1,0 +1,9 @@
+worktree: learn-scheduling (agent-ops/learn-scheduling)
+session: 530ebf0e-d557-4552-a96f-b582bee35d35
+agent-ops task task-2e6b7fd5-d8cc-4662-9b98-5903cabd3a61: Schedule learning trials by the models advisories use
+intent: Add an opt-in schedule that tests the combinations recorded advisories used, most used first, and skips a combination until its provider limit resets. Without it the configured target, quotas and costs stay as they are.
+criteria:
+- learning-schedules-used-models: With learning.scheduling set to advisory-frequency, automatic trials test the CLI, model and effort combinations that are configured for the criteria advisory and named exactly, those its reports of the last 30 days used most first. After a provider limit every combination of that provider is skipped until the reported reset time, or for one hour when none was reported, and is eligible again from that moment; other providers are not paused. Each combination has its own trial of the same candidate against its own baseline, a finished one is not repeated after bookkeeping-only changes, a trial never continues on another model, and no model call is made when no combination qualifies.
+- learning-schedule-opt-in: Without learning.scheduling the configured target, model and effort are used exactly as before, whatever the advisory used and even while a pause is on record. Each automatic trial records the combination that ran, its failure, and the usage the provider reported, with an unreported cost kept unknown rather than zero. Only a provider limit records a pause for that provider; any other failure records none.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/6ec35a2c77a2215be4035cc1994e174afcb76e6c2fe25f47eabf6e865cc493cc-2c163066607a2284b427065bbf8d4838b378c852.json
+receipt-sha256: 0f734f1d68680d2ef882d0e56416dd8e491cc2af9cf556cbe38096c773e946e3
