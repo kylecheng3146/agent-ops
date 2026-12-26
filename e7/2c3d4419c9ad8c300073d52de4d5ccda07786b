@@ -1,0 +1,10 @@
+worktree: qa-packet (agent-ops/qa-packet)
+session: 530ebf0e-d557-4552-a96f-b582bee35d35
+agent-ops task task-82570bf3-96fe-41c5-a99c-74350e18d951: Keep large independent QA data from blocking independent review
+intent: Store QA data that does not fit inline whole in the sealed review manifest and reference it by path, digest and field, as large surface audits already are. Drop or shorten nothing; keep the 64 KiB and 512 KiB bounds, QA state and smaller reviews unchanged.
+criteria:
+- large-qa-reviewable: A review whose independent QA data does not fit the 64 KiB packet but fits the 512 KiB manifest runs: the manifest qa field holds that data whole, task data names it by manifest path, digest and field, and both review rounds are told to read it there. When the surface audit is too large as well, the same manifest holds both fields whole and task data references each.
+- bounds-and-inline-kept: QA data that fits stays inline and out of the manifest. Unsealed or altered QA data is never referenced, data that would push the manifest over 512 KiB ends in scope-too-large without truncation or a started reviewer, and surface references, QA provenance and revision history behave as before.
+- qa-manifest-text-exact: QA data stored in the review manifest is byte for byte the data its digest names: line breaks, control and direction characters are escaped there as in an inline packet, both rounds reference that same digest, and QA data stored in any other form is never referenced.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/6ec35a2c77a2215be4035cc1994e174afcb76e6c2fe25f47eabf6e865cc493cc-e72c3d4419c9ad8c300073d52de4d5ccda07786b.json
+receipt-sha256: 07bc55d4ed477844f8a541c7e5358aa41a2b1b93664c5c2a0eb65b1d67ac78a5
