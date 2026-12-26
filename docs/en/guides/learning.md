@@ -54,14 +54,16 @@ the trusted evaluator, suite, tests, trust, sandbox or completion policy.
 
 The fixed evaluator counts missed expected dimensions and extra dimensions.
 Every omission must reference a concrete ordinary advisory recommendation;
-unclassified extra recommendations count as false positives. Promotion requires
-strictly fewer held-out misses, no extra false positives and no probe regression
-in both repetitions. Every individual probe/holdout case must also preserve its
+unclassified extra recommendations count as false positives. Each repetition
+compares its own baseline with its own composition. In both, held-out misses and
+false positives may not rise, at least one of them must fall and no probe may get
+worse. One passing repetition retains baseline as `UNCERTAIN_REPETITIONS`. When
+either baseline repetition already has no held-out miss and no false positive,
+improvement is impossible and the trial ends as `NO_HOLDOUT_HEADROOM` after two calls. Every individual probe/holdout case must also preserve its
 previously detected expected dimensions, introduce no new false-positive dimension,
 and not increase its unclassified recommendation count. Gains cannot offset another case's loss.
 An unchanged composition, including strategy/path reorderings, retains baseline
-without further model evaluation. Inconsistent omission/score results, invalid/missing
-output, execution failure, unchanged candidates or changed execution conditions
+without further model evaluation. Invalid/missing output, execution failure, unchanged candidates or changed execution conditions
 retain baseline. This checks dimension classification, not the semantic quality
 of every sentence. Small-sample adoption is provisional, not a claim of general
 coding success or statistical significance.
@@ -85,7 +87,10 @@ Private state is shared by linked worktrees under the Git common directory at
 locked generation-checked active pointer/history. Trials record prompts, schemas,
 outputs, scores, model/permissions/environment binding, duration and reported
 usage. `replay` re-scores saved outputs and checks their sequence/conditions; it
-does not call the provider or promise identical fresh stochastic outputs.
+does not call the provider or promise identical fresh stochastic outputs. A trial
+of another evaluator version replays as `EVALUATOR_CHANGED`, or as
+`EVALUATOR_CHANGED_WITH_HEADROOM` when its saved baseline would still be
+evaluated today, never as an adoption.
 
 New related criteria advisory attempts load the adopted revision as untrusted
 context. A recommendation materially using it cites

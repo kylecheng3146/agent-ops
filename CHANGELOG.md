@@ -43,6 +43,12 @@ All notable changes to the project are documented here.
   and finds a task held by another worktree. Without the task contract it
   reports saved state only, never a current PASS. Finished tasks are no longer
   run again by `verify`.
+- Learning trials adopt a strategy when held-out misses or false positives fall
+  and neither rises, in both repetitions. A trial stops early only when a
+  baseline repetition has neither; before, any baseline without misses ended the
+  trial even with false positives left. Saved trials of the former evaluator
+  replay as `EVALUATOR_CHANGED`, or `EVALUATOR_CHANGED_WITH_HEADROOM` when their
+  saved baseline would be evaluated today.
 
 ## [1.4.10] - 2026-12-11
 

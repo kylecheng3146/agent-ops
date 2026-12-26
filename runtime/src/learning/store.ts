@@ -89,7 +89,7 @@ export class FileLearningStore {
       const state = await this.read();
       if (state.generation !== expected.generation || state.active !== expected.active) return null;
       if (isCurrent !== undefined && !await isCurrent()) return null;
-      await this.save(state, "adopt", id, "Repeated paired evaluation improved held-out omission detection without additional false positives.");
+      await this.save(state, "adopt", id, "Repeated paired evaluation reduced held-out misses or false positives and raised neither.");
       return id;
     });
   }

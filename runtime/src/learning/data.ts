@@ -115,9 +115,15 @@ export function scoreReply(value: unknown, suite: LearningSuite): {results: Case
   });
   return {results, score};
 }
+/** Held-out misses and false positives may not rise and one of them must fall; probes may not get worse. */
 export function improves(base: Score, candidate: Score): boolean {
   return candidate.probe.fp <= base.probe.fp && candidate.probe.fn <= base.probe.fn &&
-    candidate.holdout.fp <= base.holdout.fp && candidate.holdout.fn < base.holdout.fn;
+    candidate.holdout.fp <= base.holdout.fp && candidate.holdout.fn <= base.holdout.fn &&
+    (candidate.holdout.fp < base.holdout.fp || candidate.holdout.fn < base.holdout.fn);
+}
+/** A repetition without held-out misses or false positives cannot improve, so the whole trial cannot either. */
+export function lacksHeadroom(baseline: readonly Score[]): boolean {
+  return baseline.some(score => score.holdout.fn === 0 && score.holdout.fp === 0);
 }
 
 /** A gain elsewhere cannot pay for a new missed dimension, false positive or extra recommendation. */

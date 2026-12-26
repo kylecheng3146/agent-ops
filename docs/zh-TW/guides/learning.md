@@ -45,11 +45,13 @@ holdout 結果或 expected。組合後必須再驗證。候選無法編輯評估
 測試、trust、sandbox 或完成規則。
 
 固定評分計算漏報與誤報，每個辨識結果必須對應一項具體 advisory 建議，其他
-未分類建議也算誤報。兩次重跑都必須讓 holdout 漏報嚴格減少、不增加誤報，
-且 probe 不退步，才採用。每個 probe／holdout 案例也必須保留原本已辨識的
+未分類建議也算誤報。每次重跑拿自己的 baseline 對自己的組合版本。兩次都必須
+讓 holdout 漏報與誤報不增加、至少一項下降，且 probe 不退步，才採用。只有一次
+達標時記為 `UNCERTAIN_REPETITIONS`。任一次 baseline 的 holdout 已無漏報也無誤報
+時不可能改善，兩次呼叫後以 `NO_HOLDOUT_HEADROOM` 結束。每個 probe／holdout 案例也必須保留原本已辨識的
 正確維度，不新增誤報維度，也不增加未分類建議的數量；其他案例的改善不能
 抵銷退步。組合若只有策略／路徑排序變動，視為與 baseline 相同，直接保留
-baseline，不再花額度評估。沒有改善、結果不一致、無效／不足輸出、執行失敗、
+baseline，不再花額度評估。沒有改善、無效／不足輸出、執行失敗、
 候選重複或條件改變，都保留 baseline。這驗證維度分類，不能機械證明每句建議
 的語義品質；少量案例的採用屬暫定證據，不能推論寫碼成功率或統計顯著性。
 
@@ -69,6 +71,8 @@ dimension 的案例，否則候選以 `SUITE_INAPPLICABLE` 等待，不呼叫模
 active pointer 與歷史由鎖及 generation 比對保護。trial 包含 prompt、schema、
 輸出、分數、模型／權限／環境綁定、耗時與已回報用量。`replay` 重新評分已存
 輸出並檢查序列與條件，不呼叫 provider，也不保證新隨機執行逐字相同。
+其他評估器版本的 trial 重播為 `EVALUATOR_CHANGED`；已存的 baseline 依現行規則仍會
+繼續評估時為 `EVALUATOR_CHANGED_WITH_HEADROOM`，不代表候選會被採用。
 
 下一個相關任務的 advisory attempt 會載入採用版本。實際引用時，建議的 reason
 標示 `[experience:<id>@<revision>]` 並說明用途。uses 區分已載入內容與
