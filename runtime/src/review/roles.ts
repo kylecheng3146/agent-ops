@@ -39,10 +39,12 @@ export function resolveCriteriaAdvisory(config: AgentOpsConfig, host: string | u
   const targets = routing === undefined ? allowed : trusted
     ? routing.targets.filter(target => allowed.includes(target)) : [];
   const target = targets.find(candidate => candidate !== host) ?? targets[0];
-  const settings = target === undefined ? undefined : routing?.settings?.[target];
-  return {targets, target,
-    model: target === undefined ? undefined : settings?.model ?? role?.model,
-    effort: target === undefined ? undefined : settings?.effort ?? role?.effort};
+  return {targets, target, ...(target === undefined ? {model: undefined, effort: undefined} : criteriaAdvisorySettings(config, target))};
+}
+/** The model and effort a criteria advisory on this target runs with; an omitted one is the CLI's own default. */
+export function criteriaAdvisorySettings(config: AgentOpsConfig, target: ReviewTargetId): {model: string | undefined; effort: string | undefined} {
+  const role = resolveReviewRole("independent-review", config.reviewRoles ?? []), settings = config.criteriaAdvisory?.settings?.[target];
+  return {model: settings?.model ?? role?.model, effort: settings?.effort ?? role?.effort};
 }
 
 export function reviewTargets(

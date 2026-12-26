@@ -49,6 +49,14 @@ All notable changes to the project are documented here.
   trial even with false positives left. Saved trials of the former evaluator
   replay as `EVALUATOR_CHANGED`, or `EVALUATOR_CHANGED_WITH_HEADROOM` when their
   saved baseline would be evaluated today.
+- Adopted learning strategies are kept per provider, model and effort. An
+  advisory loads only what was proven with its own combination and otherwise
+  keeps the baseline. The former shared pointer stays readable; versions whose
+  trial names no settings are listed as `unbound` and not applied.
+- `learning.scheduling: "advisory-frequency"` (opt-in) runs automatic trials on
+  the models the criteria advisory used most in the last 30 days. Advisory
+  reports now record model and effort. A provider limit pauses that provider
+  without spending another attempt on it.
 
 ## [1.4.10] - 2026-12-11
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile as execute} from 'node:child_process';
-import {chmod, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {chmod, mkdir, readFile, rm, utimes, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
@@ -289,7 +289,7 @@ async function automationFixture(check) {
             omissions: detects ? [{dimension: 'redo', recommendationIndex: 0}] : []};
         })};
       }
-      return {value, durationMs: 1, conditions: m.digest(m.learningConditions(settings, schema)), ...(options.fail ? {failure: 'TARGET_FAILED'} : {})};
+      return {value, durationMs: 1, conditions: m.digest(m.learningConditions(options.settings ?? settings, schema)), ...(options.fail ? {failure: 'TARGET_FAILED'} : {}), ...options.reply};
     };
     const run = async (job, fn = call()) => {await controller.bind(job.id, job.token, owner); await controller.execute(job.id, job.token, fn); return (await controller.read()).jobs.find(j => j.id === job.id);};
     await check({m, f, controller, id, suite, settings, history, enqueue, launches, prompts, call, run,
@@ -519,6 +519,115 @@ export const automationChecks = {
       await x.controller.execute(job.id, job.token, x.call());
       assert.equal(x.prompts.length, 0, 'Durable reservation prevents a thirteenth invocation');
       assert.equal((await x.controller.read()).jobs[0].invocations, 12);
+    });
+  },
+  'learning-schedule-accounting': async () => {
+    const limit = resetAt => ({failure: 'PROVIDER_LIMIT', ...(resetAt === undefined ? {} : {resetAt})});
+    // Each attempt records its model, cost, failure and pause; what the provider did not report stays unknown.
+    for (const [reply, coolingUntil, usage] of [[{...limit('2026-11-10T06:00:00.000Z'), usage: {inputTokens: 5, costUsd: 0.25}}, '2026-11-10T06:00:00.000Z', {inputTokens: 5, costUsd: 0.25}],
+      [limit(), '2026-11-10T00:59:59.000Z', undefined], [{failure: 'TARGET_FAILED'}, undefined, undefined]]) await automationFixture(async x => {
+      const job = await x.run(await x.controller.reconcile(), x.call({reply}));
+      assert.deepEqual([job.input.setup.settings, job.status, job.coolingUntil], [x.settings, 'failed', coolingUntil], reply.failure);
+      const trial = await x.controller.store.artifact('trials', job.trial);
+      assert.deepEqual([trial.calls[0].result.failure, trial.calls[0].result.usage], [reply.failure, usage]);
+      // The escapes report still counts a limited trial as a failed target call.
+      const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js');
+      const outcomes = (await runEscapesCommand({root: x.f.root, home: x.f.root})).data.learningOutcomes.trials;
+      assert.deepEqual([trial.status, outcomes.NOT_RUN, outcomes.TARGET_FAILED], ['NOT_RUN', 1, 1], reply.failure);
+      // Without the opt-in the named model is used as before, also while a pause is on record.
+      await x.controller.retry(job.id); x.setDay('2026-11-10T00:00:00Z');
+      assert.deepEqual((await x.controller.reconcile())?.input.setup.settings, x.settings);
+    });
+    // With the opt-in the pause holds up to its end and not beyond, whether reported or the default hour.
+    for (const [resetAt, before, after] of [['2026-11-10T06:00:00.000Z', '2026-11-10T05:59:59Z', '2026-11-10T06:00:00Z'], [undefined, '2026-11-10T00:59:58Z', '2026-11-10T00:59:59Z']])
+      await automationFixture(async x => {
+        x.setConfig(c => ({...c, criteriaAdvisory: {targets: ['codex'], settings: {codex: {model: x.settings.model, effort: x.settings.effort}}}, learning: {...c.learning, scheduling: 'advisory-frequency'}}));
+        // Scheduling measures only a model the advisory used.
+        const directory = join(x.f.commonDir, 'agent-ops/criteria-advisory'); await mkdir(directory, {recursive: true});
+        await writeFile(join(directory, 'task-used.json'), JSON.stringify({kind: 'criteria-advisory', invocations: 1, startedAt: '2026-11-09T00:00:00Z', ...x.settings}), {mode: 0o600});
+        const job = await x.run(await x.controller.reconcile(), x.call({reply: limit(resetAt)}));
+        await x.controller.retry(job.id); x.setDay(before);
+        assert.equal(await x.controller.reconcile(), null); assert.equal((await x.controller.status()).waiting[x.id], 'TARGET_COOLING_DOWN');
+        x.setDay(after); assert.ok(await x.controller.reconcile(), 'The pause is over');
+      });
+  },
+  'learning-schedule-frequency': async () => {
+    const reports = async (x, rows) => {
+      const directory = join(x.f.commonDir, 'agent-ops/criteria-advisory'); await mkdir(directory, {recursive: true});
+      for (const [i, row] of rows.entries()) {
+        const path = join(directory, `task-history-${i}.json`);
+        await writeFile(path, typeof row === 'string' ? row : JSON.stringify({kind: 'criteria-advisory', invocations: 1, startedAt: '2026-11-01T00:00:00Z', ...row}), {mode: 0o600});
+        await utimes(path, new Date('2026-11-09T00:00:00Z'), new Date('2026-11-09T00:00:00Z'));
+      }
+    };
+    const claude = {target: 'claude', model: 'claude-opus-5-6', effort: 'high'}, codex = {target: 'codex', model: 'gpt-6.2-sol', effort: 'medium'};
+    const routed = (scheduling = {scheduling: 'advisory-frequency'}, targets = ['codex', 'claude']) => c => ({...c, reviewRoles: [{role: 'independent-review', targets: ['codex', 'claude']}],
+      criteriaAdvisory: {targets, settings: {codex: {model: codex.model, effort: codex.effort}, claude: {model: claude.model, effort: claude.effort}}},
+      learning: {...c.learning, ...scheduling}});
+    const used = n => Array.from({length: n}, () => claude);
+    // Only the opt-in changes which model is measured.
+    await automationFixture(async x => {
+      await reports(x, used(3)); x.setConfig(routed({}));
+      assert.deepEqual((await x.controller.reconcile()).input.setup.settings, x.settings, 'The named model stays');
+    });
+    // Most used within 30 days wins; unused, uncounted, old and unreadable reports do not add up.
+    await automationFixture(async x => {
+      await reports(x, [...used(2), codex, {...codex, invocations: 0}, {...codex, startedAt: '2026-10-01T00:00:00Z'}, {...codex, model: 'gpt-6-luna'}, {...codex, startedAt: '2026-12-01T00:00:00Z'}, '{']);
+      x.setConfig(routed());
+      const first = await x.controller.reconcile();
+      assert.deepEqual(first?.input.setup.settings, claude);
+      const done = await x.run(first, x.call({settings: claude}));
+      assert.equal(done.status, 'adopted', done.reason);
+      assert.equal((await x.controller.group(claude).read()).active, done.adopted);
+      assert.equal((await x.controller.group(codex).read()).active, null, 'The other model keeps its own baseline');
+      // The other model is a separate trial against its own baseline; both share the daily limit.
+      const second = await x.controller.reconcile();
+      assert.deepEqual([second.input.setup.settings, second.input.baseline.active], [codex, null]);
+      await x.run(second, x.call({settings: codex, noGain: true}));
+      await x.enqueue({...proposal, strategies: [{...proposal.strategies[0], cue: 'A further cue'}]}, 'author-next');
+      assert.equal(await x.controller.reconcile(), null);
+      const status = await x.controller.status();
+      assert.equal(status.quota.attempts, 2); assert.ok(Object.values(status.waiting).includes('DAILY_QUOTA'));
+    });
+    // No recorded use: no model is measured, nothing is reserved or called. Equal use: whoever waited longest.
+    await automationFixture(async x => {
+      x.setConfig(routed());
+      assert.equal(await x.controller.reconcile(), null);
+      assert.deepEqual([(await x.controller.status()).waiting[x.id], x.launches.length, x.prompts.length], ['NO_RECENT_ADVISORY_USE', 0, 0]);
+      await reports(x, [codex]);
+      const first = await x.controller.reconcile(); assert.deepEqual(first.input.setup.settings, codex);
+      await x.run(first, x.call({settings: codex, noGain: true}));
+      await reports(x, [codex, claude]);
+      await x.enqueue({...proposal, strategies: [{...proposal.strategies[0], cue: 'A further cue'}]}, 'author-next');
+      assert.deepEqual((await x.controller.reconcile()).input.setup.settings, claude);
+    });
+    // A provider limit pauses that provider, not the other one, and the failed attempt still counts.
+    await automationFixture(async x => {
+      x.setConfig(routed()); await reports(x, [...used(2), codex]);
+      const limited = await x.run(await x.controller.reconcile(), x.call({settings: claude, reply: {failure: 'PROVIDER_LIMIT', resetAt: '2026-11-10T06:00:00.000Z'}}));
+      assert.deepEqual([limited.status, limited.invocations, limited.coolingUntil], ['failed', 1, '2026-11-10T06:00:00.000Z']);
+      await x.controller.retry(limited.id);
+      const other = await x.controller.reconcile(); assert.deepEqual(other.input.setup.settings, codex);
+      await x.run(other, x.call({settings: codex, noGain: true}));
+      x.setDay('2026-11-10T05:00:00Z');
+      assert.equal(await x.controller.reconcile(), null); assert.equal((await x.controller.status()).waiting[x.id], 'TARGET_COOLING_DOWN');
+      x.setDay('2026-11-10T07:00:00Z');
+      assert.deepEqual((await x.controller.reconcile()).input.setup.settings, claude);
+    });
+    // A trial is bound to its model: when that one is no longer routed the trial ends, and nothing continues it elsewhere.
+    await automationFixture(async x => {
+      x.setConfig(routed()); await reports(x, used(1));
+      const job = await x.controller.reconcile(); x.setConfig(routed(undefined, ['codex']));
+      const ended = await x.run(job, x.call({settings: claude}));
+      assert.deepEqual([ended.status, ended.invocations, x.prompts.length], ['failed', 0, 0]);
+    });
+    // Nothing nameable to measure, or an unfit suite: no launch.
+    await automationFixture(async x => {
+      x.setConfig(c => ({...routed()(c), criteriaAdvisory: {targets: ['codex', 'claude'], settings: {codex: {model: 'gpt-latest', effort: 'high'}}}}));
+      assert.equal(await x.controller.reconcile(), null); assert.equal((await x.controller.status()).waiting[x.id], 'NO_SCHEDULABLE_MODEL');
+      x.setConfig(c => ({...routed()(c), learning: {...routed()(c).learning, humanConfirmed: false}}));
+      assert.equal(await x.controller.reconcile(), null); assert.equal((await x.controller.status()).waiting[x.id], 'SUITE_UNCONFIRMED');
+      assert.equal(x.launches.length, 0);
     });
   },
   'learning-automation-recovery': async () => {

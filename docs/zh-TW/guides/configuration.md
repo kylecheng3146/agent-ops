@@ -483,6 +483,14 @@ model；沒有此欄位的既有設定仍合法。
 target 必須已列在某個 `reviewRoles` role。若不在 advisory 可用清單，
 `agent-ops learn list` 會回報 `advisoryTargetMismatch`。另見[學習](learning.md)的 `advisoryAlignment`。
 
+可選填 `scheduling: "advisory-frequency"`，讓自動實驗依 advisory 實際使用的模型
+排序，不再只用 `settings`。只納入設定中模型與 effort 都明確且固定的可用 advisory
+目標中近 30 天 advisory 用過的，用得最多的先做，次數相同時選最久未實驗的。沒有使用紀錄的模型
+不測；全都沒有時不開始實驗（`NO_RECENT_ADVISORY_USE`）。只有記下模型與 effort 的報告才計入，
+開始記錄之前的報告不算任何模型的使用。
+省略此欄位就只測 `settings` 指定的模型。無論測哪個模型，整個 repository 每日上限
+仍是兩次。
+
 專案可選填 `criteriaAdvisory`，限制 independent-review 已授權的主機與順序。
 例如 `{"targets":["codex","claude"],"settings":{"codex":{"model":"gpt-6.2-sol","effort":"medium"}}}`
 優先選 Codex。若 Codex 是開發者主機且 Claude 也可用，則選 Claude。主機不可重複。

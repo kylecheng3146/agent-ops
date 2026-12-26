@@ -175,6 +175,8 @@ export interface LearningConfig {
   humanConfirmed: boolean;
   independentlyLabelled: boolean;
   settings: {target: ReviewTargetId; model: string; effort: string};
+  /** Absent: automatic trials use `settings` only. Otherwise they follow the models the criteria advisory actually ran on. */
+  scheduling?: "advisory-frequency";
 }
 
 export interface AgentOpsConfig {

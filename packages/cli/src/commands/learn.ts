@@ -5,6 +5,7 @@ import {readDeliveredReceipt} from "../../../../runtime/src/followup/receipt.js"
 import {calculateConfigHash} from "../../../../runtime/src/config/hash.js";
 import {digest, invalid, object, parseSuite, redactData} from "../../../../runtime/src/learning/data.js";
 import {FileLearningStore} from "../../../../runtime/src/learning/store.js";
+import {scheduleGroups} from "../../../../runtime/src/learning/schedule.js";
 import {advisoryAlignment, advisoryTargetMismatch, manualLearningSettings} from "../../../../runtime/src/learning/setup.js";
 import {replayLearningTrial, runLearningTrial, targetLearningCall, type LearningTrial} from "../../../../runtime/src/learning/experiment.js";
 import {registeredRunProofRunner} from "../../../../runtime/src/verify/spawn.js";
@@ -41,9 +42,11 @@ export async function runLearnCommand(options: {args: ParsedArgs; cwd: string}):
     const registered = context.config?.learning?.settings;
     const groups = await Promise.all((await store.groups()).map(async settings => ({settings, ...await store.forGroup(settings).current()})));
     const former = await store.read();
+    const automation = await (await productionLearningAutomation(cwd)).status();
     const current = {...await (registered === undefined ? store : store.forGroup(registered)).current(), groups,
       // An earlier adoption whose trial names no settings is kept, listed and never applied.
-      ...(former.active !== null && await store.versionGroup(former.active) === null ? {unbound: former.active} : {}), automation: await (await productionLearningAutomation(cwd)).status(),
+      ...(former.active !== null && await store.versionGroup(former.active) === null ? {unbound: former.active} : {}), automation,
+      ...(context.config?.learning?.scheduling === undefined ? {} : {schedule: await scheduleGroups(context.config, context.commonDir, automation.jobs, new Date())}),
       ...(alignment === null ? {} : {advisoryAlignment: alignment}),
       ...(mismatch === null ? {} : {advisoryTargetMismatch: mismatch})};
     return okEnvelope("LEARNING_STATE", {...current, text: JSON.stringify(current, null, 2)});

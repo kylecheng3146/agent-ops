@@ -366,7 +366,8 @@ no additional proposal CLI invocation. It does not read the evaluation suite or
 holdout answers/results. Source-reading formal reviewers do not author candidates.
 
 Only explicit committed, independently labelled, human-confirmed evaluation setup
-and a fixed model permit conditional background experiments. Missing or invalid
+and a fixed model (with `learning.scheduling`, the fixed models the criteria advisory used in the last
+30 days, most used first) permit conditional background experiments. Missing or invalid
 setup waits without model spending. Experiments pin isolated inputs and recheck
 authority/library state before adoption; baseline, repeated paired, independent
 holdout, per-case, composition and stale-state gates remain conservative. At most

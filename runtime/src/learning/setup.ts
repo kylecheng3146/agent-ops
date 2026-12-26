@@ -1,5 +1,5 @@
 import type {AgentOpsConfig, LearningConfig, ReviewRoleConfig, ReviewTargetId} from "../contracts.js";
-import {resolveCriteriaAdvisory} from "../review/roles.js";
+import {criteriaAdvisorySettings, resolveCriteriaAdvisory} from "../review/roles.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {casePaths, digest, exact, object, parseProposal, parseSuite, redactData, text, type LearningSuite} from "./data.js";
 import {candidateAuthorSnapshot, validateHistoricalAdvice, type CandidateRecord} from "./history.js";
@@ -21,16 +21,18 @@ export function isPinnedLearningModel(settings: {target: string; model: string})
 const boundedPath = (v: unknown): boolean => text(v, 256) && !v.startsWith("/") && !/[\\\r\n:*?]/u.test(v) &&
   v.split("/").every(p => p !== "" && p !== "." && p !== "..");
 export function validLearningConfig(v: unknown): v is LearningConfig {
-  return object(v) && exact(v, ["suitePath", "suiteDigest", "humanConfirmed", "independentlyLabelled", "settings"]) &&
+  return object(v) && exact(v, ["suitePath", "suiteDigest", "humanConfirmed", "independentlyLabelled", "settings", ...("scheduling" in v ? ["scheduling"] : [])]) &&
+    (!("scheduling" in v) || v.scheduling === "advisory-frequency") &&
     boundedPath(v.suitePath) && typeof v.suiteDigest === "string" && /^[a-f0-9]{64}$/u.test(v.suiteDigest) &&
     typeof v.humanConfirmed === "boolean" && typeof v.independentlyLabelled === "boolean" &&
     object(v.settings) && exact(v.settings, ["target", "model", "effort"]) &&
     ["codex", "claude", "agy"].includes(String(v.settings.target)) && text(v.settings.model, 256) && text(v.settings.effort, 64);
 }
-export type LearningSetup = {status: "waiting"; reason: string} | {
+export interface EligibleLearningSetup {
   status: "eligible"; reason: "READY"; suite: LearningSuite; suiteCommit: string; suiteDigest: string;
   settings: LearningSettings; registration: LearningConfig; fingerprint: string;
-};
+}
+export type LearningSetup = {status: "waiting"; reason: string} | EligibleLearningSetup;
 /** Criteria advisory runs on independent-review targets; an experiment on another target measures a model the advice never uses. */
 export function advisoryTargetMismatch(config: AgentOpsConfig): {experimentTarget: string; advisoryTargets: string[]} | null {
   const target = config.learning?.settings?.target;
@@ -67,14 +69,28 @@ export function learningRole(config: AgentOpsConfig, target: string): ReviewRole
   return roles.find(r => r.role === "independent-review" && r.targets.includes(target as ReviewTargetId)) ??
     roles.find(r => r.targets.includes(target as ReviewTargetId));
 }
+const setupFingerprint = (registration: LearningConfig, suite: LearningSuite, settings: LearningSettings): string => digest({registration, suite, settings});
+/** The same checked inputs for another schedulable model; nothing else in a setup depends on the settings. */
+export const setupFor = (setup: EligibleLearningSetup, settings: LearningSettings): EligibleLearningSetup =>
+  ({...setup, settings: structuredClone(settings), fingerprint: setupFingerprint(setup.registration, setup.suite, settings)});
+/** Settings an automatic trial may use now. Unnamed or floating models never match an adopted group, so they are left out. */
+export function schedulableSettings(config: AgentOpsConfig): LearningSettings[] {
+  if (config.learning?.scheduling === undefined) return config.learning?.settings === undefined ? [] : [config.learning.settings];
+  return resolveCriteriaAdvisory(config, undefined, true).targets.flatMap(target => {
+    const {model, effort} = criteriaAdvisorySettings(config, target);
+    return model === undefined || effort === undefined || !isPinnedLearningModel({target, model}) ? [] : [{target, model, effort}];
+  });
+}
 /** Reads only committed inputs. Trust/policy must also be checked by the launch/adoption controller. No model calls. */
-export async function resolveLearningSetup(options: LearningSource & {config: AgentOpsConfig; candidate: CandidateRecord}): Promise<LearningSetup> {
+export async function resolveLearningSetup(options: LearningSource & {config: AgentOpsConfig; candidate: CandidateRecord; settings?: LearningSettings}): Promise<LearningSetup> {
   const wait = (reason: string): LearningSetup => ({status: "waiting", reason});
   const registration = options.config.learning;
   if (registration === undefined) return wait("SETUP_MISSING");
   if (!validLearningConfig(registration)) return wait("SETUP_INVALID");
   if (!registration.humanConfirmed || !registration.independentlyLabelled) return wait("SUITE_UNCONFIRMED");
-  const {settings} = registration;
+  const allowedSettings = schedulableSettings(options.config), settings = options.settings ?? allowedSettings[0];
+  if (settings === undefined) return wait("NO_SCHEDULABLE_MODEL");
+  if (!allowedSettings.some(s => digest(s) === digest(settings))) return wait("TARGET_UNCONFIGURED");
   if (!isPinnedLearningModel(settings)) return wait("MODEL_NOT_FIXED");
   // Any configured role's target is an authorized, trusted CLI; learn list notes when it is not the advisory target.
   if (!options.config.reviewRoles?.some(r => r.targets.includes(settings.target))) return wait("TARGET_UNCONFIGURED");
@@ -132,6 +148,6 @@ export async function resolveLearningSetup(options: LearningSource & {config: Ag
       (s.dimension !== undefined && !suite.cases.some(c => c.split === split && c.expected.includes(s.dimension!)))))) return wait("SUITE_INAPPLICABLE");
     return {status: "eligible", reason: "READY", suite, suiteCommit, suiteDigest: registration.suiteDigest,
       settings: structuredClone(settings), registration: structuredClone(registration),
-      fingerprint: digest({registration, suite, settings})};
+      fingerprint: setupFingerprint(registration, suite, settings)};
   } catch {return wait("SUITE_INVALID_OR_UNAVAILABLE");}
 }

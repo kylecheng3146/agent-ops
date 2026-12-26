@@ -352,6 +352,19 @@ test("learning target call that answers between 300 s and 900 s completes normal
   assert.equal(Object.hasOwn(result, "failure"), false, "A 450 s answer is not TARGET_FAILED");
 });
 
+test("a provider limit is told apart from other target failures and keeps the reset time", async () => {
+  async function* chunks(value: string) {yield Buffer.from(value);}
+  for (const [stdout, failure, resetAt] of [
+    ['{"type":"error","error":{"code":"usage_limit_reached","resetsAt":1924992000}}', "PROVIDER_LIMIT", "2031-01-01T00:00:00.000Z"],
+    ['{"type":"error","error":{"code":"usage_limit_reached"}}', "PROVIDER_LIMIT", undefined],
+    ['{"type":"error","error":{"code":"internal"}}', "TARGET_FAILED", undefined]] as const) {
+    const runner: VerificationProcessRunner = {start: () => ({pid: 123, stdout: chunks(stdout), stderr: chunks(""),
+      completion: Promise.resolve({exitCode: 1, signal: null}), terminateTree: async () => {}})};
+    const result = await targetLearningCall(settings, runner)("prompt", {});
+    assert.deepEqual([result.failure, result.resetAt], [failure, resetAt]);
+  }
+});
+
 test("native failures and malformed replies without reported usage retain durable NOT_RUN evidence", async () => {
   for (const response of [{stdout: "{}", exitCode: 0}, {stdout: "not-json", exitCode: 0}, {stdout: "", exitCode: 1}]) {
     await fixture(async store => {

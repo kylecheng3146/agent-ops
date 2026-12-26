@@ -306,7 +306,8 @@ async function archives(common: string, taskIds: Set<string>, warnings: string[]
             const {status, reason} = value;
             if (status === "PASS" || status === "RETAIN_BASELINE" || status === "NOT_RUN") trials[status]++;
             else trials.UNKNOWN++;
-            if (status === "NOT_RUN" && reason === "TARGET_FAILED") trials.TARGET_FAILED++;
+            // A provider limit is a failed target call too; it got its own reason only to pause that provider.
+            if (status === "NOT_RUN" && (reason === "TARGET_FAILED" || reason === "PROVIDER_LIMIT")) trials.TARGET_FAILED++;
             if (status === "RETAIN_BASELINE" && reason === "NO_HOLDOUT_HEADROOM") trials.NO_HOLDOUT_HEADROOM++;
             const labels = learningLabels(value.settings);
             for (const call of value.calls) {

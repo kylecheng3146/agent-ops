@@ -20,7 +20,7 @@ agent-ops learn run --receipt <local-finish-receipt.json> --suite tests/learning
 agent-ops learn list
 agent-ops learn show <trial-digest>
 agent-ops learn replay <trial-digest>
-agent-ops learn retire --reason 'Observed advice is no longer applicable'
+agent-ops learn retire [<adopted-version-digest>] --reason 'Observed advice is no longer applicable'
 agent-ops learn rollback <previously-adopted-version-digest> --reason 'Restore prior guidance'
 ```
 
@@ -30,7 +30,8 @@ With it, the default follows the eligible advisory order, preferring a host othe
 `AGENT_OPS_HOST`. An empty intersection has no default. An explicit target still works.
 The trial keeps the requested model. Effort comes from eligible advisory settings,
 then the independent-review role if applicable (otherwise the first matching role),
-then `high`. Automatic trials keep the registered settings.
+then `high`. Without `learning.scheduling`, automatic trials keep the registered
+settings; with it they follow the advisory models described below.
 
 `agent-ops learn list` reports `advisoryTargetMismatch` when the registered target
 is outside the eligible list. For registered trials, `advisoryAlignment` previews the
@@ -91,6 +92,14 @@ does not call the provider or promise identical fresh stochastic outputs. A tria
 of another evaluator version replays as `EVALUATOR_CHANGED`, or as
 `EVALUATOR_CHANGED_WITH_HEADROOM` when its saved baseline would still be
 evaluated today, never as an adoption.
+
+Adopted versions, their history and recovery are kept per provider, model and
+effort under `groups/`. An advisory loads only strategies proven with exactly its
+own combination; without one, or when its model is not named, it keeps the original
+baseline. The former shared pointer is left unchanged: a group carries over only
+versions whose trial records its settings, and `learn list` shows an active version
+that cannot prove them as `unbound`, never applied. `rollback` acts on the version's own group;
+`retire` needs the version digest when several groups have one, and fails when none has.
 
 New related criteria advisory attempts load the adopted revision as untrusted
 context. A recommendation materially using it cites
@@ -156,6 +165,12 @@ held-out improvement stops before candidate/composition calls. Repeated paired,
 holdout, per-case, false-positive, composition and stale-baseline gates still apply.
 Only a passing trial with current authority can adopt; all other results retain
 the baseline. Existing adopted guidance is never automatically rewritten/removed.
+
+With `scheduling: "advisory-frequency"` ([configuration guide](configuration.md#automatic-learning-registration))
+trials follow the models the advisory used in the last 30 days; with none they wait as
+`NO_RECENT_ADVISORY_USE`. After a provider limit that provider waits
+until its reported reset, or an hour, as `TARGET_COOLING_DOWN`; another model starts its
+own trial and never continues the interrupted one. `learn list` shows the order as `schedule`.
 
 The day boundary is **00:00 UTC**. At most **two automatic attempts per repository
 per UTC calendar day**, with **twelve extra CLI invocations per trial**; failed

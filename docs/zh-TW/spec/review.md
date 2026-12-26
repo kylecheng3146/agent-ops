@@ -317,7 +317,8 @@ native run 的 coordinator 最終驗收 MUST NOT 為同一份審查中已經回�
 token，但不增加提案 CLI 次數；不讀 evaluation suite 或 holdout 答案／結果。
 讀取來源的正式 reviewer 不產生候選。
 
-僅明確提交、獨立標註且 human-confirmed 的評估設定及固定模型才允許條件式背景
+僅明確提交、獨立標註且 human-confirmed 的評估設定及固定模型（設定
+`learning.scheduling` 時，為 criteria advisory 近 30 天用過的固定模型，最常使用者優先）才允許條件式背景
 實驗；設定缺漏或無效就 waiting，不花模型額度。實驗固定隔離輸入，採用前重驗
 授權與 library；保留 baseline、重複配對、獨立 holdout、逐案例、組合及過時
 狀態保守閘門。每 UTC 日最多兩次自動嘗試，每輪十二次額外 CLI 呼叫，失敗也

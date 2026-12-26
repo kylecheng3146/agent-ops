@@ -459,6 +459,9 @@
               "maxLength": 64
             }
           }
+        },
+        "scheduling": {
+          "const": "advisory-frequency"
         }
       }
     },

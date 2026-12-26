@@ -556,6 +556,15 @@ and `effort`. The target must already be configured in some `reviewRoles` role;
 `agent-ops learn list` reports `advisoryTargetMismatch` when it is outside the eligible
 advisory targets. See [Learning](learning.md) for `advisoryAlignment`.
 
+The optional `scheduling: "advisory-frequency"` lets automatic trials follow the models the
+advisory really uses instead of `settings`: every eligible advisory target whose configured
+model and effort are both named and fixed and that the advisory used in the last 30 days,
+most used first; between equally used ones, the longest untested. A model with no recorded
+use is not measured, and with none no trial starts (`NO_RECENT_ADVISORY_USE`). Only reports that
+name the model and effort count, so reports from before these were recorded count for none.
+Leave it out to measure only the model named in `settings`. The daily limit stays two
+attempts for the whole repository, whichever models they measure.
+
 The optional project field `criteriaAdvisory` narrows the independent-review targets.
 For example, `{"targets":["codex","claude"],"settings":{"codex":{"model":"gpt-6.2-sol","effort":"medium"}}}`
 prefers Codex unless it hosts the task and Claude is also eligible. List each target once.

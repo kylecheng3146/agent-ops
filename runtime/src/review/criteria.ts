@@ -117,6 +117,9 @@ export interface CriteriaReviewReport {
   ownerPid: number;
   ownerIdentity: string | null;
   target?: ReviewTargetId;
+  /** Absent on earlier reports and when the CLI's own default ran. */
+  model?: string;
+  effort?: string;
   advice?: CriteriaAdvice;
   usage?: ReviewUsage;
   /** Absent on reports written before triggers existed: an initial or explicit round. */
@@ -156,13 +159,14 @@ async function readReport(path: string, root: string): Promise<CriteriaReviewRep
   if (source === null) return null;
   if (Buffer.byteLength(source) > 512 * 1024) throw new Error("Advisory artifact exceeds limit.");
   const value: unknown = JSON.parse(source);
-  if (!record(value) || Object.keys(value).some(key => !["kind", "taskId", "attemptId", "snapshotHash", "snapshot", "status", "code", "startedAt", "durationMs", "invocations", "ownerPid", "ownerIdentity", "target", "advice", "usage", "trigger"].includes(key)) ||
+  if (!record(value) || Object.keys(value).some(key => !["kind", "taskId", "attemptId", "snapshotHash", "snapshot", "status", "code", "startedAt", "durationMs", "invocations", "ownerPid", "ownerIdentity", "target", "model", "effort", "advice", "usage", "trigger"].includes(key)) ||
     value.kind !== "criteria-advisory" || !validText(value.taskId) || typeof value.attemptId !== "string" || !/^[a-f0-9-]{36}$/u.test(value.attemptId) ||
     !Number.isSafeInteger(value.ownerPid) || (value.ownerPid as number) < 1 ||
     (value.ownerIdentity !== null && !validText(value.ownerIdentity)) ||
     !validText(value.code) || !validText(value.startedAt) || !Number.isFinite(Date.parse(value.startedAt)) ||
     !Number.isSafeInteger(value.durationMs) || (value.durationMs as number) < 0 || ![0, 1].includes(value.invocations as number) ||
     (value.target !== undefined && !["agy", "claude", "codex"].includes(String(value.target))) ||
+    [value.model, value.effort].some(v => v !== undefined && !validText(v)) ||
     (value.trigger !== undefined && !["create", "rerun", "revise"].includes(String(value.trigger))) ||
     (value.usage !== undefined && (!record(value.usage) || Object.entries(value.usage).some(([key, n]) =>
       !["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "totalTokens", "costUsd"].includes(key) || typeof n !== "number" || !Number.isFinite(n) || n < 0))) ||
@@ -233,7 +237,8 @@ export async function runCriteriaReview(options: CriteriaReviewOptions): Promise
   let report: CriteriaReviewReport = {kind: "criteria-advisory", taskId: task.id, attemptId: randomUUID(), snapshotHash,
     snapshot: redactData(snapshot) as Record<string, unknown>, status: "RUNNING", code: "CRITERIA_REVIEW_RUNNING",
     startedAt: new Date().toISOString(), durationMs: 0, invocations: 0, ownerPid: process.pid, ownerIdentity: await nativeProcessIdentity(process.pid),
-    ...(options.target === undefined ? {} : {target: options.target}), trigger: options.trigger ?? (options.rerun ? "rerun" : "create")};
+    ...(options.target === undefined ? {} : {target: options.target}),
+    ...(options.model === undefined ? {} : {model: options.model}), ...(options.effort === undefined ? {} : {effort: options.effort}), trigger: options.trigger ?? (options.rerun ? "rerun" : "create")};
   const newAttempt = report;
   const warnings: string[] = [...learningWarnings];
   const view = (): CriteriaReviewView => ({report, reportPath: path, stale: coreChanged(report, snapshot), warnings});

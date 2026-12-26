@@ -18,7 +18,7 @@ agent-ops learn run --receipt <本機-finish-receipt.json> --suite tests/learnin
 agent-ops learn list
 agent-ops learn show <trial-digest>
 agent-ops learn replay <trial-digest>
-agent-ops learn retire --reason '目前建議已不適用'
+agent-ops learn retire [<採用版本-digest>] --reason '目前建議已不適用'
 agent-ops learn rollback <曾採用的-version-digest> --reason '回復先前經驗'
 ```
 
@@ -26,7 +26,7 @@ agent-ops learn rollback <曾採用的-version-digest> --reason '回復先前經
 預設選第一個 independent-review target。設定後，預設依 advisory 可用清單選擇，優先避開
 `AGENT_OPS_HOST`。交集為空時沒有預設目標，仍可明確指定已授權的主機。
 實驗保留指定模型。推理強度依序採用可用主機的 advisory 設定、independent-review
-角色設定（未列入該角色時取第一個相符角色），最後使用 `high`。自動實驗維持登記時的設定。
+角色設定（未列入該角色時取第一個相符角色），最後使用 `high`。未設定 `learning.scheduling` 時，自動實驗維持登記時的設定；設定後依下文所述的 advisory 模型進行。
 
 登記目標不在可用清單時，`agent-ops learn list` 會回報 `advisoryTargetMismatch`。
 已登記實驗另有 `advisoryAlignment`，依目前主機與設定預覽選擇結果。
@@ -74,6 +74,12 @@ active pointer 與歷史由鎖及 generation 比對保護。trial 包含 prompt�
 其他評估器版本的 trial 重播為 `EVALUATOR_CHANGED`；已存的 baseline 依現行規則仍會
 繼續評估時為 `EVALUATOR_CHANGED_WITH_HEADROOM`，不代表候選會被採用。
 
+採用版本、歷史與回復依 provider、model、effort 分組，存於 `groups/`。advisory
+只載入與自己完全相同組合所驗證的策略，沒有對應版本或模型未明確指定時維持原始
+baseline。舊的共用指標保持不變；只有 trial 紀錄能證明設定的版本會由該組沿用，
+無法證明者在 `learn list` 列為 `unbound`，不套用。`rollback` 作用於該版本所屬的組；
+同時有多組採用時，`retire` 須指明版本；沒有任何採用版本時會失敗。
+
 下一個相關任務的 advisory attempt 會載入採用版本。實際引用時，建議的 reason
 標示 `[experience:<id>@<revision>]` 並說明用途。uses 區分已載入內容與
 **模型自報用途**；引用不能單獨證明因果改善。既有 attempt 保留當時快照，
@@ -120,6 +126,11 @@ repository 最多一個背景實驗，不等待模型工作；單純匯入歷史
 既有候選跳過提案生成；baseline 已無嚴格 holdout 改善空間時，提前停止候選／
 組合呼叫。重複配對、holdout、逐案例、誤報、組合及過時 baseline 閘門維持不變。
 僅通過且授權仍有效才自動採用，其他結果保留 baseline；不自動改寫／刪除舊經驗。
+
+設定 `scheduling: "advisory-frequency"`（[設定指南](configuration.md#自動學習註冊)）時，
+實驗依 advisory 近 30 天實際使用的模型排序，都沒有時以 `NO_RECENT_ADVISORY_USE` 等待。遇到 provider 額度限制時，該 provider 以
+`TARGET_COOLING_DOWN` 等到回報的重置時間，未回報則等一小時；其他模型只會開始
+自己的 trial，不接續中斷的那一個。`learn list` 的 `schedule` 顯示目前順序。
 
 日界為 **00:00 UTC**，每 repository 每 UTC 日最多**兩次自動嘗試**，每輪最多
 **十二次額外 CLI 呼叫**，啟動／呼叫失敗也計入。並行 CLI 以原子預留避免重複

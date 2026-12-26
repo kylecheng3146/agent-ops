@@ -2,7 +2,7 @@ import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import type {ReviewTargetId} from "../contracts.js";
-import {isolatedReviewEnvironment} from "../review/execute.js";
+import {isolatedReviewEnvironment, providerRejection} from "../review/execute.js";
 import {buildTargetInvocation} from "../review/invocation.js";
 import {extractReviewObject} from "../review/extract.js";
 import {extractUsage, type ReviewUsage} from "../review/usage.js";
@@ -15,7 +15,7 @@ import {casePaths, digest, exact, improves, invalid, lacksHeadroom, LEARNING_LIM
   type CaseResult, type LearningSuite, type Proposal, type Score} from "./data.js";
 
 export interface LearningSettings {target: ReviewTargetId; model: string; effort: string}
-export interface LearningCallResult {value: unknown; durationMs: number; conditions?: string; usage?: ReviewUsage; failure?: string}
+export interface LearningCallResult {value: unknown; durationMs: number; conditions?: string; usage?: ReviewUsage; failure?: string; resetAt?: string}
 export type LearningCall = (prompt: string, schema: Record<string, unknown>) => Promise<LearningCallResult>;
 export interface Evaluation {label: string; repetition: number; results: CaseResult[]; score: Score}
 export interface LearningTrial {
@@ -245,6 +245,11 @@ function structuredCloneInputs(options: Parameters<typeof runLearningTrial>[0]):
 export const LEARNING_CALL_TIMEOUT_MS = 900_000;
 
 /** Same read-only target, explicit model, isolated cwd/environment and no fallback for every paired execution. */
+function failed(output: {status: string; stdout: string; stderr: string}): {failure: string; resetAt?: string} {
+  if (output.status === "PASS") return {failure: "TARGET_FAILED"};
+  const {reason, resetAt} = providerRejection(output.stdout + "\n" + output.stderr, false);
+  return reason !== "quota-exhausted" ? {failure: "TARGET_FAILED"} : {failure: "PROVIDER_LIMIT", ...(resetAt === null ? {} : {resetAt})};
+}
 export function targetLearningCall(settings: LearningSettings, runner?: VerificationProcessRunner): LearningCall {
   const baseEnvironment = {...process.env};
   return async (prompt, schema) => {
@@ -260,7 +265,7 @@ export function targetLearningCall(settings: LearningSettings, runner?: Verifica
       return {value: (output.status === "PASS" ? extractReviewObject(settings.target, output.stdout) : null) ?? null,
         conditions: digest(learningConditions(settings, schema, baseEnvironment)),
         durationMs: output.durationMs, ...(usage === undefined ? {} : {usage}),
-        ...(output.status !== "PASS" || output.stdoutTruncated || output.stderrTruncated ? {failure: "TARGET_FAILED"} : {})};
+        ...(output.status !== "PASS" || output.stdoutTruncated || output.stderrTruncated ? failed(output) : {})};
     } finally {await rm(directory, {recursive: true, force: true});}
   };
 }

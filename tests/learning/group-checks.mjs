@@ -108,6 +108,7 @@ export const groupChecks = {
     const run = async options => {
       const {report} = await runCriteriaReview({root: f.root, commonDir: f.root, task, rerun: true, runner, ...options});
       assert.equal(report.status, 'COMPLETED', report.code);
+      assert.deepEqual([report.model, report.effort], [options.model, options.effort], 'The report says which model ran');
       return prompts.at(-1).includes('cue of A');
     };
     assert.equal(await run(A), true);
