@@ -192,6 +192,49 @@ finding, waive a regression or seal the delivery. A pin alone cannot clear
 a paired failure. Missing authorization or an invalid answer leaves QA
 blocked. Technical corrections still need independent mechanical evidence.
 
+After a recorded `test-correction` diagnosis, use `qa plan --replan` with a
+reason and preserve the full case list, including modes. Only a sole paired
+invariant with one check and one private test file is eligible. The new
+author must correct that file without changing the operation or weakening
+the expectation. QA runs the new test against the task baseline, the
+original failing commit in the candidate phase, and the current candidate.
+All must pass. A fresh authorized read-only reviewer must also compare
+both tests, confirm equivalence and cite the cause and corrected file:line.
+This may incur another model call. No waiver is granted. The report and
+review summary retain both judgments,
+the original report reference and the replay evidence. Missing evidence,
+legacy runs without commit identities, mixed failures, changed scenarios
+and uncertain judgments cannot use this exception.
+
+A new commit invalidates the seal. With the same plan, test bytes, scope
+and reviewer authorization, QA can reuse the independent comparison after
+running the corrected test again on the baseline and new candidate.
+The new report links directly to the original comparison and retains the
+historical replay. Zero-spend mode never pays for another comparison.
+A comparison that could not finish, such as one stopped by a provider limit,
+ends automatic QA; an explicit `qa run` compares again. A rejected test keeps
+its rejection on every later run until a replan brings a different test, also
+when the candidate moved meanwhile or an earlier comparison had approved it. A
+corrected test that fails on the baseline or the original failing commit is
+also recorded: running QA again never clears that failure. Neither does the
+original test close its finding by passing on both versions in a later run, also
+after a replan. This holds for any run that saw it fail on the baseline, including
+the controller's own rerun of the original case.
+
+Replan right after the diagnosis. If the same original test fails again on
+another commit first, no correction can answer both failures, and the finding
+stays blocked.
+
+When the goal, contract, scope, policy or config changes after the seal, for
+example because a later finding was pinned as a new criterion, the sealed
+correction counts as closed while all of its evidence is intact. QA plans,
+authors and executes the new scope completely and reuses no earlier judgment.
+Final reviewers still receive that correction as `closedCorrections`, and its proof
+stays in the review bundle and the receipt.
+If that evidence was lost or contradicted, the original finding blocks again.
+An unconfirmed required environment blocks this correction path, while
+ordinary QA continues to treat unknown environments as advisory.
+
 A FAIL followed by PASS needs
 reclassification and remains UNKNOWN. An incomplete run cannot prove a pass
 or establish a regression. A trusted candidate failure still counts as FAIL
@@ -242,8 +285,8 @@ window; the private records stay.
   on the baseline and the new candidate itself, without a session. Only a full
   PASS closes the finding. A FAIL stands for that candidate, and a finding
   whose files are lost, whose file paths the delivery now uses itself or whose
-  result is UNKNOWN stays open. An invariant test that also failed on the
-  baseline proves no repair and stays with independent adjudication. `qa show`,
+  result is UNKNOWN stays open. An invariant test that failed on the
+  baseline in any run proves no repair and stays with independent adjudication. `qa show`,
   both reviews and the receipt name these runs.
   Before each new seal QA rechecks failures since the previous seal against
   the candidate being sealed. An intermediate unsealed PASS cannot carry over.

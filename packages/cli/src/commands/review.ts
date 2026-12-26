@@ -532,7 +532,7 @@ async function reviewQaData(root: string, records: readonly StoredTaskRecord[], 
   for (const record of records.filter(r => r.task.qa !== undefined)) {
     try {
       const tasks = qaDeliveryTree(all, record.task.id).map(r => r.task);
-      out.push(await qaReviewData(new FileQaStore(await qaCommonDirectory(root)), record,
+      out.push(await qaReviewData(new FileQaStore(await qaCommonDirectory(root), root), record,
         qaDeliveryVersion({tasks: tasks.length === 0 ? [record.task] : tasks, config, candidateCommit, sourceFingerprint})));
     } catch (error) {
       out.push({taskId: record.task.id, state: "unreadable", detail: error instanceof Error ? error.message : String(error)});
@@ -1140,7 +1140,7 @@ export async function runReviewCommand(
       const enrolled = context.records.filter(r => r.task.qa !== undefined);
       const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
       for (const record of enrolled) {
-        const artifact = await qaReviewArtifact(new FileQaStore(await qaCommonDirectory(options.root)), record,
+        const artifact = await qaReviewArtifact(new FileQaStore(await qaCommonDirectory(options.root), options.root), record,
           qaDeliveryVersion({tasks: qaDeliveryTree(allQaRecords, record.task.id).map(r => r.task), config: options.config!,
             candidateCommit: context.binding.candidateCommit!, sourceFingerprint: sourceFingerprint!}), options.root);
         contractArtifacts.push(artifact);

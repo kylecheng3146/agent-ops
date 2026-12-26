@@ -40,6 +40,12 @@ export function withLegacyQaVersion(current: QaVersion, legacy: QaVersion): QaVe
 export function legacyQaVersion(current: QaVersion): QaVersion | undefined {
   return LEGACY.get(current);
 }
+const CONTRACT_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash"] as const;
+/** Goal, task, tree, scope, policy and config; the candidate commit and source may move with repairs and imports. */
+export function qaContractsMatch(saved: QaVersion, current: QaVersion): boolean {
+  const legacy = legacyQaVersion(current);
+  return CONTRACT_KEYS.every(key => saved[key] === current[key]) || (legacy !== undefined && CONTRACT_KEYS.every(key => saved[key] === legacy[key]));
+}
 /**
  * Only an environment the planner observed missing blocks. A read-only planner cannot probe a toolchain or a desktop
  * session, so unknown is advisory: execution proves mechanical cases (a failure stays UNKNOWN and blocks as unexecuted),

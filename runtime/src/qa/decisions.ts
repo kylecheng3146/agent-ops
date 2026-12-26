@@ -21,13 +21,15 @@ export interface QaRespondInput {
 export async function qaHistory(store: FileQaStore, control: QaControl | null, version: QaVersion): Promise<Record<string, unknown>> {
   const sameGoal = (v: QaVersion) => v.taskId === version.taskId && v.goalHash === version.goalHash;
   const reports = [], decisionRefs = new Map<string, QaReference>();
-  const reportIds = new Set<string>();
+  const reportIds = new Set<string>(), attemptIds = new Set<string>();
   let saved = control, scanned = 0;
   for (; saved !== null && scanned < 64; scanned++) {
     if (saved.report !== null && !reportIds.has(saved.report.digest) && reports.length < 2) {
       reportIds.add(saved.report.digest);
       const r = await store.get({...saved.report, kind: "report"});
-      if (sameGoal(r.version)) reports.push({reference: saved.report, version: r.version,
+      // An approved correction's older twin repeats its attempt: the corrected report stands for that run.
+      if (r.correction) attemptIds.add(r.attempt.digest);
+      if (sameGoal(r.version) && (r.correction || !attemptIds.has(r.attempt.digest))) reports.push({reference: saved.report, version: r.version,
         contractsMatch: qaContractsMatch(r.version, version), attempt: r.attempt, createdAt: r.createdAt,
         results: r.results.slice(0, 16).map(result => ({caseId: result.caseId, status: result.status,
           executions: result.executions.slice(0, 2), observations: result.observations.slice(0, 2).map(o => o.slice(0, 160))}))});
@@ -97,6 +99,7 @@ export interface QaShow {
     readonly host: string; readonly fallbackReason: string | null} | null;
   readonly results: Readonly<Record<"PASS" | "FAIL" | "UNKNOWN", number>>;
   readonly adjudication?: QaControl["adjudication"];
+  readonly correction?: QaReport["correction"];
   readonly replays?: readonly Pick<QaOriginalReplay, "pin" | "status">[];
   readonly findings: readonly {readonly id: string; readonly caseId: string; readonly blocking: boolean}[];
   readonly questions: readonly {readonly id: string; readonly prompt: string; readonly required: boolean; readonly answered: boolean}[];
@@ -162,6 +165,7 @@ export async function showQa(store: FileQaStore, taskId: string, version?: QaVer
     plan: plan === null ? null : {digest: control.plan!.digest, timing: plan.timing, scope: plan.scope, cases: plan.cases.length,
       host: plan.session.host, fallbackReason: plan.session.fallbackReason},
     ...(control.adjudication && {adjudication: control.adjudication}),
+    ...(report?.correction && {correction: report.correction}),
     ...(report?.replays && {replays: report.replays.map(({pin, status}) => ({pin, status}))}),
     results, findings: (report?.findings ?? []).map(f => ({id: f.id, caseId: f.caseId, blocking: f.blocking})),
     questions: [...(plan?.questions ?? []), ...(report?.questions ?? [])].map(q => ({id: q.id, prompt: q.prompt, required: q.required,

@@ -134,6 +134,8 @@ export interface QaAttempt {
   readonly lineage?: QaMaterialLineage;
 }
 export interface QaExecution {
+  readonly commit?: string;
+  readonly pairedCommit?: string;
   readonly schemaVersion: 1;
   readonly version: QaVersion;
   readonly caseId: string;
@@ -170,7 +172,20 @@ export interface QaOriginalReplay {
   readonly status: "PASS" | "FAIL" | "UNKNOWN";
   readonly executions: readonly QaReference[];
 }
+/** A correction is scoped to the only finding (index zero) of the original report. */
+export interface QaCorrection {
+  readonly equivalent: true;
+  readonly reusedFrom?: QaReference;
+  readonly origin: QaReference;
+  readonly index: 0;
+  readonly baseline: string;
+  readonly failedCommit: string;
+  readonly diagnosis: QaAdjudication;
+  readonly replay: readonly QaReference[];
+  readonly assessment: QaAdjudication;
+}
 export interface QaReport {
+  readonly correction?: QaCorrection;
   /** Original failing tests that the controller ran again on this candidate, because no planned case repeats them exactly. */
   readonly replays?: readonly QaOriginalReplay[];
   readonly schemaVersion: 1;
@@ -234,6 +249,8 @@ export interface QaAdjudication {
   readonly basis: string;
   readonly pairs: readonly {readonly caseId: string; readonly runnerId: string; readonly checkId: string;
     readonly baseline: string; readonly candidate: string}[];
+  /** Set only by a comparison of an original test with its correction: the reviewer's answer. */
+  readonly equivalent?: boolean;
   readonly session: QaSession;
   readonly usage: QaUsage;
   readonly judgments: readonly {
@@ -245,8 +262,15 @@ export interface QaAdjudication {
     readonly location: string;
   }[];
 }
+export interface QaFailedReplay {
+  readonly pairs: QaAdjudication["pairs"];
+  readonly materialDigest: string;
+  readonly executions: readonly QaReference[];
+}
 export interface QaControl {
   readonly adjudication?: QaAdjudication;
+  /** A corrected test that failed on the baseline or the original failing commit. Running it again cannot clear it. */
+  readonly failedReplay?: QaFailedReplay;
   readonly schemaVersion: 1;
   readonly taskId: string;
   readonly revision: number;

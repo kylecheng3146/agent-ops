@@ -100,7 +100,7 @@ export async function runDeliveryQa(input: DeliveryQaInput): Promise<QaDeliveryR
   const run = await runPolicyContext(root).catch(() => null);
   const implementationHost = host(run?.state.host) ?? host(process.env.AGENT_OPS_HOST);
   const fingerprint = async () => await qaSourceFingerprint(root, input.base, input.planOnly === true);
-  return await runQaDelivery({store: new FileQaStore(await qaCommonDirectory(root)), root, rootTaskId: taskId, records: state.tasks, config,
+  return await runQaDelivery({store: new FileQaStore(await qaCommonDirectory(root), root), root, rootTaskId: taskId, records: state.tasks, config,
     trusted: await repositoryTrust(root, config, CLI_VERSION) === "TRUSTED", ...(input.scope === undefined ? {} : {scope: input.scope}),
     fingerprint, gitRunner: runner, processRunner: registeredRunProofRunner(), planningRunner: registeredRunProofRunner(),
     evidenceStore: new FileEvidenceStore(root, root), controllerId: `qa-controller-${randomUUID()}`,

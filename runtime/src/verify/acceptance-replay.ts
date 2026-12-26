@@ -9,6 +9,7 @@ import {canonicalJson} from "../config/hash.js";
 import {sha256} from "../fs/hash.js";
 import {removeTemporary} from "../fs/temporary.js";
 import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
+import {commitIdentity} from "../schema/acceptance.js";
 import {criterionContractHash, executionContractHash} from "../task/contract.js";
 import {aggregateAcceptanceRun, mergeParametrizedResults, makeAcceptanceCheck, makeAcceptanceRun, type AcceptanceRun, type AcceptanceAggregate, type AcceptancePhase} from "./acceptance-protocol.js";
 import {collectNodeAcceptance, collectJestAcceptance, collectVitestAcceptance, collectPytestAcceptance, collectRustAcceptance} from "./adapters/index.js";
@@ -30,6 +31,8 @@ export interface AcceptanceReplayOptions {
   readonly signal?: AbortSignal;
   /** Stored QA materials placed untracked in root for this replay only: exempt from the clean check and read from root. */
   readonly untrackedMaterials?: readonly string[];
+  /** Called for each result as soon as its evidence is saved, before the next phase starts. */
+  readonly onResult?: (result: AcceptanceReplayResult) => Promise<void>;
 }
 export interface AcceptanceReplayResult {
   readonly criterionId: string;
@@ -99,11 +102,22 @@ function collected(runner: AcceptanceRunner, output: SpawnResult, checkout: stri
 
 /** Clean disposable clones are verification checkouts, never managed writer worktrees. */
 export async function replayAcceptance(options: AcceptanceReplayOptions): Promise<AcceptanceReplayResult[]> {
+  return await runAcceptance(options);
+}
+
+/** Reproduce the original candidate phase with corrected QA material, never as HEAD verification. */
+export async function replayQaFailure(options: AcceptanceReplayOptions, failedCommit: string) {
+  if (!commitIdentity(failedCommit) || await resolveGitCommit(options.gitRunner, failedCommit) !== failedCommit)
+    throw new AgentOpsError("QA_PROOF_STALE", "The original QA candidate is unavailable.");
+  return await runAcceptance(options, failedCommit);
+}
+
+async function runAcceptance(options: AcceptanceReplayOptions, failedCommit?: string): Promise<AcceptanceReplayResult[]> {
   if (!options.trusted) throw new AgentOpsError("VERIFICATION_UNTRUSTED", "Acceptance runners require the repository's current trust binding.");
   const untracked = new Set(options.untrackedMaterials ?? []);
   if ((await collectChangeSurface(options.gitRunner)).paths.some(path => !untracked.has(path)))
     throw new AgentOpsError("ACCEPTANCE_COMMITTED_SOURCE_REQUIRED", "Formal acceptance replay requires a clean committed candidate.");
-  const candidate = await resolveGitCommit(options.gitRunner, "HEAD");
+  const candidate = failedCommit ?? await resolveGitCommit(options.gitRunner, "HEAD");
   const groups = new Map<string, {baseline: string; runner: AcceptanceRunner; binding: AcceptanceBinding; criteria: AgentTask["criteria"]}>();
   for (const criterion of options.task.criteria) {
     if (criterion.acceptance === undefined || criterion.acceptance.mode === "review-only") continue;
@@ -254,10 +268,12 @@ export async function replayAcceptance(options: AcceptanceReplayOptions): Promis
           taskContractHash: executionContractHash(options.task), acceptance: {criterionContractHash: criterionContractHash(criterion),
             bindingHash: sha256(canonicalJson({runnerId: group.runner.id, materials: group.binding.materials})), phase, commit, pairedCommit: phase === "baseline" ? candidate : group.baseline, materialDigest, executionDigest, executionArtifact, checks}});
         const reference = await options.evidenceStore.save(evidence);
-        reports.push({criterionId: criterion.id, runnerId: group.runner.id, phase, status, failureClass: evidence.failureClass, reference,
+        const result: AcceptanceReplayResult = {criterionId: criterion.id, runnerId: group.runner.id, phase, status, failureClass: evidence.failureClass, reference,
           ...(timedOut === undefined || status === "PASS" ? {} : {detail: timedOut}),
           ...(status === "PASS" ? {} : {failedChecks: phase === "candidate" ? checks.filter(c => c.status !== "PASS").map(c => c.checkId)
-            : red.filter(id => !checks.some(c => c.checkId === id && c.status === "FAIL" && c.failureClass === "assertion"))})});
+            : red.filter(id => !checks.some(c => c.checkId === id && c.status === "FAIL" && c.failureClass === "assertion"))})};
+        await options.onResult?.(result);
+        reports.push(result);
       }
     }
   }

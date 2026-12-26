@@ -5,14 +5,14 @@ import type { AgentOpsConfig, AgentTask } from "../contracts.js";
 import { calculateConfigHash, canonicalJson } from "../config/hash.js";
 import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
-import { readPrivateFile } from "../security/permissions.js";
 import { goalHash, qaTaskContractHash, qaTreeContractHash, taskContractHash, treeContractHash } from "../task/contract.js";
 import { FileTaskStore, type StoredTaskRecord } from "../task/store.js";
 import { withLegacyQaVersion } from "./policy.js";
 import { qaHistory } from "./decisions.js";
+import { sealedCorrections } from "./finding-replay.js";
 import { currentQaAttestation } from "./proof.js";
 import { FileQaStore } from "./store.js";
-import type { QaArtifactKind, QaAttempt, QaExecution, QaReference, QaReport, QaVersion } from "./types.js";
+import type { QaArtifactKind, QaAttempt, QaAttestation, QaControl, QaExecution, QaReference, QaReport, QaVersion } from "./types.js";
 
 const exec = promisify(execFile);
 
@@ -87,7 +87,7 @@ export async function checkQaDeliveryEvidence(stored: StoredTaskRecord, options:
     if (tasks.length === 0) tasks.push(stored.task);
     const version = qaDeliveryVersion({tasks, config: options.config, candidateCommit: await git(options.root, ["rev-parse", "HEAD"]),
       sourceFingerprint: options.sourceFingerprint});
-    const store = new FileQaStore(await qaCommonDirectory(options.root));
+    const store = new FileQaStore(await qaCommonDirectory(options.root), options.root);
     const control = await store.readControl(stored.task.id);
     if (control?.owner != null) return fail("QA_WRITER_LIVE", `A QA session still owns ${stored.task.id}; let it finish or run agent-ops qa stop --task ${stored.task.id}.`);
     if (await currentQaAttestation(store, version) !== null) return null;
@@ -107,10 +107,16 @@ export interface QaReceiptProof {
   readonly fullGoal: boolean;
   readonly taskIds: readonly string[];
   readonly dependencyTaskIds: readonly string[];
+  /** Reports of corrections that closed findings under an earlier contract. */
+  readonly corrections?: readonly string[];
   /** `${kind}/${digest}`: plan, attempt, report, executions, decisions and the attestation, byte-identical to the QA store. */
   readonly artifacts: Readonly<Record<string, SealedValue>>;
   /** Trusted replay evidence and raw execution artifacts the executions reference, by delivery-checkout path. */
   readonly evidence: Readonly<Record<string, SealedValue>>;
+}
+async function closedCorrections(store: FileQaStore, attestation: QaAttestation) {
+  const control = await store.readControl(attestation.version.taskId);
+  return control === null ? [] : (await sealedCorrections(store, control)).filter(c => c.reference.digest !== attestation.report.digest);
 }
 /** Collects every artifact behind a current attestation; anything missing or changed refuses the receipt. */
 export async function sealQaReceiptProof(store: FileQaStore, attestationRef: QaReference, root: string): Promise<QaReceiptProof> {
@@ -126,6 +132,25 @@ export async function sealQaReceiptProof(store: FileQaStore, attestationRef: QaR
   await take("attempt", report.attempt.digest);
   for (const ref of attestation.decisions) await take("decision", ref.digest);
   const executions = [...attestation.executions];
+  // Corrections sealed under an earlier contract still carry this delivery; their proof travels with it.
+  const closed = (await closedCorrections(store, attestation)).map(c => c.report);
+  for (const row of closed) {
+    await take("report", sha256(canonicalJson(row)));
+    const attempt = await take("attempt", row.attempt.digest);
+    await take("plan", attempt.plan.digest);
+    executions.push(...attempt.executions);
+  }
+  for (const {correction} of [report, ...closed]) if (correction) {
+    const original = await take("report", correction.origin.digest);
+    const failed = await take("attempt", original.attempt.digest);
+    await take("plan", failed.plan.digest);
+    executions.push(...failed.executions, ...correction.replay);
+    if (correction.reusedFrom) {
+      const approved = await take("report", correction.reusedFrom.digest);
+      const compared = await take("attempt", approved.attempt.digest);
+      executions.push(...compared.executions);
+    }
+  }
   // A failure closed by its original test keeps the failed report, its plan and that test's own runs.
   for (const replay of report.replays ?? []) {
     const original = await take("report", replay.pin.split(":")[1]!);
@@ -136,15 +161,13 @@ export async function sealQaReceiptProof(store: FileQaStore, attestationRef: QaR
   for (const ref of executions) {
     const execution = await take("execution", ref.digest);
     for (const file of execution.evidenceReferences) {
-      if (!/^\.agent-ops\/tasks\/(?:acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(file.path))
-        throw new AgentOpsError("QA_EXECUTION_INVALID", "QA proof may include only trusted replay evidence paths.");
-      const content = await readPrivateFile(join(root, ...file.path.split("/")), root);
-      if (content === null || sha256(content) !== file.digest) throw new Error(`QA execution evidence ${file.path} is missing or changed.`);
+      const content = await store.readExecutionFile(file, root);
+      if (content === null) throw new AgentOpsError("QA_EXECUTION_INVALID", "QA execution evidence is missing or changed.");
       evidence[file.path] = seal(content);
     }
   }
   return {attestation: attestationRef.digest, scope: plan.scope, fullGoal: plan.scope === "full", taskIds: [...plan.taskIds],
-    dependencyTaskIds: [...plan.dependencyTaskIds], artifacts, evidence};
+    dependencyTaskIds: [...plan.dependencyTaskIds], ...(closed.length && {corrections: closed.map(row => sha256(canonicalJson(row)))}), artifacts, evidence};
 }
 /** True when every sealed QA artifact still has its store identity and the attestation names this receipt's candidate. */
 export function validQaReceiptProof(proof: QaReceiptProof, receipt: {readonly candidateHead: string; readonly sourceFingerprint: string}, taskId: string): boolean {
@@ -169,6 +192,24 @@ export function validQaReceiptProof(proof: QaReceiptProof, receipt: {readonly ca
       const failed = proof.artifacts[`attempt/${original.attempt.digest}`]?.value as QaAttempt;
       if (replay.status !== "PASS" || !proof.artifacts[`plan/${failed.plan.digest}`] || !replay.executions.length ||
           !intact([...original.findings[Number(index)]!.executions, ...replay.executions])) return false;
+    }
+    if (proof.corrections?.some(digest => !(proof.artifacts[`report/${digest}`]?.value as QaReport | undefined)?.correction)) return false;
+    for (const row of [report, ...(proof.corrections ?? []).map(digest => proof.artifacts[`report/${digest}`]!.value as QaReport)]) if (row?.correction) {
+      const {correction} = row;
+      const original = proof.artifacts[`report/${correction.origin.digest}`]?.value as QaReport;
+      const failed = proof.artifacts[`attempt/${original.attempt.digest}`]?.value as QaAttempt;
+      const current = proof.artifacts[`attempt/${row.attempt.digest}`]?.value as QaAttempt;
+      if (!proof.artifacts[`plan/${failed.plan.digest}`]) return false;
+      const refs = [...failed.executions, ...current.executions, ...correction.replay];
+      const {reusedFrom, ...decision} = correction;
+      if (reusedFrom) {
+        const approved = proof.artifacts[`report/${reusedFrom.digest}`]?.value as QaReport;
+        const compared = proof.artifacts[`attempt/${approved.attempt.digest}`]?.value as QaAttempt;
+        if (!approved.correction || canonicalJson(approved.correction) !== canonicalJson(decision) ||
+            compared.materialDigest !== current.materialDigest || compared.plan.digest !== current.plan.digest) return false;
+        refs.push(...compared.executions);
+      }
+      if (!intact(refs)) return false;
     }
     return attestation?.version?.taskId === taskId && attestation.version.candidateCommit === receipt.candidateHead &&
       attestation.version.sourceFingerprint === receipt.sourceFingerprint && plan?.scope === proof.scope &&
@@ -199,6 +240,14 @@ export async function qaReviewArtifact(store: FileQaStore, stored: StoredTaskRec
 }
 
 const cut = (value: string, max = 240) => value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+/** History whose newest report is the one shown above names it instead of repeating its results. */
+async function reviewHistory(store: FileQaStore, control: QaControl | null, version: QaVersion, shown: QaReference | null) {
+  const history = await qaHistory(store, control, version);
+  const latest = history.report as {reference: QaReference; attempt: QaReference; createdAt: string} | null;
+  return latest === null || shown === null || latest.reference.digest !== shown.digest ? history
+    : {...history, report: {reference: latest.reference, attempt: latest.attempt, createdAt: latest.createdAt, sameAsCurrentReport: true}};
+}
+
 /**
  * Compact QA facts both final reviewers inspect as untrusted DATA: materials, coverage, provenance,
  * independence, fallback, nonmechanical cases and lineage. Never a review report or attestation.
@@ -211,6 +260,7 @@ export async function qaReviewData(store: FileQaStore, stored: StoredTaskRecord,
   const plan = await get(attestation?.plan ?? control?.plan, "plan");
   const report = await get(attestation?.report ?? control?.report, "report");
   const attempt = await get(report?.attempt, "attempt");
+  const closed = attestation ? await closedCorrections(store, attestation) : [];
   const decisions = await Promise.all((attestation?.decisions ?? []).map(ref => store.get({...ref, kind: "decision"})));
   return {taskId: stored.task.id, enrollment: stored.task.qa, state: control?.state ?? "not-started",
     current: attestation !== null && (await currentQaAttestation(store, version))?.digest === control?.attestation?.digest, attestation: control?.attestation?.digest ?? null,
@@ -222,9 +272,12 @@ export async function qaReviewData(store: FileQaStore, stored: StoredTaskRecord,
     attempt: attempt === null ? null : {generation: attempt.generation, session: attempt.session, lineage: attempt.lineage ?? null,
       candidateCommit: attempt.version.candidateCommit, materials: attempt.materials.map(m => ({path: m.path, role: m.role, digest: m.digest})), usage: attempt.usage},
     results: report?.results.map(r => ({caseId: r.caseId, status: r.status, observations: r.observations.slice(0, 4).map(o => cut(o, 200))})) ?? [],
+    ...(report?.correction && {correction: report.correction}),
+    // A seal of a later contract does not repeat the corrections that closed earlier findings.
+    ...(closed.length && {closedCorrections: closed.map(c => ({report: c.reference, ...c.correction}))}),
     ...(report?.replays && {replays: report.replays}),
     findings: report?.findings.map(f => ({id: f.id, caseId: f.caseId, blocking: f.blocking, introduced: f.introduced, summary: cut(f.summary)})) ?? [],
     decisions: decisions.map(d => ({questionId: d.questionId, answer: cut(d.answer), answeredBy: d.answeredBy})),
-    history: await qaHistory(store, control, version),
+    history: await reviewHistory(store, control, version, report === null ? null : attestation?.report ?? control?.report ?? null),
     nonmechanicalCaseIds: attestation?.nonmechanicalCaseIds ?? []};
 }

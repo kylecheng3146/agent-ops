@@ -227,10 +227,10 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     trusted: options.trusted, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
     author, now, ...(options.signal === undefined ? {} : {signal: options.signal})});
   const pins = executed.pins;
-  if (executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
+  if (executed.correction || executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
     let decision;
     try {
-      decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication);
+      decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication, executed.correction);
     } catch (error) {
       // Only a pre-claim failure on our unchanged report can still offer repair guidance here.
       if (executed.state !== "awaiting-repair" || (await store.readControl(taskId))?.revision !== executed.revision) throw error;
@@ -248,9 +248,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     }
     const reasons = decision.assessment.judgments.map(j =>
       `adjudication ${j.caseId}/${j.runnerId}/${j.checkId} ${j.disposition} (${j.location}): ${j.reason}`);
-    return await result(executed.state, [...executed.blockers, ...reasons], pins);
-  }
-  if (executed.state !== "testing") return await result(executed.state, executed.blockers, pins);
+    if (!decision.corrected) return await result(executed.state, [...executed.blockers, ...reasons], pins);
+  } else if (executed.state !== "testing") return await result(executed.state, executed.blockers, pins);
   try {
     await sealQaAttestation({store, version: current, tasks, gitRunner: options.gitRunner, now});
   } catch (error) {

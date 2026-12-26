@@ -117,7 +117,7 @@ async function fixture(check) {
         const taskId = handle.runId.slice(3), control = await store.readControl(taskId);
         const caseIds = (await store.get({...control.plan, kind: 'plan'})).cases.filter(c => c.mode !== 'nonmechanical').map(c => c.id);
         await mkdir(join(handle.cwd, 'tests/qa-independent'), {recursive: true});
-        await writeFile(join(handle.cwd, material(taskId)), CASE_TEST);
+        await writeFile(join(handle.cwd, material(taskId)), planner.material ?? CASE_TEST);
         await mkdir(join(handle.cwd, '.agent-ops'), {recursive: true});
         await writeFile(join(handle.cwd, '.agent-ops/qa-author-response.json'), JSON.stringify({schemaVersion: 1, generation: handle.generation,
           plan: control.plan.digest, candidateCommit: git(['rev-parse', 'HEAD'], handle.cwd),
@@ -149,8 +149,8 @@ async function fixture(check) {
   }
 }
 // A session attached to a task turns the next creation into its subtask, so a second root needs its own session.
-const enrolledRoot = async (f, criterionId = 'behavior', sessionId = 'developer-session') => (await f.service().create({title: 'Deliver with independent QA',
-  goal: 'Users get the answer two with independent QA', criteria: criteria(criterionId), sessionId})).task;
+const enrolledRoot = async (f, criterionId = 'behavior', sessionId = 'developer-session', goal = 'Users get the answer two with independent QA') => (await f.service().create({title: 'Deliver with independent QA',
+  goal, criteria: criteria(criterionId), sessionId})).task;
 
 /** Test-only two-session PASS review, so the next gate after QA can be observed; never production review output. */
 async function reviewed(f, task, fingerprint, head) {
@@ -170,9 +170,10 @@ async function reviewed(f, task, fingerprint, head) {
     primaryReportDigest: reviewReportDigest(report), adversarialReportDigest: reviewReportDigest(second), reportArtifact, createdAt: at});
 }
 
-async function pairedDelivery(f, mixed = false) {
-  const root = await enrolledRoot(f);
+async function pairedDelivery(f, mixed = false, correction = false) {
+  const root = correction ? await enrolledRoot(f, 'behavior', 'developer-session', 'Users get a positive answer') : await enrolledRoot(f);
   const plan = planFor(root.id, 'behavior', 'answer-two');
+  if (correction) plan.cases[0].expected = 'The answer is positive';
   plan.cases[0].mode = 'invariant';
   delete plan.cases[0].bindings[0].redCheckIds;
   if (mixed) plan.cases.push({...plan.cases[0], id: 'case-flag-off',
@@ -186,7 +187,63 @@ async function pairedDelivery(f, mixed = false) {
   const judgment = {caseId: 'case-answer-two', runnerId: 'qa-runner', checkId: 'answer-two',
     disposition: 'product-repair', reason: 'Both answers differ from two.', location: 'feature.mjs:1'};
   f.planner.answer = {judgments: [judgment]};
-  return {root, events, judgment, run: patch => f.orchestrate(root.id, {...opts, ...patch})};
+  f.rerun = patch => f.orchestrate(root.id, {...opts, ...patch});
+  return {root, events, judgment, plan, run: patch => f.orchestrate(root.id, {...opts, ...patch})};
+}
+
+/** The same corrected test failed when another round ran it. */
+async function recordFailure(f, ref) {
+  assert.equal(typeof f.store.recordFailedRun, 'function', 'The store records trusted failures');
+  const {version, runnerId, run, materialDigest, commit} = await f.store.get({...ref, kind: 'execution'});
+  for (const {checkId} of run.results) await f.store.recordFailedRun(version.taskId, {runnerId, checkId, materialDigest, commit}, ref);
+}
+
+async function correctionTrial(f, variant) {
+  const {root, events, judgment, plan, run} = await pairedDelivery(f, false, true);
+  judgment.disposition = 'test-correction';
+  judgment.reason = 'Equality to two rejects other positive answers.';
+  judgment.location = material(root.id) + ':4';
+  if (variant.startsWith('late')) {
+    // The first diagnosis session fails; an explicit run, with or without a new plan, records it later.
+    const diagnosis = f.planner.answer, answered = f.planner.start;
+    f.planner.start = () => {throw new Error('fixture provider failure');};
+    await assert.rejects(run());
+    f.planner.start = answered;
+    if (variant === 'late-replan') {
+      f.planner.answer = plan;
+      await run({planOnly: true, explicit: true, replan: {reason: 'The diagnosis never finished'}});
+      f.planner.answer = diagnosis;
+    }
+  }
+  const failed = await run({explicit: true});
+  assert.equal(failed.state, 'blocked');
+  if (variant === 'shared') {
+    // The diagnosis claims another implementation session but reuses the developer's own session id.
+    const saved = await f.store.readControl(root.id);
+    await f.store.updateControl(root.id, saved.revision, c => ({...c, revision: c.revision + 1, adjudication: {...c.adjudication,
+      session: {...c.adjudication.session, sessionId: 'developer-session', implementationSessionId: 'another-developer-session'}}}));
+  }
+  const original = await f.store.get(failed.report);
+  const before = (await f.store.get(original.attempt)).materials[0];
+  if (variant === 'missing-file') {
+    const execution = await f.store.get(original.findings[0].executions[0]);
+    await rm(join(f.root, execution.evidenceReferences[0].path));
+  }
+  await f.commit(4);
+  if (variant === 'environment') plan.environment.push({name: 'browser', required: true, status: 'unknown', evidence: ['Unconfirmed']});
+  if (variant === 'replace') plan.cases[1].id = 'replacement-guide';
+  if (variant === 'extra') plan.cases.push({...plan.cases[0], id: 'case-extra',
+    expected: 'Flag is off', bindings: [{...plan.cases[0].bindings[0], checkIds: ['flag-off']}]});
+  if (variant === 'drift') plan.cases[0].actions = ['Check an unrelated value'];
+  f.planner.answer = plan;
+  await run({planOnly: true, explicit: true, replan: {reason: 'Correct the assertion'}});
+  f.planner.material = CASE_TEST.replace('answer() === 2', variant === 'history' ? "(phase === 'baseline' || answer() !== 3)" : variant.startsWith('flaky')
+    ? `answer() > 0 && (answer() !== ${variant === 'flaky' ? 3 : 1} || (await import('node:fs')).existsSync(${JSON.stringify(join(f.outside, 'original-now-passes'))}))` : 'answer() > 0');
+  f.planner.answer = {equivalent: variant !== 'deny', judgments: [{...judgment,
+    reason: 'The original equality rejected positive 1 and 3. The new assertion checks positivity directly.'}]};
+  const result = await run(variant === 'stale' ? {config: {...config, reviewRoles: [
+    {role: 'independent-review', targets: ['claude'], model: 'changed'}]}} : {});
+  return {result, failed, before, events, run, plan, judgment};
 }
 
 /** The packet, sealed manifest and both prompts of a review whose QA plan carries this many extra cases. */
@@ -218,7 +275,461 @@ async function reviewedWithCases(cases, text) {
   return seen;
 }
 
+const correctedMaterial = suffix => CASE_TEST.replace('answer() === 2', 'answer() > 0') + suffix;
 export const deliveryChecks = {
+  'qa-correction-retry': async () => {
+    // A provider failure stops automatic spending; an explicit run compares again and seals.
+    await fixture(async f => {
+      const answered = f.planner.start.bind(f.planner);
+      let limited = false;
+      f.planner.start = request => {
+        if (!limited && f.planner.answer.equivalent !== undefined) {limited = true; throw new Error('fixture provider failure');}
+        return answered(request);
+      };
+      await assert.rejects(correctionTrial(f, 'correct'));
+      assert.equal(limited, true, 'The comparison session was the one that failed');
+      await assert.rejects(f.rerun({}), {code: 'QA_CONTINUATION_DISABLED'});
+      const retried = await f.rerun({explicit: true});
+      assert.equal(retried.state, 'passed', retried.blockers.join(', '));
+    });
+    // A stop between the reviewer's approval and its record leaves no approved report, not even an unreferenced one.
+    await fixture(async f => {
+      const {stopLiveQaWriter} = await need('runtime/src/qa/delivery.js', 'stopLiveQaWriter');
+      const answered = f.planner.start.bind(f.planner), update = f.store.updateControl.bind(f.store);
+      let approved = false, stopped;
+      f.planner.start = request => {approved = f.planner.answer.equivalent !== undefined; return answered(request);};
+      f.store.updateControl = async (taskId, ...rest) => {
+        if (approved) {approved = false; stopped = await stopLiveQaWriter(f.store, taskId, at, {...f.probe, identity: async () => null});}
+        return update(taskId, ...rest);
+      };
+      await assert.rejects(correctionTrial(f, 'correct'), {code: 'QA_STALE_WRITER'});
+      assert.equal(stopped, true, 'The comparison had answered and was still the writer');
+      const reports = join(f.root, '.git/agent-ops/qa/report');
+      for (const file of (await readdir(reports)).filter(f => f.endsWith('.json'))) assert.equal(JSON.parse(await readFile(join(reports, file), 'utf8')).correction, undefined);
+    });
+    // A rejected test keeps its rejection without another session; a different corrected test is compared afresh.
+    await fixture(async f => {
+      const {result, events, run, plan, judgment} = await correctionTrial(f, 'deny');
+      const compared = () => events.filter(e => e.role === 'adjudicator').length;
+      assert.equal(result.state, 'blocked');
+      assert.equal(compared(), 2);
+      const approve = {equivalent: true, judgments: [{...judgment, reason: 'The new assertion checks positivity directly.'}]};
+      f.planner.answer = approve;
+      for (const patch of [{}, {explicit: true}, {spend: false}, {explicit: true}]) {
+        const again = await run(patch);
+        assert.equal(again.state, 'blocked');
+        assert.equal(again.attestation, null);
+        assert.equal(compared(), 2, 'The rejection stands for an unchanged test');
+      }
+      // A new plan may bring the same bytes back.
+      f.planner.answer = plan;
+      await run({planOnly: true, explicit: true, replan: {reason: 'Same test again'}});
+      f.planner.answer = approve;
+      const same = await run({explicit: true});
+      assert.equal(same.attestation, null);
+      assert.ok(same.blockers.some(b => b.startsWith('adjudication case-answer-two/')), same.blockers.join(', '));
+      assert.equal(compared(), 2, 'The rejection outlives a replan with the same test');
+      f.planner.answer = plan;
+      await run({planOnly: true, explicit: true, replan: {reason: 'A better correction'}});
+      f.planner.material = correctedMaterial('// second correction\n');
+      f.planner.answer = approve;
+      const better = await run();
+      assert.equal(better.state, 'passed', better.blockers.join(', '));
+      assert.equal(compared(), 3);
+    });
+    // A failing round in between saves no comparison; repairing it must not buy a second opinion.
+    await fixture(async f => {
+      const {events, run, judgment} = await correctionTrial(f, 'deny');
+      f.planner.answer = {equivalent: true, judgments: [{...judgment, reason: 'The new assertion checks positivity directly.'}]};
+      await f.commit(0);
+      const broken = await run();
+      assert.equal(broken.state, 'awaiting-repair', broken.blockers.join(', '));
+      await f.commit(5);
+      const repaired = await run({explicit: true});
+      assert.equal(repaired.attestation, null);
+      assert.ok(repaired.blockers.some(b => b.startsWith('adjudication case-answer-two/')), repaired.blockers.join(', '));
+      assert.equal(events.filter(e => e.role === 'adjudicator').length, 2, 'The rejection outlives a failed round');
+    });
+    // A diagnosis recorded after a failed first session still opens the correction path.
+    for (const variant of ['late', 'late-replan']) await fixture(async f => {
+      const {result} = await correctionTrial(f, variant);
+      assert.equal(result.state, 'passed', `${variant}: ${result.blockers.join(', ')}`);
+      assert.ok((await f.store.get(result.report)).correction, variant);
+    });
+    // A rejection after an approval of the same test outranks it, even when the approval becomes complete again.
+    await fixture(async f => {
+      const {result, run, judgment, events} = await correctionTrial(f, 'correct');
+      const execution = await f.store.get((await f.store.get(result.report)).correction.replay[1]);
+      const path = join(f.root, execution.evidenceReferences[1].path), bytes = await readFile(path);
+      await rm(path);
+      f.planner.answer = {equivalent: false, judgments: [{...judgment, reason: 'Accepting every positive answer is too weak.'}]};
+      assert.equal((await run()).state, 'blocked');
+      await writeFile(path, bytes, {mode: 0o600});
+      const compared = events.filter(e => e.role === 'adjudicator').length;
+      for (const patch of [{}, {explicit: true}]) assert.equal((await run(patch)).attestation, null, 'The later rejection stands');
+      assert.equal(events.filter(e => e.role === 'adjudicator').length, compared);
+    });
+    // A stop after the reviewer rejected the test does not drop the rejection.
+    await fixture(async f => {
+      const {stopLiveQaWriter} = await need('runtime/src/qa/delivery.js', 'stopLiveQaWriter');
+      const answered = f.planner.start.bind(f.planner), update = f.store.updateControl.bind(f.store);
+      let rejected = false;
+      f.planner.start = request => {rejected = f.planner.answer.equivalent === false; return answered(request);};
+      f.store.updateControl = async (taskId, ...rest) => {
+        if (rejected) {rejected = false; await stopLiveQaWriter(f.store, taskId, at, {...f.probe, identity: async () => null});}
+        return update(taskId, ...rest);
+      };
+      await assert.rejects(correctionTrial(f, 'deny'), {code: 'QA_STALE_WRITER'});
+      f.planner.answer = {...f.planner.answer, equivalent: true};
+      const again = await f.rerun({explicit: true});
+      assert.equal(again.attestation, null, 'No second opinion on a rejected test');
+      assert.ok(again.blockers.includes('correction:rejected'), again.blockers.join(', '));
+    });
+    // Neither does a commit made while the reviewer was working.
+    await fixture(async f => {
+      const answered = f.planner.start.bind(f.planner);
+      let moved = false;
+      f.planner.start = request => {
+        if (!moved && f.planner.answer.equivalent === false) {
+          moved = true;
+          execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'meanwhile'], {cwd: f.root});
+        }
+        return answered(request);
+      };
+      await assert.rejects(correctionTrial(f, 'deny'), {code: 'QA_CANDIDATE_MOVED'});
+      f.planner.answer = {...f.planner.answer, equivalent: true};
+      const again = await f.rerun({explicit: true});
+      assert.equal(again.attestation, null, 'No second opinion on a rejected test');
+      assert.ok(again.blockers.includes('correction:rejected'), again.blockers.join(', '));
+    });
+    // The original test failed on the baseline once, alone or after a plain regression; passing there on a
+    // later run proves nothing about it.
+    for (const variant of ['alone', 'regressed', 'replanned', 'replayed', 'replayed-baseline']) await fixture(async f => {
+      const {run, plan} = await pairedDelivery(f);
+      const stable = join(f.outside, 'stable'), unstable = join(f.outside, 'unstable'), repaired = join(f.outside, 'repaired');
+      f.planner.material = CASE_TEST.replace('answer() === 2', `(await import('node:fs')).existsSync(${JSON.stringify(stable)}) || ` +
+        `(phase === 'baseline' ? !(await import('node:fs')).existsSync(${JSON.stringify(unstable)}) : (await import('node:fs')).existsSync(${JSON.stringify(repaired)}))`);
+      // Another author's test passes, and the controller must not settle it by running the original again.
+      const replan = async () => {
+        f.planner.answer = plan;
+        await run({planOnly: true, explicit: true, replan: {reason: 'Another test'}});
+        f.planner.material = CASE_TEST;
+      };
+      if (variant !== 'alone') {
+        assert.equal((await run({explicit: true})).state, 'awaiting-repair');
+        await f.commit(variant.startsWith('replayed') ? 2 : 5);
+      }
+      await writeFile(unstable, '');
+      if (variant.startsWith('replayed')) await replan();
+      if (variant === 'replayed-baseline') await writeFile(repaired, '');
+      const failed = await run({explicit: true});
+      assert.equal(failed.attestation, null, variant);
+      if (variant.startsWith('replayed')) assert.equal((await f.store.get(failed.report)).replays.length, 1, 'The controller itself saw the baseline fail');
+      await writeFile(stable, '');
+      if (variant.startsWith('replayed')) execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'Next candidate'], {cwd: f.root});
+      else await f.commit(variant === 'replanned' ? 2 : 4);
+      if (variant === 'replanned') await replan();
+      const again = await run({explicit: true});
+      assert.equal(again.attestation, null, 'A rerun of the same test never settles a paired failure');
+      assert.ok(again.blockers.includes('finding:finding-case-answer-two'), again.blockers.join(', '));
+    });
+    // Lost approval evidence: zero-spend rounds never use up the later paid comparison.
+    await fixture(async f => {
+      const {result, run} = await correctionTrial(f, 'correct');
+      const report = await f.store.get(result.report);
+      const execution = await f.store.get(report.correction.replay[1]);
+      await rm(join(f.root, execution.evidenceReferences[1].path));
+      for (let i = 0; i < 2; i++) {
+        const unpaid = await run({spend: false});
+        assert.equal(unpaid.state, 'blocked');
+        assert.ok(unpaid.blockers.includes('qa:session-required'), unpaid.blockers.join(', '));
+      }
+      const paid = await run();
+      assert.equal(paid.state, 'passed', paid.blockers.join(', '));
+      assert.equal(paid.sessions, 1, 'Only the comparison is paid again');
+    });
+  },
+  'qa-correction-shared-session': () => fixture(async f => {
+    const {result, events} = await correctionTrial(f, 'shared');
+    assert.equal(result.attestation, null, 'A diagnosis from the implementation session never supports a seal');
+    assert.ok((await f.store.get(result.report)).findings.some(x => x.blocking));
+    assert.equal(events.filter(e => e.role === 'adjudicator').length, 1, 'No comparison is paid for an ineligible diagnosis');
+  }),
+  // The corrected test fails once on the original failing commit (historical replay) or on the task baseline
+  // (the ordinary attempt) and would pass there later.
+  'qa-correction-replay-failure': async () => {
+    for (const variant of ['flaky', 'flaky-baseline']) await fixture(async f => {
+      const {result, run, events} = await correctionTrial(f, variant);
+      const compared = () => events.filter(e => e.role === 'adjudicator').length;
+      assert.equal(result.attestation, null, variant);
+      assert.equal(compared(), 1, `${variant}: a failed run never reaches the comparison`);
+      await writeFile(join(f.outside, 'original-now-passes'), '');
+      for (const patch of [{}, {explicit: true}, {spend: false}]) {
+        const again = await run(patch);
+        assert.equal(again.attestation, null, `${variant}: a trusted FAIL is not cleared by running again`);
+        assert.ok(again.blockers.includes('correction:failed-replay'), `${variant}: ${again.blockers.join(', ')}`);
+      }
+      assert.equal(compared(), 1, variant);
+    });
+    // A stop while the test runs rejects that round, but not the FAIL it saw.
+    for (const variant of ['flaky', 'flaky-baseline']) await fixture(async f => {
+      const {stopQa} = await need('runtime/src/qa/session.js', 'stopQa');
+      const put = f.store.put.bind(f.store);
+      let failed = 0;
+      f.store.put = async (kind, value) => {
+        if (kind === 'execution' && f.planner.answer.equivalent !== undefined && value.run.results.some(r => r.status === 'FAIL') && failed++ === 0)
+          await stopQa(f.store, value.version.taskId, at, f.probe);
+        return put(kind, value);
+      };
+      await assert.rejects(correctionTrial(f, variant), e => ['QA_CONTROL_CHANGED', 'QA_STALE_WRITER'].includes(e.code), variant);
+      assert.equal(failed, 1, variant);
+      await writeFile(join(f.outside, 'original-now-passes'), '');
+      const again = await f.rerun({explicit: true});
+      assert.equal(again.attestation, null, `${variant}: a stop does not clear a trusted FAIL`);
+      assert.ok(again.blockers.includes('correction:failed-replay'), `${variant}: ${again.blockers.join(', ')}`);
+    });
+    // An overlapping run stores its FAIL while this one's own replay passes.
+    await fixture(async f => {
+      const put = f.store.put.bind(f.store);
+      let failed = 0, reported = false;
+      f.store.put = async (kind, value) => {
+        const ref = await put(kind, value);
+        // Executions after the corrected attempt's report belong to the historical replay.
+        if (kind === 'report' && f.planner.answer.equivalent !== undefined) reported = true;
+        if (kind === 'execution' && reported && failed++ === 0) await recordFailure(f, ref);
+        return ref;
+      };
+      const {result, run} = await correctionTrial(f, 'correct').catch(error => ({result: {attestation: null, blockers: [error.message]}}));
+      assert.ok(failed > 0);
+      assert.equal(result.attestation, null, 'A FAIL seen by an overlapping run blocks the seal');
+      if (run) assert.equal((await run({explicit: true})).attestation, null);
+    });
+  },
+  'qa-correction-contract': async () => {
+    // Pinning a later finding changes the contract, so everything is planned, authored and executed anew.
+    const {taskContractHash} = await load('runtime/src/task/contract.js');
+    const next = async (f, {result, plan}, material) => {
+      const {task} = await f.record(result.taskId);
+      await f.service().revise(task.id, {expectedContractHash: taskContractHash(task), reason: 'Pin the later finding',
+        criteria: [...task.criteria, {id: 'pinned', description: 'The flag stays off', verifierIds: ['tests']}]});
+      await f.commit(5);
+      const answer = structuredClone(plan);
+      answer.cases.push({...answer.cases[0], id: 'case-pinned', criterionIds: ['pinned'], expected: 'Flag is off',
+        bindings: [{...answer.cases[0].bindings[0], checkIds: ['flag-off']}]});
+      f.planner.answer = answer;
+      f.planner.material = material;
+    };
+    for (const regression of [false, true]) await fixture(async f => {
+      const trial = await correctionTrial(f, 'correct');
+      assert.equal(trial.result.state, 'passed');
+      if (regression) {
+        await f.commit(0);
+        assert.equal((await trial.run()).attestation, null, 'The later regression blocks');
+      }
+      await next(f, trial, f.planner.material);
+      const calls = f.calls.length;
+      const moved = await trial.run({explicit: true});
+      assert.equal(moved.state, 'passed', moved.blockers.join(', '));
+      assert.ok(f.calls.length > calls, 'The new contract gets its own author');
+      const report = await f.store.get(moved.report);
+      assert.equal(report.correction, undefined, 'No earlier judgment is reused');
+      assert.ok(report.results.filter(r => r.executions.length).every(r => r.status === 'PASS'));
+      assert.equal(trial.events.filter(e => e.role === 'adjudicator').length, 2);
+      // Final reviewers still see what closed the earlier finding, and it stays contradictable behind the new seal.
+      const {qaReviewData} = await load('runtime/src/qa/gate.js');
+      const proven = await f.store.get(trial.result.report);
+      assert.deepEqual((await qaReviewData(f.store, await f.record(trial.result.taskId), report.version)).closedCorrections,
+        [{report: trial.result.report, ...proven.correction}]);
+      const {currentQaAttestation} = await load('runtime/src/qa/proof.js');
+      assert.deepEqual(await currentQaAttestation(f.store, report.version), moved.attestation);
+      const lost = join(f.root, '.git/agent-ops/qa/report', `${trial.result.report.digest}.json`), kept = await readFile(lost);
+      await rm(lost);
+      assert.equal(await currentQaAttestation(f.store, report.version), null, 'A lost report never reads as no correction');
+      await writeFile(lost, kept, {mode: 0o600});
+      const gap = f.store.controlHistoryPath(trial.result.taskId, (await f.store.readControl(trial.result.taskId)).revision - 1), record = await readFile(gap);
+      await rm(gap);
+      assert.equal(await currentQaAttestation(f.store, report.version), null, 'Nor does a lost control record');
+      await writeFile(gap, record, {mode: 0o600});
+      // The receipt outlives the private store, so it carries the earlier proof too.
+      const {sealQaReceiptProof, validQaReceiptProof} = await load('runtime/src/qa/gate.js');
+      const proof = await sealQaReceiptProof(f.store, moved.attestation, f.root);
+      const names = {candidateHead: report.version.candidateCommit, sourceFingerprint: report.version.sourceFingerprint};
+      assert.deepEqual(proof.corrections, [trial.result.report.digest]);
+      assert.equal(validQaReceiptProof(proof, names, trial.result.taskId), true);
+      for (const key of [`report/${proven.correction.origin.digest}`, `report/${trial.result.report.digest}`, `execution/${proven.correction.replay[1].digest}`]) {
+        const {[key]: _removed, ...artifacts} = proof.artifacts;
+        assert.equal(validQaReceiptProof({...proof, artifacts}, names, trial.result.taskId), false, key);
+      }
+      assert.deepEqual(await currentQaAttestation(f.store, report.version), moved.attestation);
+      await recordFailure(f, proven.correction.replay[0]);
+      assert.equal(await currentQaAttestation(f.store, report.version), null, 'The later seal rests on the contradicted one');
+      await f.commit(6);
+      const contradicted = await trial.run({explicit: true});
+      assert.equal(contradicted.attestation, null, 'A later seal does not hide the contradiction');
+      assert.ok(contradicted.blockers.includes('finding:finding-case-answer-two'), contradicted.blockers.join(', '));
+    });
+    // A trusted FAIL of the corrected test after its seal outranks that seal, also under the new contract.
+    await fixture(async f => {
+      const trial = await correctionTrial(f, 'correct');
+      await recordFailure(f, (await f.store.get(trial.result.report)).correction.replay[0]);
+      await next(f, trial, f.planner.material);
+      const moved = await trial.run({explicit: true});
+      assert.equal(moved.attestation, null, 'The contradicted seal does not close its finding');
+      assert.ok((await f.store.get(moved.report)).findings.some(x => x.blocking && x.id === 'finding-case-answer-two'));
+    });
+    // Lost proof still blocks on the original finding under the new contract.
+    await fixture(async f => {
+      const trial = await correctionTrial(f, 'correct');
+      const report = await f.store.get(trial.result.report);
+      const execution = await f.store.get(report.correction.replay[1]);
+      await rm(join(f.root, execution.evidenceReferences[1].path));
+      await next(f, trial, f.planner.material);
+      const moved = await trial.run({explicit: true});
+      assert.equal(moved.attestation, null);
+      assert.ok((await f.store.get(moved.report)).findings.some(x => x.blocking && x.id === 'finding-case-answer-two'));
+    });
+  },
+  'qa-correction-evidence': async () => {
+    await fixture(async f => {
+      const {result, events} = await correctionTrial(f, 'missing-file');
+      assert.equal(result.attestation, null);
+      assert.ok((await f.store.get(result.report)).findings.some(x => x.blocking));
+      assert.equal(events.filter(e => e.role === 'adjudicator').length, 1);
+    });
+    await fixture(async f => {
+      const {result, run, plan} = await correctionTrial(f, 'correct');
+      const report = await f.store.get(result.report);
+      const execution = await f.store.get(report.correction.replay[1]);
+      const {currentQaAttestation} = await load('runtime/src/qa/proof.js');
+      const {FileQaStore} = await load('runtime/src/qa/store.js');
+      assert.equal(await currentQaAttestation(new FileQaStore(f.store.commonDir, f.outside), report.version), null);
+      assert.deepEqual(await currentQaAttestation(new FileQaStore(f.store.commonDir, f.root), report.version), result.attestation);
+      // Evidence kept in another checkout (as after integration) blocks on the origin; it never throws.
+      const blocksOnOrigin = async outcome => {
+        assert.equal(outcome.attestation, null);
+        assert.equal(outcome.state, 'blocked');
+        assert.ok(outcome.blockers.includes('finding:finding-case-answer-two'), outcome.blockers.join(', '));
+      };
+      await blocksOnOrigin(await run({spend: false, store: new FileQaStore(f.store.commonDir, f.outside)}));
+      await writeFile(join(f.root, execution.evidenceReferences[1].path), '{}');
+      assert.equal(await currentQaAttestation(f.store, report.version), null);
+      await blocksOnOrigin(await run({spend: false}));
+      // Recovery stays open: a fresh plan proceeds and the next attempt asks for a fresh author.
+      f.planner.answer = plan;
+      await run({planOnly: true, explicit: true, replan: {reason: 'Evidence was lost'}});
+      const next = await run({spend: false});
+      assert.equal(next.attestation, null);
+      assert.ok(next.blockers.includes('qa:session-required'), next.blockers.join(', '));
+    });
+  },
+  'qa-correction-environment': () => fixture(async f => {
+    const {result, events} = await correctionTrial(f, 'environment');
+    assert.equal(result.state, 'blocked');
+    assert.equal(result.attestation, null);
+    assert.ok((await f.store.get(result.report)).findings.some(x => x.blocking));
+    assert.equal(events.filter(e => e.role === 'adjudicator').length, 1);
+  }),
+  'qa-correction-moved': () => fixture(async f => {
+    const {result, run, failed} = await correctionTrial(f, 'correct');
+    assert.equal(result.state, 'passed');
+    const {sealQaReceiptProof, validQaReceiptProof} = await load('runtime/src/qa/gate.js');
+    const approved = await f.store.get(result.report);
+    const calls = f.planner.calls;
+    for (const answer of [5, 6]) {
+      const head = await f.commit(answer);
+      const moved = await run({spend: false});
+      assert.equal(moved.sessions, 0);
+      assert.equal(f.planner.calls, calls);
+      assert.equal(moved.state, 'passed', moved.blockers.join(', '));
+      assert.notDeepEqual(moved.attestation, result.attestation);
+      const report = await f.store.get(moved.report);
+      assert.equal(report.correction?.origin.digest, failed.report.digest);
+      assert.deepEqual(report.correction.reusedFrom, result.report);
+      assert.deepEqual(report.correction.assessment, approved.correction.assessment);
+      const refs = report.results[0].executions;
+      assert.equal(refs.length, 2);
+      assert.ok(refs.every(r => !approved.results[0].executions.some(e => e.digest === r.digest)));
+      assert.equal((await f.store.get(refs[1])).commit, head);
+      const receipt = await sealQaReceiptProof(f.store, moved.attestation, f.root);
+      const scope = {candidateHead: head, sourceFingerprint: report.version.sourceFingerprint};
+      assert.equal(validQaReceiptProof(receipt, scope, moved.taskId), true);
+      delete receipt.artifacts['report/' + result.report.digest];
+      assert.equal(validQaReceiptProof(receipt, scope, moved.taskId), false);
+    }
+    await f.commit(0);
+    assert.equal((await run({spend: false})).attestation, null, 'New failure still blocks');
+  }),
+  'qa-correction-review': () => fixture(async f => {
+    const {result, failed} = await correctionTrial(f, 'correct');
+    assert.equal(result.state, 'passed');
+    const {qaReviewData} = await load('runtime/src/qa/gate.js');
+    const report = await f.store.get(result.report);
+    const data = await qaReviewData(f.store, await f.record(result.taskId), report.version);
+    assert.equal(data.current, true);
+    assert.equal(data.correction?.origin.digest, failed.report.digest);
+    assert.deepEqual(data.correction.replay, report.correction.replay);
+    assert.deepEqual(data.correction.assessment, report.correction.assessment);
+    // The corrected twin of a report repeats its attempt; history counts each QA run once.
+    const {buildQaHistory} = await load('runtime/src/qa/history.js');
+    const attempts = new Set();
+    for (const name of (await readdir(join(f.store.directory, 'report'))).filter(n => n.endsWith('.json')))
+      attempts.add((await f.store.get({kind: 'report', digest: name.slice(0, -5)})).attempt.digest);
+    assert.equal((await buildQaHistory(f.store.commonDir)).reports.events, attempts.size, 'One report event per QA attempt');
+    assert.deepEqual([data.history.report.sameAsCurrentReport, data.history.report.results], [true, undefined], 'History names the current report once');
+    const previous = [data.history.report, ...data.history.previousReports];
+    assert.equal(new Set(previous.map(r => r.attempt.digest)).size, previous.length, 'History reports name distinct attempts');
+  }),
+  'qa-correction-case-set': () => fixture(async f => {
+    const {result, events} = await correctionTrial(f, 'extra');
+    const report = await f.store.get(result.report);
+    assert.equal(report.results.find(r => r.caseId === 'case-extra')?.status, 'PASS');
+    assert.equal(result.attestation, null);
+    assert.ok(report.findings.some(x => x.blocking));
+    assert.equal(events.filter(e => e.role === 'adjudicator').length, 1);
+  }),
+  'qa-correction-seal': () => fixture(async f => {
+    const {result, failed, before, events, run} = await correctionTrial(f, 'correct');
+    assert.equal(result.state, 'passed');
+    assert.ok(result.attestation);
+    const report = await f.store.get(result.report);
+    assert.equal(report.findings.length, 0);
+    assert.equal(report.correction.origin.digest, failed.report.digest);
+    assert.equal(report.correction.baseline, f.baseline);
+    assert.equal(report.correction.failedCommit, failed.candidateCommit);
+    const {showQa} = await load('runtime/src/qa/decisions.js');
+    assert.deepEqual((await showQa(f.store, result.taskId, report.version)).correction, report.correction);
+    const {assessment, diagnosis, replay} = report.correction;
+    assert.equal(assessment.session.writable, false);
+    assert.notEqual(assessment.session.sessionId, diagnosis.session.sessionId);
+    assert.equal((await f.store.get(replay[1])).commit, failed.candidateCommit);
+    assert.equal((await f.store.get(replay[1])).run.phase, 'candidate');
+    assert.equal(events.filter(e => e.role === 'adjudicator').length, 2);
+    const {sealQaReceiptProof, validQaReceiptProof} = await load('runtime/src/qa/gate.js');
+    const receipt = await sealQaReceiptProof(f.store, result.attestation, f.root);
+    const scope = {candidateHead: result.candidateCommit, sourceFingerprint: report.version.sourceFingerprint};
+    assert.equal(validQaReceiptProof(receipt, scope, result.taskId), true);
+    const incomplete = structuredClone(receipt);
+    delete incomplete.artifacts['execution/' + replay[1].digest];
+    assert.equal(validQaReceiptProof(incomplete, scope, result.taskId), false);
+    delete receipt.artifacts['report/' + failed.report.digest];
+    assert.equal(validQaReceiptProof(receipt, scope, result.taskId), false);
+    const cached = await run({spend: false});
+    assert.deepEqual(cached.attestation, result.attestation);
+    assert.equal(cached.sessions, 0);
+    const {currentQaAttestation} = await load('runtime/src/qa/proof.js');
+    await rm(f.store.materialPath(before.digest));
+    assert.equal(await currentQaAttestation(f.store, report.version), null);
+    const lost = await run({spend: false});
+    assert.equal(lost.attestation, null);
+    assert.ok(lost.blockers.includes('finding:finding-case-answer-two'), lost.blockers.join(', '));
+  }),
+  'qa-correction-block': async () => {
+    for (const variant of ['history', 'deny', 'drift', 'stale', 'replace']) await fixture(async f => {
+      const {result} = await correctionTrial(f, variant);
+      assert.equal(result.attestation, null, variant);
+      assert.ok((await f.store.get(result.report)).findings.some(x => x.blocking), variant);
+    });
+  },
   'qa-mixed-repair': async () => {
     for (const invalid of [false, true]) await fixture(async f => {
       const {root, run} = await pairedDelivery(f, true);

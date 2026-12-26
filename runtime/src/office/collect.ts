@@ -163,7 +163,7 @@ async function officeQa(root: string, source: OfficeQaSource | undefined, record
   // Not enrolled needs no Git, config or QA read; only an enrolled delivery is compared with the complete current version.
   const loadConfig = source.loadConfig;
   const current = qaDeliveryRoot(records, taskId) === null || loadConfig === undefined ? null : {root, loadConfig: async () => await loadConfig(root)};
-  return await qaStatus(new FileQaStore(source.commonDir), records, taskId, current).catch(() => null);
+  return await qaStatus(new FileQaStore(source.commonDir, root), records, taskId, current).catch(() => null);
 }
 
 async function taskView(root: string, record: StoredTaskRecord, qa?: OfficeQaSource, records: readonly StoredTaskRecord[] = [record]): Promise<OfficeTaskView> {

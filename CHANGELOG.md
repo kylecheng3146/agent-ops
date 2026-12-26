@@ -15,6 +15,14 @@ All notable changes to the project are documented here.
 - A delivery with many independent QA cases no longer ends its review in
   `NOT_RUN / scope-too-large`. QA data that does not fit the 64 KiB packet is
   stored whole in the review manifest and both reviewers read it there.
+- QA can close a single corrected invariant test after independent diagnosis,
+  a fresh comparison and successful replay on the task baseline, original
+  failing commit and candidate. Later commits can reuse a valid comparison
+  after fresh tests, with the original proof retained for review. An
+  interrupted comparison can be retried with an explicit run, and a rejected
+  correction, or a corrected test that failed on the original commits, stays
+  refused until its test changes. After the task contract changes, a fully
+  proven sealed correction stays closed and QA tests the new scope from scratch.
 - A repaired QA finding can close after a replan. The new author never repeats
   the old test files byte for byte, so the finding used to stay open however
   often the repair passed. The controller now runs the original failing test

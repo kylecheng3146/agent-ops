@@ -2,6 +2,7 @@ import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readPrivateFile } from "../security/permissions.js";
 import { FileQaStore } from "./store.js";
+import type { QaReport } from "./types.js";
 import { validPlanningDiagnostic } from "./validate.js";
 
 const costs = () => ({events: 0, knownCosts: 0, unknownCosts: 0, knownCostUsd: null as number | null});
@@ -58,6 +59,7 @@ export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs
   const observations: Observation[] = [];
   const sessions = new Map<string, {time: number; cost: number | null}>();
   const included = (ms: number) => ms >= fromMs && ms < toMs;
+  const saved: QaReport[] = [];
   let skipped = 0;
   for (const kind of ["attempt", "planning-diagnostics", "report"] as const) {
     const dir = join(store.directory, kind);
@@ -80,15 +82,7 @@ export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs
             if (prior) count(attempts, null);
           } else if (kind === "report") {
             const report = await store.get({kind, digest});
-            const time = Date.parse(report.createdAt);
-            if (!included(time)) continue;
-            const cases: Observation["cases"] = new Map();
-            reports.events++;
-            for (const result of report.results) {
-              reports[result.status]++;
-              cases.set(result.caseId, {status: result.status, evidence: result.executions.map(ref => ref.digest).sort().join(",")});
-            }
-            observations.push({time, task: report.version.taskId, cases});
+            if (included(Date.parse(report.createdAt))) saved.push(report);
           } else {
             const path = join(dir, file), stat = await lstat(path);
             if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error("Invalid diagnostic");
@@ -101,6 +95,18 @@ export async function buildQaHistory(commonDir: string, fromMs = -Infinity, toMs
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") skipped++;
     }
+  }
+  // An approved QA correction stores a twin of its attempt's report; that attempt is one QA run.
+  const corrected = new Set(saved.filter(r => r.correction).map(r => r.attempt.digest));
+  for (const report of saved) {
+    if (!report.correction && corrected.has(report.attempt.digest)) continue;
+    const cases: Observation["cases"] = new Map();
+    reports.events++;
+    for (const result of report.results) {
+      reports[result.status]++;
+      cases.set(result.caseId, {status: result.status, evidence: result.executions.map(ref => ref.digest).sort().join(",")});
+    }
+    observations.push({time: Date.parse(report.createdAt), task: report.version.taskId, cases});
   }
   attempts.sessions = sessions.size;
   for (const {cost} of sessions.values()) count(attempts, cost);

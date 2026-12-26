@@ -8,25 +8,21 @@ import { AgentOpsError } from "../fs/paths.js";
 import { collectQaFollowups } from "../followup/intake.js";
 import { readPrivateFile, withPrivateFileLock } from "../security/permissions.js";
 import { qaTaskContractHash, qaTreeContractHash } from "../task/contract.js";
-import { replayAcceptance } from "../verify/acceptance-replay.js";
+import { replayAcceptance, replayQaFailure, type AcceptanceReplayOptions } from "../verify/acceptance-replay.js";
 import { aggregateAcceptanceRun, makeAcceptanceRun, type AcceptanceAggregate, type AcceptanceRun } from "../verify/acceptance-protocol.js";
 import { resolveGitCommit, type GitRunner } from "../verify/change-surface.js";
 import type { FileEvidenceStore } from "../verify/evidence.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
 export { withStoredSupport } from "./finding-replay.js";
-import { qaCaseIdentity, qaOriginalsToReplay, replayFindings, withStoredSupport, type QaOriginal } from "./finding-replay.js";
+import { qaCaseIdentity, qaOriginalsToReplay, replayFindings, sealedCorrections, withStoredSupport, type QaOriginal } from "./finding-replay.js";
+import { validCorrection } from "./correction.js";
 import { placeQaMaterials } from "./materials.js";
-import { legacyQaVersion, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
+import { qaContractsMatch, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
-import type { QaAttempt, QaAuthorResponse, QaCase, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaOriginalReplay, QaPendingAdjudication, QaPlan,
+import type { QaAttempt, QaAuthorResponse, QaCase, QaCorrection, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaOriginalReplay, QaPendingAdjudication, QaPlan,
   QaQuestion, QaReference, QaReport, QaSession, QaState, QaUsage, QaVersion } from "./types.js";
 
-const CONTRACT_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash"] as const;
-/** Goal, task, tree, scope, policy and config; the candidate commit and source may move with repairs and imports. */
-export function qaContractsMatch(saved: QaVersion, current: QaVersion): boolean {
-  const legacy = legacyQaVersion(current);
-  return CONTRACT_KEYS.every(key => saved[key] === current[key]) || (legacy !== undefined && CONTRACT_KEYS.every(key => saved[key] === legacy[key]));
-}
+export { qaContractsMatch };
 const fail = (code: string, message: string): never => {throw new AgentOpsError(code, message);};
 const bounded = (value: string, max = 4000) => value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 const unique = (values: readonly string[]) => [...new Set(values.filter(v => v.trim() !== ""))];
@@ -215,6 +211,7 @@ export interface QaAttemptOptions {
   readonly signal?: AbortSignal;
 }
 export interface QaAttemptResult {
+  readonly correction?: Pick<QaCorrection, "origin" | "diagnosis" | "reusedFrom">;
   readonly revision: number;
   readonly pins: readonly string[];
   readonly state: QaState;
@@ -227,15 +224,21 @@ export interface QaAttemptResult {
 }
 
 type ReplayOptions = Omit<QaAttemptOptions, "author">;
-async function runCases(options: ReplayOptions, runnable: readonly QaCase[], stored: readonly QaMaterial[]) {
-  const {store, version} = options, taskId = version.taskId;
+/** The saved executions of each case, in the order they ended. */
+async function runCases(options: ReplayOptions, runnable: readonly QaCase[], stored: readonly QaMaterial[], historical = false) {
+  const {store, version} = options, taskId = version.taskId, refs = new Map<string, QaReference[]>();
   // Cases become criteria of a QA-only task id, so their evidence never mixes with the delivery task's own.
   const criteria: AcceptanceCriterion[] = runnable.map(c => ({id: c.id, description: c.expected, verifierIds: [],
     acceptance: {mode: c.mode as "behavioral" | "invariant", baselineCommit: options.baselineCommit, bindings: c.bindings.map(b => structuredClone(b))}}));
-  const replay = () => replayAcceptance({root: options.root, task: {schemaVersion: 2, id: `${taskId}-qa`, title: "Independent QA cases", criteria},
+  const input: AcceptanceReplayOptions = {root: options.root, task: {schemaVersion: 2, id: `${taskId}-qa`, title: "Independent QA cases", criteria},
     config: options.config, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,
     sourceFingerprint: version.sourceFingerprint, trusted: options.trusted, scope: "project", ...(options.signal === undefined ? {} : {signal: options.signal}),
-    ...(stored.length === 0 ? {} : {untrackedMaterials: stored.map(m => m.path)})});
+    ...(stored.length === 0 ? {} : {untrackedMaterials: stored.map(m => m.path)}),
+    onResult: async row => {
+      const c = runnable.find(item => item.id === row.criterionId)!;
+      refs.set(c.id, [...refs.get(c.id) ?? [], await savedExecution(options, c, row.runnerId, row)]);
+    }};
+  const replay = async () => {await (historical ? replayQaFailure(input, version.candidateCommit) : replayAcceptance(input)); return refs;};
   // Stored materials exist in the checkout only under this controller lock, while executing; removed even on failure.
   return stored.length === 0 ? await replay() : await withPrivateFileLock(join(store.directory, "control", `${taskId}.materials`), store.commonDir, async () => {
     const remove = await placeQaMaterials(options.root, store, stored);
@@ -243,7 +246,11 @@ async function runCases(options: ReplayOptions, runnable: readonly QaCase[], sto
   });
 }
 
-async function savedExecution(options: ReplayOptions, caseId: string, runnerId: string,
+export async function replayCorrection(options: ReplayOptions, c: QaCase, stored: readonly QaMaterial[]) {
+  return (await runCases(options, [c], stored, true)).get(c.id) ?? [];
+}
+
+async function savedExecution(options: ReplayOptions, c: QaCase, runnerId: string,
   row: {readonly phase: "baseline" | "candidate"; readonly status: string; readonly failureClass: string; readonly reference: string}): Promise<QaReference> {
   const {root} = options;
   const evidence = await options.evidenceStore.load(row.reference) as VerificationEvidence | null;
@@ -261,9 +268,14 @@ async function savedExecution(options: ReplayOptions, caseId: string, runnerId: 
     framework: saved?.framework ?? "unknown", frameworkVersion: saved?.frameworkVersion ?? "unknown", phase: row.phase, results: [],
     completed: false, diagnostics: [`replay ${row.failureClass}`, ...ids("missing-check-id", aggregate?.missingCheckIds),
       ...ids("unexpected-check-id", aggregate?.unexpectedCheckIds)]});
-  return await options.store.put("execution", {schemaVersion: 1, version: options.version, caseId, runnerId,
-    materialDigest: evidence.acceptance.materialDigest, run, evidenceReferences: [
+  const {commit, pairedCommit, materialDigest} = evidence.acceptance;
+  const execution = await options.store.put("execution", {schemaVersion: 1, version: options.version, caseId: c.id, runnerId,
+    commit, pairedCommit, materialDigest, run, evidenceReferences: [
       {path: row.reference, digest: sha256(evidenceSource)}, {path: artifact, digest: sha256(artifactSource)}]});
+  if (commit !== undefined) for (const {runnerId: bound, checkIds} of c.bindings) if (bound === runnerId)
+    for (const checkId of checkIds) if (aggregateAcceptanceRun(run, [checkId]).status === "FAIL")
+      await options.store.recordFailedRun(options.version.taskId, {runnerId, checkId, materialDigest, commit}, execution);
+  return execution;
 }
 
 type FindingInput = Parameters<typeof qaOriginalsToReplay>[0];
@@ -294,15 +306,13 @@ async function replayOriginals(options: ReplayOptions, input: FindingInput, conf
     else if (original.case.bindings.every(b => configured.has(b.runnerId)) && await originalDigests(options, original) !== null) originals.push(original);
   }
   for (const attempt of unique(originals.map(o => o.attempt))) {
-    const group = originals.filter(o => o.attempt === attempt), refs = new Map<string, QaReference[]>();
-    const rows = await runCases(options, group.map(o => o.case), group[0]!.materials).catch(error => {
+    const group = originals.filter(o => o.attempt === attempt);
+    const refs = await runCases(options, group.map(o => o.case), group[0]!.materials).catch(error => {
       // The delivery now has its own file at an original path: the original cannot run here and its findings stay open.
       if (error instanceof AgentOpsError && error.code === "QA_MATERIAL_REJECTED") return null;
       throw error;
     });
-    if (rows === null) continue;
-    for (const row of rows)
-      refs.set(row.criterionId, [...refs.get(row.criterionId) ?? [], await savedExecution(options, row.criterionId, row.runnerId, row)]);
+    if (refs === null) continue;
     for (const o of group) {
       const executions = refs.get(o.case.id) ?? [];
       replays.push({pin: o.pin, status: await originalStatus(options, o, executions), executions});
@@ -344,10 +354,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const reused = mechanical.filter(c => qaCaseVerdict(c, prior.filter(p => p.execution.caseId === c.id).map(p => p.execution), materialDigests).status !== "UNKNOWN").map(c => c.id);
   const runnable = mechanical.filter(c => !reused.includes(c.id) && c.bindings.every(b => configured.has(b.runnerId)));
   const refs = new Map<string, QaReference[]>(reused.map(id => [id, prior.filter(p => p.execution.caseId === id).map(p => p.ref)]));
-  if (runnable.length > 0) {
-    const rows = await runCases(options, runnable, stored);
-    for (const row of rows) refs.set(row.criterionId, [...refs.get(row.criterionId) ?? [], await savedExecution(options, row.criterionId, row.runnerId, row)]);
-  }
+  if (runnable.length > 0) for (const [caseId, saved] of await runCases(options, runnable, stored)) refs.set(caseId, saved);
   const executions = new Map<string, QaExecution[]>();
   for (const [caseId, list] of refs) executions.set(caseId, await Promise.all(list.map(ref => store.get({...ref, kind: "execution"}))));
   const notesFor = (caseId: string) => author.observations.filter(o => o.caseId === caseId).flatMap(o => o.notes.map(n => bounded(`QA author note (data): ${n}`)));
@@ -375,7 +382,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const pairedCases = new Set(results.filter(r => r.pendingAdjudications).map(r => r.caseId));
   const input = {store, control, version, cases: plan.cases, executions, passed: new Set(results.filter(r => r.status === "PASS").map(r => r.caseId))};
   const replays = await replayOriginals(options, input, configured);
-  const {findings, pairedOnly, pins: originalPins} = await replayFindings({...input,
+  const {findings, pairedOnly, correction, pins: originalPins} = await replayFindings({...input,
     replayed: new Set(replays.filter(r => r.status === "PASS").map(r => r.pin))}, fresh, pairedCases);
   const attempt = await store.put("attempt", {schemaVersion: 1, id: `attempt-${author.generation}`, version, generation: author.generation,
     plan: control.plan, session: author.session, startedAt: author.startedAt, finishedAt: now(), materials: [...author.materials],
@@ -390,8 +397,11 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const found = await decisions(store, control.decisions);
   const planRef = control.plan;
   const open = requiredQuestions(plan, report).filter(q => !answered(found, planRef, version, q.id)).map(q => q.id);
+  // Only the carried origin is left and its corrected test passes: the comparison is the next step, not a repeated failure.
+  // Adjudication limits what it spends: a failed session stops continuation and a rejected test keeps its rejection.
+  const comparable = correction !== undefined && findings.length === 1 && fresh.length + unmet.length + environment.length + open.length === 0;
   // Semantic progress compares failing cases, checks, requirements and environment, never wording or commit churn.
-  const semantic = blocking.length + unmet.length + environment.length === 0 ? null : sha256(canonicalJson({
+  const semantic = comparable || blocking.length + unmet.length + environment.length === 0 ? null : sha256(canonicalJson({
     findings: blocking.map(f => ({caseId: f.caseId, criterionIds: [...f.criterionIds].sort(), checks: verdicts.get(f.caseId)?.failedChecks ?? []}))
       .sort((a, b) => a.caseId < b.caseId ? -1 : 1), unmet: [...unmet].sort(), environment: [...environment].sort()}));
   const progress = semantic === null ? null : {semanticHash: semantic,
@@ -411,7 +421,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
     ...(noProgress ? [`no-progress: the same semantic failure repeated for ${progress!.consecutive} consecutive rounds`] : []),
     ...blocking.map(f => `finding:${f.id}`), ...unmet.map(id => `unexecuted:${id}`), ...environment.map(name => `environment:${name}`), ...open.map(id => `question:${id}`)];
   const pins = findings.flatMap((f, i) => f.blocking && f.reproducible && repairable(f) ? [originalPins.get(f.id) ?? `qa:${reportRef.digest}:${i}`] : []);
-  return {revision: saved.revision, state, attempt, report: reportRef, reused, blockers, pins, followupWarnings: followup.warnings};
+  return {...(comparable ? {correction} : {}), revision: saved.revision, state, attempt, report: reportRef, reused, blockers, pins, followupWarnings: followup.warnings};
 }
 
 /** A sealed attestation is reused only while every version input is unchanged. */
@@ -427,6 +437,12 @@ export async function currentQaAttestation(store: FileQaStore, version: QaVersio
   const attempt = report === null ? null : await store.get({...report.attempt, kind: "attempt"}).catch(missing);
   if (!report || !attempt) return attestation.executions.length ? null : control.attestation;
   if (await changedQaMaterial(store, attempt, null, version.candidateCommit) !== null) return null;
+  if (report.correction && (!qaVersionMatches(report.version, version) || !await validCorrection(store, report).catch(missing))) return null;
+  // The seal also rests on the corrections that closed findings of an earlier contract.
+  const corrections = await sealedCorrections(store, control).catch(missing);
+  if (!corrections) return null;
+  for (const earlier of corrections)
+    if (earlier.reference.digest !== attestation.report.digest && !await validCorrection(store, earlier.report).catch(missing)) return null;
   // Older seals could include optional invariant failures without recording the need for adjudication.
   const failed = report.results.filter(r => r.status === "FAIL");
   if (failed.length) {
@@ -537,7 +553,14 @@ export async function sealQaAttestation(options: QaSealOptions): Promise<{readon
       const row = report.replays!.find(r => r.pin === original.pin);
       if (row && await originalStatus(options, original, row.executions) === "PASS") replayed.add(original.pin);
     }
-    for (const f of (await replayFindings({...input, replayed})).findings) blockers.push({code: "QA_BLOCKING_FINDING", detail: f.id});
+    const unresolved = await replayFindings({...input, replayed});
+    if (report.correction) {
+      const {origin, diagnosis, assessment} = report.correction;
+      if (!unresolved.correction || canonicalJson({origin: unresolved.correction.origin, diagnosis: unresolved.correction.diagnosis}) !== canonicalJson({origin, diagnosis}) ||
+          (report.correction.reusedFrom && report.correction.reusedFrom.digest !== unresolved.correction.reusedFrom?.digest) ||
+          !control.adjudication || canonicalJson(control.adjudication) !== canonicalJson(assessment) || !await validCorrection(store, report))
+        return fail("QA_BLOCKING_FINDING", "Correction evidence is missing, stale or unrelated to the original failure.");
+    } else for (const f of unresolved.findings) blockers.push({code: "QA_BLOCKING_FINDING", detail: f.id});
   }
   if (!plan.cases.some(c => c.required)) blockers.push({code: "QA_REQUIRED_CASE_UNMET", detail: "the plan has no required case"});
   // Reasoned inspection cannot stand in for a criterion the task itself made mechanically testable.

@@ -170,16 +170,17 @@ export async function registerQaProcess(store: FileQaStore, held: QaControl, pid
     return {...current, revision: current.revision + 1, owner: {...current.owner!, processId: pid, processIdentity: identity}, updatedAt: now};
   }).catch(stale);
 }
+type ReleasePatch = Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native" | "adjudication">>;
 /** Releases only the exact generation and owner that claimed it; anything else is a stale result. */
 export async function releaseQaControl(store: FileQaStore, held: QaControl,
-  patch: Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native" | "adjudication">>, now: string,
+  patch: ReleasePatch | (() => Promise<ReleasePatch>), now: string,
   planner?: {key: string; outcome: "success" | {resetAt: string | null}}): Promise<QaControl> {
   let cacheError: unknown;
   const released = await store.updateControl(held.taskId, held.revision, async current => {
     if (!owns(current, held)) throw new AgentOpsError("QA_STALE_WRITER", "QA control moved to another owner, generation or stop; this session's result is rejected.");
     // Never strand a live controller if the private cache cannot be written.
     if (planner) await store.recordPlannerOutcome(held.taskId, planner.key, now, planner.outcome).catch(error => {cacheError = error;});
-    return {...current, ...patch, revision: current.revision + 1, owner: null, updatedAt: now};
+    return {...current, ...(typeof patch === "function" ? await patch() : patch), revision: current.revision + 1, owner: null, updatedAt: now};
   }).catch(stale);
   if (cacheError) throw cacheError;
   return released;

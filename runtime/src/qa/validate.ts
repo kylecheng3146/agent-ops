@@ -157,13 +157,19 @@ function artifact(kind: QaArtifactKind, v: unknown): boolean {
         (v.finishedAt === null || (date(v.finishedAt) && Date.parse(v.finishedAt) >= Date.parse(v.startedAt))) && list(v.materials, material) &&
         new Set(v.materials.map(m => (m as RecordValue).path)).size === v.materials.length && hash(v.materialDigest) && references(v.executions, "execution") && usage(v.usage);
     case "execution":
-      return exact(v, [...base, "caseId", "runnerId", "materialDigest", "run", "evidenceReferences"]) && qaId(v.caseId) && qaId(v.runnerId) &&
+      return exact(v, [...base, "caseId", "runnerId", "materialDigest", "run", "evidenceReferences"], ["commit", "pairedCommit"]) &&
+        ((!Object.hasOwn(v, "commit") && !Object.hasOwn(v, "pairedCommit")) || (commitIdentity(v.commit) && commitIdentity(v.pairedCommit))) &&
+        qaId(v.caseId) && qaId(v.runnerId) &&
         hash(v.materialDigest) && executionRun(v.run) && list(v.evidenceReferences, fileReference, 1);
     case "report":
-      return exact(v, [...base, "id", "attempt", "createdAt", "results", "findings", "questions"], ["replays"]) &&
+      return exact(v, [...base, "id", "attempt", "createdAt", "results", "findings", "questions"], ["correction", "replays"]) &&
         (v.replays === undefined || list(v.replays, r => shape(r, ["pin", "status", "executions"]) && typeof r.pin === "string" && /^qa:[a-f0-9]{64}:\d{1,4}$/u.test(r.pin) &&
           ["PASS", "FAIL", "UNKNOWN"].includes(r.status as string) && list(r.executions, e => validQaReference(e, "execution")))) &&
-        qaId(v.id) && validQaReference(v.attempt, "attempt") && date(v.createdAt) &&
+        (v.correction === undefined || (shape(v.correction, ["equivalent", "origin", "index", "baseline", "failedCommit", "diagnosis", "replay", "assessment"], ["reusedFrom"]) &&
+          (v.correction.reusedFrom === undefined || validQaReference(v.correction.reusedFrom, "report")) &&
+          v.correction.equivalent === true && validQaReference(v.correction.origin, "report") && v.correction.index === 0 && commitIdentity(v.correction.baseline) &&
+          commitIdentity(v.correction.failedCommit) && adjudication(v.correction.diagnosis) && adjudication(v.correction.assessment) &&
+          list(v.correction.replay, r => validQaReference(r, "execution"), 2, 2))) && qaId(v.id) && validQaReference(v.attempt, "attempt") && date(v.createdAt) &&
         list(v.results, reportResult, 1) && new Set(v.results.map(r => (r as RecordValue).caseId)).size === v.results.length && uniqueIds(v.findings, finding) && uniqueIds(v.questions, question);
     case "decision":
       return exact(v, [...base, "plan", "questionId", "answer", "answeredBy", "answeredAt"]) && validQaReference(v.plan, "plan") &&
@@ -195,18 +201,21 @@ export function validJudgments(v: unknown): v is QaAdjudication["judgments"] {
     qaId(j.caseId) && qaId(j.runnerId) && text(j.checkId) && oneOf(j.disposition, QA_DISPOSITIONS) &&
     text(j.reason, 1024) && text(j.location, 512) && !/[\x00-\x1f\x7f]/u.test(j.reason + j.location), 1);
 }
+const executionPairs = (v: unknown) => list(v, p => shape(p, ["caseId", "runnerId", "checkId", "baseline", "candidate"]) &&
+  qaId(p.caseId) && qaId(p.runnerId) && text(p.checkId) && hash(p.baseline) && hash(p.candidate) && p.baseline !== p.candidate, 1);
 function adjudication(v: unknown): boolean {
-  if (!shape(v, ["basis", "pairs", "session", "usage", "judgments"]) || !hash(v.basis) || !session(v.session) ||
+  if (!shape(v, ["basis", "pairs", "session", "usage", "judgments"], ["equivalent"]) || (v.equivalent !== undefined && typeof v.equivalent !== "boolean") || !hash(v.basis) || !session(v.session) ||
       (v.session as RecordValue).writable !== false || !usage(v.usage) || !validJudgments(v.judgments) ||
-      !list(v.pairs, p => shape(p, ["caseId", "runnerId", "checkId", "baseline", "candidate"]) &&
-        hash(p.baseline) && hash(p.candidate) && p.baseline !== p.candidate, 1)) return false;
+      !executionPairs(v.pairs)) return false;
   const pairs = v.pairs as QaAdjudication["pairs"];
   return pairs.length === v.judgments.length && v.judgments.every((j, i) =>
     j.caseId === pairs[i]!.caseId && j.runnerId === pairs[i]!.runnerId && j.checkId === pairs[i]!.checkId);
 }
 export function parseQaControl(v: unknown): QaControl {
   if (!shape(v, ["schemaVersion", "taskId", "revision", "generation", "state", "continuation", "owner", "plan", "attempt", "report", "attestation", "progress", "updatedAt"],
-      ["decisions", "native", "adjudication"]) || (v.adjudication !== undefined && !adjudication(v.adjudication)) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
+      ["decisions", "native", "adjudication", "failedReplay"]) ||
+      (v.failedReplay !== undefined && !(shape(v.failedReplay, ["pairs", "materialDigest", "executions"]) && executionPairs(v.failedReplay.pairs) &&
+        hash(v.failedReplay.materialDigest) && list(v.failedReplay.executions, r => validQaReference(r, "execution"), 2, 2))) || (v.adjudication !== undefined && !adjudication(v.adjudication)) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
       (v.native !== undefined && !(shape(v.native, ["session", "nativeSessionId", "checkout", "reason", "resetAt", "observedAt"]) && session(v.native.session) &&
         (v.native.session as RecordValue).writable === true && text(v.native.nativeSessionId, 256) && text(v.native.checkout) &&
         oneOf(v.native.reason, ["provider-limit", "denied"]) && (v.native.resetAt === null || date(v.native.resetAt)) && date(v.native.observedAt))) ||

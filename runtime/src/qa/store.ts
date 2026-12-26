@@ -1,12 +1,12 @@
 import { lstat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { canonicalJson } from "../config/hash.js";
 import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { readPrivateFile, withPrivateFileLock, writePrivateFile } from "../security/permissions.js";
 import { redactSecrets } from "../security/redact.js";
 import { parseQaArtifact, parseQaControl, qaId, validQaReference } from "./validate.js";
-import type { QaArtifactKind, QaArtifacts, QaControl, QaReference } from "./types.js";
+import type { QaArtifactKind, QaArtifacts, QaCase, QaControl, QaFileReference, QaReference } from "./types.js";
 
 const MAX_BYTES = 16 * 1024 * 1024;
 function invalid(message: string): never {throw new AgentOpsError("QA_STATE_INVALID", message);}
@@ -42,10 +42,32 @@ export function nextPlannerCooldown(previous: PlannerCooldown | null, now: strin
   return {streak, retryAt: reset > observed ? reset : observed + RETRY_MINUTES[streak - 1]! * 60_000};
 }
 
+/** One check of exact test bytes on one commit, whatever case or binding it ran for. */
+export interface QaFailedRun {
+  readonly runnerId: string;
+  readonly checkId: string;
+  readonly materialDigest: string;
+  readonly commit: string;
+}
+
+/** Exact test bytes an independent comparison did not accept as a correction for this case. */
+export interface QaRejectedTest {
+  readonly case: QaCase;
+  readonly materialDigest: string;
+}
+
 /** Common-directory state is shared by linked worktrees and never enters source fingerprints. */
 export class FileQaStore {
   readonly directory: string;
-  constructor(readonly commonDir: string) {this.directory = join(commonDir, "agent-ops", "qa");}
+  constructor(readonly commonDir: string, readonly checkout = dirname(commonDir)) {this.directory = join(commonDir, "agent-ops", "qa");}
+
+  /** Artifacts are shared across linked worktrees. Raw execution files belong to the delivery checkout. */
+  async readExecutionFile(file: QaFileReference, root = this.checkout): Promise<string | null> {
+    if (!/^\.agent-ops\/tasks\/(?:acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(file.path))
+      throw new AgentOpsError("QA_EXECUTION_INVALID", "QA proof may include only trusted replay evidence paths.");
+    const content = await readPrivateFile(join(root, ...file.path.split("/")), root);
+    return content !== null && sha256(content) === file.digest ? content : null;
+  }
 
   artifactPath(ref: QaReference): string {
     if (!validQaReference(ref)) invalid("Invalid QA artifact identity.");
@@ -70,6 +92,27 @@ export class FileQaStore {
     const previous = await this.plannerCooldown(taskId, key);
     if (outcome === "success" && !previous?.streak) return;
     await writePrivateFile(this.#cooldownPath(taskId, key), encode(nextPlannerCooldown(previous, now, outcome)), this.commonDir);
+  }
+  #standingPath(kind: "failed-runs" | "rejected-tests", taskId: string, key: readonly unknown[]): string {
+    if (!qaId(taskId)) invalid("Invalid QA task identity.");
+    return join(this.directory, kind, taskId, `${sha256(canonicalJson(key))}.json`);
+  }
+  #failedRunPath(taskId: string, run: QaFailedRun): string {
+    return this.#standingPath("failed-runs", taskId, [run.runnerId, run.checkId, run.materialDigest, run.commit]);
+  }
+  /** A trusted FAIL stands even when a stop or another writer rejects the round that saw it, so it does not wait for the control. */
+  async recordFailedRun(taskId: string, run: QaFailedRun, execution: QaReference): Promise<void> {
+    await writePrivateFile(this.#failedRunPath(taskId, run), encode({execution}), this.commonDir);
+  }
+  async hasFailedRun(taskId: string, run: QaFailedRun): Promise<boolean> {
+    return await this.#read(this.#failedRunPath(taskId, run)) !== null;
+  }
+  /** A rejection stands the same way, also against an approval from before or after it. */
+  async recordRejectedTest(taskId: string, test: QaRejectedTest, report: QaReference): Promise<void> {
+    await writePrivateFile(this.#standingPath("rejected-tests", taskId, [test.case, test.materialDigest]), encode({report}), this.commonDir);
+  }
+  async hasRejectedTest(taskId: string, test: QaRejectedTest): Promise<boolean> {
+    return await this.#read(this.#standingPath("rejected-tests", taskId, [test.case, test.materialDigest])) !== null;
   }
   controlHistoryPath(taskId: string, revision: number): string {
     if (!qaId(taskId) || !Number.isSafeInteger(revision) || revision < 1) invalid("Invalid QA control history identity.");
@@ -137,6 +180,16 @@ export class FileQaStore {
     const control = parseQaControl(value);
     if (control.taskId !== taskId || control.revision !== revision) invalid("QA control history identity changed.");
     return control;
+  }
+  /** This control and every one before it, newest first. A lost record never reads as the start of history. */
+  async *controls(control: QaControl): AsyncGenerator<QaControl> {
+    for (let saved = control;;) {
+      yield saved;
+      if (saved.revision === 1) return;
+      const earlier = await this.readControlHistory(control.taskId, saved.revision - 1);
+      if (earlier === null) throw new AgentOpsError("QA_ARTIFACT_MISSING", "QA control history is incomplete.");
+      saved = earlier;
+    }
   }
   /** CAS plus the repository's private lock preserves a competing generation's state. */
   async updateControl(taskId: string, expectedRevision: number,

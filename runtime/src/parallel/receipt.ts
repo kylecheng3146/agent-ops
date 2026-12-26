@@ -161,7 +161,7 @@ export async function prepareFinishReceipt(options: {
   }
   const qa: Record<string, QaReceiptProof> = {};
   for (const task of tasks.filter(item => item.task.qa !== undefined)) {
-    const store = new FileQaStore(options.commonDir);
+    const store = new FileQaStore(options.commonDir, record.path);
     const version = qaDeliveryVersion({tasks: qaDeliveryTree(tasks, task.task.id).map(item => item.task), config, candidateCommit: candidateHead, sourceFingerprint});
     const attestation = await currentQaAttestation(store, version);
     if (attestation === null)

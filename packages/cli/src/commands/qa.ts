@@ -64,7 +64,7 @@ export async function runQaCommand(options: QaCommandOptions): Promise<CliEnvelo
     const record = records.find(r => r.task.id === taskId);
     if (record === undefined) throw new AgentOpsError("TASK_NOT_FOUND", `Task not found: ${taskId}`);
     const commonDir = await qaCommonDirectory(root);
-    const store = new FileQaStore(commonDir);
+    const store = new FileQaStore(commonDir, root);
     // Model-free: the complete delivery version (HEAD, source fingerprint, config, contracts), as the delivery gate checks it.
     const current = {root, loadConfig: options.loadConfig, ...(args.base === undefined ? {} : {base: args.base})};
     const status = await qaStatus(store, records, taskId, current);
