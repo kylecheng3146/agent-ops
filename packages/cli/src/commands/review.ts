@@ -1136,7 +1136,8 @@ export async function runReviewCommand(
           if (execution !== null) contractArtifacts.push({path: executionPath, digest: sha256(execution), content: execution});
         }
       }
-      const qaProofs: Array<{taskId: string; path: string; digest: string}> = [];
+      const qaProofs: Array<{taskId: string; path: string; digest: string;
+        materials: Array<{path: string; role: string; digest: string; file: string}>}> = [];
       const enrolled = context.records.filter(r => r.task.qa !== undefined);
       const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
       for (const record of enrolled) {
