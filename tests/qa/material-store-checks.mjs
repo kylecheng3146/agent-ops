@@ -150,7 +150,10 @@ export const materialStoreChecks = {
     assert.equal(existsSync(join(f.root, path)), false);
     assert.equal(f.git(['ls-files', '--', 'tests']), '', 'No QA material is tracked');
     // Present untracked in the delivery checkout only while executing (baseline and candidate phases).
-    assert.ok(f.during.length >= 2 && f.during.every(s => s === `?? ${path}`), `Placed untracked while executing: ${JSON.stringify(f.during)}`);
+    // The author's self-test runs first in its own clone and leaves the delivery checkout clean.
+    const [selfTested, ...placed] = f.during;
+    assert.equal(selfTested, '', 'The self-test places nothing in the delivery checkout');
+    assert.ok(placed.length >= 2 && placed.every(s => s === `?? ${path}`), `Placed untracked while executing: ${JSON.stringify(f.during)}`);
     // The bytes live in the private store under the Git common directory, addressed by digest.
     const attempt = await f.store.get({...(await f.store.get({...passed.report, kind: 'report'})).attempt, kind: 'attempt'});
     assert.deepEqual(attempt.materials.map(m => m.path), [path]);

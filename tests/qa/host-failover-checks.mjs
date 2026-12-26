@@ -75,11 +75,11 @@ async function fixture({planners, authors: authorScript, available, implementati
     const store = new FileQaStore(join(root, '.git'));
     const fingerprint = async () => await calculateSourceFingerprint(root, await resolveReviewScope({root, runner: gitRunner, base: baseline}), gitRunner);
     // Test-only read-only planner transport: the invoked host is the command; each host answers per the script.
-    const planner = {hosts: [], start(request) {
+    const planner = {hosts: [], answer: plan, start(request) {
       const host = request.command;
       this.hosts.push(host);
       const mode = planners[host] ?? 'ok';
-      const out = mode === 'ok' ? JSON.stringify({structured_output: plan, usage: {input_tokens: 5, output_tokens: 3}})
+      const out = mode === 'ok' ? JSON.stringify({structured_output: this.answer, usage: {input_tokens: 5, output_tokens: 3}})
         : mode === 'prose-limit' ? '' : JSON.stringify({type: 'result', is_error: true,
           error: {type: 'rate_limit_error', ...(mode === 'limit' ? {resetsAt: resetAt} : {})}});
       const err = mode === 'prose-limit' ? 'API Error: 429 Too Many Requests: rate limit exceeded\n' : '';
@@ -122,7 +122,7 @@ async function fixture({planners, authors: authorScript, available, implementati
     assert.ok(task.qa?.required, 'The delivery root is QA-enrolled');
     await writeFile(join(root, 'feature.mjs'), feature(2));
     git(['commit', '-qam', 'implementation']);
-    await check({root, outside, store, planner, authors, orchestrate});
+    await check({root, outside, git, gitRunner, tasks, fingerprint, store, planner, authors, orchestrate});
   } finally {
     await rm(root, {recursive: true, force: true});
     await rm(outside, {recursive: true, force: true});
@@ -218,4 +218,5 @@ export const hostFailoverChecks = {
 };
 
 /** The same QA delivery fixture, for checks that script their own writable author host. */
-export {fixture as qaDeliveryFixture, taskId as qaDeliveryTaskId, material as qaDeliveryMaterial, CASE_TEST as qaDeliveryCaseTest};
+export {fixture as qaDeliveryFixture, taskId as qaDeliveryTaskId, material as qaDeliveryMaterial, CASE_TEST as qaDeliveryCaseTest,
+  config as qaDeliveryConfig, plan as qaDeliveryPlan};

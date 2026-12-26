@@ -118,7 +118,29 @@ export interface QaAuthorResponse {
   readonly observations: readonly { readonly caseId: string; readonly notes: readonly string[] }[];
   readonly questions: readonly QaQuestion[];
 }
+/** One material problem the controller's self-test found; identity excludes the detail text. */
+export interface QaSelfTestProblem {
+  readonly caseId: string | null;
+  readonly runnerId: string | null;
+  readonly checkId: string | null;
+  readonly failureClass: string;
+  readonly detail: string;
+}
+export interface QaSelfTestRound {
+  readonly at: string;
+  readonly durationMs: number;
+  readonly outcome: "submitted" | "correction" | "stopped";
+  readonly problems: readonly QaSelfTestProblem[];
+  readonly results: readonly {readonly caseId: string; readonly runnerId: string; readonly checkId: string; readonly status: "PASS" | "FAIL" | "UNKNOWN"}[];
+}
+/** The author's own candidate checks, kept for diagnosis and cost. Sealing never reads them. */
+export interface QaSelfTest {
+  readonly sessionId: string;
+  readonly setupMs: number;
+  readonly rounds: readonly QaSelfTestRound[];
+}
 export interface QaAttempt {
+  readonly selfTest?: QaSelfTest;
   readonly schemaVersion: 1;
   readonly id: string;
   readonly version: QaVersion;
@@ -268,6 +290,8 @@ export interface QaFailedReplay {
   readonly executions: readonly QaReference[];
 }
 export interface QaControl {
+  /** Self-test rounds of the current author session; a resumed session keeps its count. */
+  readonly selfTest?: QaSelfTest;
   readonly adjudication?: QaAdjudication;
   /** A corrected test that failed on the baseline or the original failing commit. Running it again cannot clear it. */
   readonly failedReplay?: QaFailedReplay;

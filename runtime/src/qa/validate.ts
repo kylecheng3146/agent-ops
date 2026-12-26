@@ -59,6 +59,16 @@ function session(v: unknown): boolean {
     typeof v.writable === "boolean" && !(v.host === "agy" && v.writable) &&
     (v.fallbackReason === null || text(v.fallbackReason)) && (v.host !== v.implementationHost || text(v.fallbackReason));
 }
+function selfTest(v: unknown): boolean {
+  const nullable = (value: unknown) => value === null || text(value);
+  return shape(v, ["sessionId", "setupMs", "rounds"]) && text(v.sessionId, 256) && integer(v.setupMs, 0) && list(v.rounds, r =>
+    shape(r, ["at", "durationMs", "outcome", "problems", "results"]) && date(r.at) && integer(r.durationMs, 0) &&
+    oneOf(r.outcome, ["submitted", "correction", "stopped"]) &&
+    list(r.problems, p => shape(p, ["caseId", "runnerId", "checkId", "failureClass", "detail"]) && nullable(p.caseId) && nullable(p.runnerId) &&
+      nullable(p.checkId) && text(p.failureClass, 128) && text(p.detail)) &&
+    list(r.results, p => shape(p, ["caseId", "runnerId", "checkId", "status"]) && text(p.caseId) && text(p.runnerId) && text(p.checkId) &&
+      oneOf(p.status, ["PASS", "FAIL", "UNKNOWN"]), 0, 4096));
+}
 function question(v: unknown): boolean {
   return shape(v, ["id", "prompt", "required", "criterionIds"]) && qaId(v.id) && text(v.prompt) &&
     typeof v.required === "boolean" && strings(v.criterionIds, text, 1);
@@ -142,7 +152,7 @@ function artifact(kind: QaArtifactKind, v: unknown): boolean {
         list(v.environment, e => shape(e, ["name", "required", "status", "evidence"]) && text(e.name) && typeof e.required === "boolean" &&
           oneOf(e.status, ["available", "missing", "unknown"]) && strings(e.evidence, text, 1)) && uniqueIds(v.questions, question);
     case "attempt":
-      return exact(v, [...base, "id", "generation", "plan", "session", "startedAt", "finishedAt", "materials", "materialDigest", "executions", "usage"], ["lineage"]) &&
+      return exact(v, [...base, "id", "generation", "plan", "session", "startedAt", "finishedAt", "materials", "materialDigest", "executions", "usage"], ["lineage", "selfTest"]) && (v.selfTest === undefined || selfTest(v.selfTest)) &&
         // Lineage names the final candidate: imported material always moves it past the authored commit.
         (v.lineage === undefined || (shape(v.lineage, ["authoredCommit", "importedCommit"], ["materialsFrom", "stored"]) && commitIdentity(v.lineage.authoredCommit) &&
           v.lineage.importedCommit === version.candidateCommit && Array.isArray(v.materials) && (v.lineage.stored !== undefined
@@ -213,7 +223,7 @@ function adjudication(v: unknown): boolean {
 }
 export function parseQaControl(v: unknown): QaControl {
   if (!shape(v, ["schemaVersion", "taskId", "revision", "generation", "state", "continuation", "owner", "plan", "attempt", "report", "attestation", "progress", "updatedAt"],
-      ["decisions", "native", "adjudication", "failedReplay"]) ||
+      ["decisions", "native", "adjudication", "failedReplay", "selfTest"]) || (v.selfTest !== undefined && !selfTest(v.selfTest)) ||
       (v.failedReplay !== undefined && !(shape(v.failedReplay, ["pairs", "materialDigest", "executions"]) && executionPairs(v.failedReplay.pairs) &&
         hash(v.failedReplay.materialDigest) && list(v.failedReplay.executions, r => validQaReference(r, "execution"), 2, 2))) || (v.adjudication !== undefined && !adjudication(v.adjudication)) || (v.decisions !== undefined && !references(v.decisions, "decision")) ||
       (v.native !== undefined && !(shape(v.native, ["session", "nativeSessionId", "checkout", "reason", "resetAt", "observedAt"]) && session(v.native.session) &&

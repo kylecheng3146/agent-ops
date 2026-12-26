@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ChildProcessWithoutNullStreams, SpawnOptions } from "node:child_process";
 import type { ReviewTargetId } from "../contracts.js";
@@ -11,10 +11,11 @@ import { nativeProviderLimit } from "../run/provider-wait.js";
 import type { NativeHostKind } from "../run/types.js";
 import { extractUsage } from "../review/usage.js";
 import { inspectQaMaterials, type QaInspectedMaterials } from "./materials.js";
-import { claimQaControl, cloneQaCheckout, qaOwnerStatus, qaSession, qaSessionOutcome, registerQaProcess, releaseQaControl, reportQaSession,
+import { prepareQaCheckout, qaCorrectionMessage, runQaSelfTest, settleQaSelfTest, type QaSelfTestTools } from "./self-test.js";
+import { claimQaControl, cloneQaCheckout, qaOwnerStatus, qaSession, qaSessionOutcome, recordQaSelfTest, registerQaProcess, releaseQaControl, reportQaSession,
   selectQaHost, QaProviderLimitError, type QaHostChoice, type QaLimitedHost, type QaProcessProbe, type QaSessionReport, type QaSessionSink } from "./session.js";
 import type { FileQaStore } from "./store.js";
-import type { QaAuthorResponse, QaControl, QaNativeSession, QaReference, QaSession, QaUsage, QaVersion } from "./types.js";
+import type { QaAuthorResponse, QaControl, QaNativeSession, QaReference, QaSelfTest, QaSelfTestProblem, QaSession, QaUsage, QaVersion } from "./types.js";
 import { parseQaAuthorResponse } from "./validate.js";
 
 /** Relative to the QA checkout; `.agent-ops` can never be material, so the answer is never imported. */
@@ -45,6 +46,8 @@ export function qaAuthorObjective(input: {readonly taskId: string; readonly gene
     "Plan bindings may reference existing candidate files as well as missing files. Inspect the checkout before authoring; the response materials lists only NEW untracked files authored in this session, never existing bound files.",
     "If existing files already cover the plan, return materials:[] and record your independent inspection in observations. The controller still executes every planned binding on the baseline and final candidate; an empty contribution does not pass QA.",
     "Never edit, delete or rename an existing file, never commit, never install dependencies or change configuration, policy, trust or settings, and never weaken an assertion.",
+    "The controller already installed and built this checkout. When you answer, it runs each planned check here once on the candidate: a pass or a real assertion failure is accepted, " +
+      "while syntax, import, collection, missing-check and undeclared-file problems come back to you to fix in your own new files.",
     "If QA needs an existing file changed, list it in requestedEdits with the reason; the developer decides. Do not try to make anything pass.",
     `When done, write ${QA_RESPONSE_PATH} as JSON: {"schemaVersion":1,"generation":${input.generation},"plan":"${input.plan.digest}",` +
       `"candidateCommit":"${input.candidateCommit}","materials":[{"path","role":"test|fixture|helper","caseIds":[...]}],` +
@@ -75,8 +78,11 @@ export interface QaAuthorOptions {
   readonly trigger?: readonly string[];
   /** Test-only override of QA_AUTHOR_IDLE_MS. */
   readonly idleMs?: number;
+  /** Controller-run setup and candidate self-test in the author's clone. Diagnosis only: formal replay still decides. */
+  readonly selfTest?: QaSelfTestTools;
 }
 export interface QaAuthorResult {
+  readonly selfTest?: QaSelfTest;
   readonly control: QaControl;
   readonly session: QaSession;
   readonly response: QaAuthorResponse;
@@ -134,7 +140,8 @@ export function classifyQaHostEvent(event: NativeGoalEvent, resumedAt: string | 
 }
 
 interface QaDrive {
-  readonly options: Pick<QaAuthorOptions, "store" | "version" | "plan" | "signal" | "probe" | "onSession" | "idleMs">;
+  readonly options: Pick<QaAuthorOptions, "store" | "version" | "plan" | "signal" | "probe" | "onSession" | "idleMs" | "selfTest">;
+  readonly setupMs: number;
   readonly trigger: readonly string[];
   readonly kind: NativeHostKind;
   readonly host: NativeGoalHost;
@@ -178,6 +185,27 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
     if (startedAt !== null) await reportQaSession(options.onSession, {taskId, role: "author", host: session.host,
       durationMs: Math.max(0, Date.now() - startedAt), usage, outcome, trigger: d.trigger});
   };
+  let tested: string | undefined;
+  /** Saves one self-test round. Null submits the answer; otherwise the problems this session must correct, or "stopped". */
+  const selfTest = async (): Promise<readonly QaSelfTestProblem[] | "stopped" | null> => {
+    const tools = options.selfTest;
+    // An unreadable or foreign answer keeps its own rejection after the writer has stopped.
+    const answer = tools === undefined ? null : await readResponse(checkout).then(parseQaAuthorResponse).catch(() => null);
+    if (tools === undefined || answer === null || answer.generation !== held.generation || answer.plan !== options.plan.digest) return null;
+    const {cases} = await options.store.get({...options.plan, kind: "plan"});
+    const round = await runQaSelfTest({checkout, candidateCommit: options.version.candidateCommit, cases, response: answer, tools, at: now(), ...(options.signal === undefined ? {} : {signal: options.signal})});
+    const record = settleQaSelfTest({sessionId: session.sessionId, rounds: held.selfTest?.rounds ?? [],
+      setupMs: held.selfTest?.sessionId === session.sessionId ? held.selfTest.setupMs : (held.selfTest?.setupMs ?? 0) + d.setupMs}, round, cases);
+    held = await recordQaSelfTest(options.store, held, record, now());
+    const outcome = record.rounds.at(-1)!.outcome;
+    if (outcome === "stopped") return "stopped";
+    if (outcome === "submitted") {
+      tested = (await inspectQaMaterials(checkout, options.version.candidateCommit, answer)).materialDigest;
+      return null;
+    }
+    await rm(join(checkout, ...QA_RESPONSE_PATH.split("/")), {force: true});
+    return round.problems;
+  };
   const context = {runId: `qa-${taskId}`, workerId: `qa-${session.sessionId}`, generation: held.generation, contractHash: options.version.taskContractHash};
   try {
     await writeAuthorInput(options, checkout, recovery);
@@ -193,11 +221,12 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
     // A resumed session continues only once it acknowledges this generation's active goal.
     if (!activation.accepted || (d.resumedAt !== null && activation.nativeStatus !== "active"))
       throw new AgentOpsError("QA_AUTHOR_NOT_ACTIVE", "The QA host did not acknowledge its active goal.", recovery);
-    let outcome: "completed" | "failed" | "closed" | "yielded" = "closed";
+    let outcome: "completed" | "failed" | "closed" | "yielded" | "stopped" = "closed";
     let denied: string[] = [];
     const events = host.observe(handle, options.signal === undefined ? {} : {signal: options.signal})[Symbol.asyncIterator]();
     // waiting: a claude turn ended without the response file; reminded: the one reminder was sent.
-    let waiting = false, reminded = false, pending: Promise<IteratorResult<NativeGoalEvent>> | null = null;
+    // corrected: the answer was sent back, so a repeated completion without a new one is not an answer.
+    let waiting = false, reminded = false, corrected = false, pending: Promise<IteratorResult<NativeGoalEvent>> | null = null;
     for (;;) {
       pending ??= events.next();
       const next = waiting ? await nextWithin(pending, options.idleMs ?? QA_AUTHOR_IDLE_MS) : await pending;
@@ -224,7 +253,14 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
       }
       if (signal === "completed") {
         denied = deniedToolNames(event);
-        if (kind !== "claude" || await responseWritten(checkout)) {outcome = "completed"; break;}
+        if ((kind !== "claude" && !corrected) || await responseWritten(checkout)) {
+          const problems = await selfTest();
+          if (problems === null || problems === "stopped") {outcome = problems === null ? "completed" : "stopped"; break;}
+          waiting = reminded = false;
+          corrected = true;
+          await host.update(handle, {...context, objective: await qaCorrectionMessage(checkout, objective, problems)});
+          continue;
+        }
         if (reminded) {outcome = "yielded"; break;}
         waiting = true;
         continue;
@@ -245,6 +281,14 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
         ? new AgentOpsError("QA_NATIVE_DENIED", "The native host or organization denied a QA action; only an explicit user command may resume it.", recovery)
         : new QaProviderLimitError(`The QA provider limit was reached on ${session.host}${resetAt === null ? " with an unknown reset" : ` until ${resetAt}`}; the paused session can resume.`, resetAt, recovery);
     }
+    if (outcome === "stopped") {
+      // Without this fence the next automatic run would open a new session and start counting again.
+      held = await releaseQaControl(options.store, held, {state: "blocked", continuation: false}, now());
+      const last = held.selfTest!.rounds.at(-1)!.problems.map(p => [p.caseId, p.checkId, p.failureClass].filter(Boolean).join("/"));
+      throw new AgentOpsError("QA_AUTHOR_SELF_TEST_STOPPED", `The QA author's material still fails its self-test after ` +
+        `${held.selfTest!.rounds.filter(r => r.outcome === "correction").length} correction(s): ${[...new Set(last)].slice(0, 8).join(", ")}. ` +
+        "The checkout and diagnosis are preserved; only an explicit QA command starts another session.", recovery);
+    }
     if (outcome === "yielded") throw new AgentOpsError("QA_AUTHOR_FAILED",
       "The QA author ended its turn without writing its response file and did not answer one reminder; nothing is imported.", recovery);
     if (outcome !== "completed") throw new AgentOpsError("QA_AUTHOR_FAILED", `The QA author ${outcome} before completing; nothing is imported.`, recovery);
@@ -257,16 +301,20 @@ async function drive(d: QaDrive): Promise<QaAuthorResult> {
     if (response.generation !== held.generation || response.plan !== options.plan.digest)
       throw new AgentOpsError("QA_STALE_WRITER", "The QA response belongs to another generation or plan.", recovery);
     const inspected = await inspectQaMaterials(checkout, options.version.candidateCommit, response);
+    if (tested !== undefined && tested !== inspected.materialDigest)
+      throw new AgentOpsError("QA_MATERIAL_CHANGED", "The QA author changed its material after the self-test; nothing is imported.", recovery);
     const control = await releaseQaControl(options.store, held, {state: "testing"}, now());
     await report("succeeded");
-    return {control, session, response, inspected, usage, checkout};
+    return {control, session, response, inspected, usage, checkout, ...(control.selfTest === undefined ? {} : {selfTest: control.selfTest})};
   } catch (error) {
     await report(qaSessionOutcome(error));
     if (handle !== undefined) await host.stop(handle, context).catch(() => undefined);
     const dead = held.owner === null || held.owner.processId === null ? handle === undefined
       : await qaOwnerStatus(held.owner, options.probe) === "dead";
     // An unconfirmed death keeps the owner saved, so no other generation can take over.
-    if (dead && held.owner !== null) await releaseQaControl(options.store, held, {state: "blocked"}, now()).catch(() => undefined);
+    // A missing runner command stays missing: another session must not start by itself only to find that out again.
+    if (dead && held.owner !== null) await releaseQaControl(options.store, held, {state: "blocked",
+      ...(error instanceof AgentOpsError && error.code === "QA_SETUP_FAILED" ? {continuation: false} : {})}, now()).catch(() => undefined);
     if (error instanceof AgentOpsError && error.recoveryPaths !== undefined) throw error;
     throw new AgentOpsError(error instanceof AgentOpsError ? error.code : "QA_AUTHOR_FAILED",
       error instanceof Error ? error.message : "QA authoring failed.", {cause: error, ...recovery});
@@ -288,7 +336,7 @@ export async function runQaAuthor(options: QaAuthorOptions): Promise<QaAuthorRes
       ...(last === undefined ? {} : {recoveryPaths: [last]})});
     try {
       return await authorOnce(options, choice, checkout,
-        [...(options.trigger ?? ["attempt:missing"]), ...(limited.length === 0 ? [] : ["failover:provider-limit"])]);
+        [...(options.trigger ?? ["attempt:missing"]), ...(limited.length === 0 ? [] : ["failover:provider-limit"])], limited.length > 0);
     } catch (error) {
       if (!(error instanceof QaProviderLimitError)) throw error;
       limited.push({host: choice.host, resetAt: error.resetAt});
@@ -297,24 +345,28 @@ export async function runQaAuthor(options: QaAuthorOptions): Promise<QaAuthorRes
   }
 }
 
-async function authorOnce(options: QaAuthorOptions, choice: QaHostChoice, checkout: string, trigger: readonly string[]): Promise<QaAuthorResult> {
+async function authorOnce(options: QaAuthorOptions, choice: QaHostChoice, checkout: string, trigger: readonly string[], failover: boolean): Promise<QaAuthorResult> {
   const now = options.now ?? (() => new Date().toISOString());
   const taskId = options.version.taskId;
   const kind = choice.host as NativeHostKind;
   const session = qaSession(choice, {sessionId: randomUUID(), implementationSessionId: options.implementationSessionId,
     implementationHost: options.implementationHost, writable: true});
   const held = await claimQaControl(options.store, {taskId, controllerId: options.controllerId, session, state: "testing",
-    explicit: options.explicit, now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
+    explicit: options.explicit, failover, now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
   const host = options.host(kind);
-  try {await cloneQaCheckout(options.root, checkout, options.version.candidateCommit);}
-  catch (error) {
+  let setupMs = 0;
+  try {
+    await cloneQaCheckout(options.root, checkout, options.version.candidateCommit);
+    if (options.selfTest !== undefined)
+      setupMs = await prepareQaCheckout(checkout, (await options.store.get({...options.plan, kind: "plan"})).cases, options.selfTest, options.signal);
+  } catch (error) {
     await releaseQaControl(options.store, held, {state: "blocked"}, now()).catch(() => undefined);
     throw error;
   }
-  return await drive({options, trigger, kind, host, session, held, checkout, now, open: input => host.start(input), resumedAt: null});
+  return await drive({options, setupMs, trigger, kind, host, session, held, checkout, now, open: input => host.start(input), resumedAt: null});
 }
 
-export interface QaResumeOptions extends Pick<QaAuthorOptions, "store" | "version" | "plan" | "controllerId" | "host" | "signal" | "now" | "probe" | "onSession" | "idleMs"> {
+export interface QaResumeOptions extends Pick<QaAuthorOptions, "store" | "version" | "plan" | "controllerId" | "host" | "signal" | "now" | "probe" | "onSession" | "idleMs" | "selfTest"> {
   readonly available?: readonly ReviewTargetId[];
   /** A user command; automatic continuation waits for a known provider reset and never follows a denial. */
   readonly explicit?: boolean;
@@ -335,6 +387,6 @@ export async function resumeQaAuthor(options: QaResumeOptions): Promise<QaAuthor
   const held = await claimQaControl(options.store, {taskId, controllerId: options.controllerId, session: native.session, state: "testing",
     explicit: options.explicit, now: now(), ...(options.probe === undefined ? {} : {probe: options.probe})});
   const kind = native.session.host as NativeHostKind, host = options.host(kind), resumedAt = now();
-  return await drive({options, trigger: [`resume:${native.reason}`], kind, host, session: native.session, held, checkout: native.checkout, now,
+  return await drive({options, setupMs: 0, trigger: [`resume:${native.reason}`], kind, host, session: native.session, held, checkout: native.checkout, now,
     open: input => host.resume(input, native.nativeSessionId), resumedAt});
 }

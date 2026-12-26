@@ -11,7 +11,7 @@ const at = '2026-11-30T00:00:00.000Z';
 const setup = {available: ['claude'], planners: {}, authors: {}, implementationHost: 'codex'};
 
 /** Test-only writable host: `script` reacts to each activation and reminder by pushing events or writing the response. */
-function scriptedHost(store, script, kind = 'claude') {
+export function scriptedHost(store, script, kind = 'claude') {
   const alive = new Set(), reminders = [], objectives = [];
   let pid = 9000, wake = null, closed = false, activations = 0;
   const queue = [];
@@ -21,10 +21,10 @@ function scriptedHost(store, script, kind = 'claude') {
     ...(type === 'limit' ? {nativeStatus: 'usageLimited', payload: {error: {type: 'rate_limit_error', resetsAt: '2026-11-01T00:00:00.000Z'}}}
       : {nativeStatus: 'unknown', payload: type === 'completed' ? {type: 'result', subtype: 'success', is_error: false} : {}})}); wake?.();};
   const probe = {identity: async p => p === process.pid || alive.has(p) ? `identity-${p}` : null, groupAlive: () => false, signalGroup: async p => {alive.delete(p);}};
-  const respond = async handle => {
+  const respond = async (handle, content = qaDeliveryCaseTest) => {
     const control = await store.readControl(qaDeliveryTaskId);
     await mkdir(join(handle.cwd, 'tests/qa-independent'), {recursive: true});
-    await writeFile(join(handle.cwd, qaDeliveryMaterial), qaDeliveryCaseTest);
+    if (content !== null) await writeFile(join(handle.cwd, qaDeliveryMaterial), content);
     await mkdir(join(handle.cwd, '.agent-ops'), {recursive: true});
     await writeFile(join(handle.cwd, '.agent-ops/qa-author-response.json'), JSON.stringify({schemaVersion: 1, generation: handle.generation,
       plan: control.plan.digest, candidateCommit: execFileSync('git', ['rev-parse', 'HEAD'], {cwd: handle.cwd, encoding: 'utf8'}).trim(),
@@ -45,7 +45,8 @@ function scriptedHost(store, script, kind = 'claude') {
       later(() => script.start({handle, attempt, push: type => push(handle, type), respond}));
       return {actionId: 'a', accepted: true, nativeStatus: 'active', payload: null};
     },
-    async update(handle, update) {reminders.push(update.objective); later(() => script.reminder({handle, push: type => push(handle, type), respond}));
+    // The production hosts refuse a longer goal message.
+    async update(handle, update) {assert.ok(update.objective.length <= 4000, 'NATIVE_GOAL_INVALID'); reminders.push(update.objective); later(() => script.reminder({handle, push: type => push(handle, type), respond}));
       return {actionId: 'u', accepted: true, nativeStatus: 'active', payload: null};},
     async *observe() {
       for (;;) {

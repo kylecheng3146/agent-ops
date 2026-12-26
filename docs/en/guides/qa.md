@@ -302,6 +302,26 @@ window; the private records stay.
   an upgrade can make it stale). QA stops before any planner or author session
   instead of planning with no runners. Check `agent-ops trust status`, grant
   trust, and run QA again.
+- **`QA_SETUP_FAILED`**: a configured `setup` or `build` step of a runner the
+  plan uses failed in the author's isolated clone. No author session started and
+  the clone is kept. The same code after a session has answered means that a
+  runner's test build or run command is not installed; when only optional cases
+  need that runner, they end as UNKNOWN instead. Fix the environment or
+  the runner, then run QA again.
+- **`QA_AUTHOR_SELF_TEST_STOPPED`**: the author's own material still could not
+  run. Before the author starts, the controller installs and builds once in its
+  clone; when the author answers, the controller runs each planned mechanical
+  check there on the candidate. A pass or an assertion failure is accepted.
+  Syntax, import, collection, missing-check, missing-file and undeclared-file
+  problems and a run that times out or gives no usable result go back to the
+  same session, in a file of its clone when the list is long; a file the author made that Git ignores counts as
+  undeclared, because the formal clones never have it. Two corrections in a row without progress, or three in
+  total, stop QA with the clone and diagnosis kept, also after a pause; problems
+  left only in optional cases are submitted and end as UNKNOWN there. Only an
+  explicit `qa run` starts another author. A self-test is never evidence: the
+  baseline and candidate still run in their own clean clones. Like that formal
+  execution, it runs the author's code with the controller's rights; a clone is
+  not a sandbox.
 - **`QA_NATIVE_DENIED`**: the native host refused a planning or authoring action.
   Planning retains the refusal, clears the current plan pointer and disables
   automatic continuation; older immutable plans and history remain. Resolve

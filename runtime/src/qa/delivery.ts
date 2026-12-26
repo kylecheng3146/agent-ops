@@ -204,6 +204,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),
         ...(options.explicit === undefined ? {} : {explicit: options.explicit}), ...(options.signal === undefined ? {} : {signal: options.signal}),
         now, ...(options.probe === undefined ? {} : {probe: options.probe}),
+        selfTest: {runners: options.config.verification.acceptanceRunners ?? [], processRunner: options.processRunner},
         ...(options.authorIdleMs === undefined ? {} : {idleMs: options.authorIdleMs})});
     } else {
       log(`QA author for ${taskId}: one fresh isolated writable session.`);
@@ -213,6 +214,7 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
         controllerId: options.controllerId, host: options.host, ...(options.explicit === undefined ? {} : {explicit: options.explicit}),
         ...(options.signal === undefined ? {} : {signal: options.signal}), now, ...(options.probe === undefined ? {} : {probe: options.probe}),
         ...(options.onSession === undefined ? {} : {onSession: options.onSession}),
+        selfTest: {runners: options.config.verification.acceptanceRunners ?? [], processRunner: options.processRunner},
         ...(options.authorIdleMs === undefined ? {} : {idleMs: options.authorIdleMs}),
         trigger: previous === null ? ["attempt:missing"] : previous.plan.digest !== planRef.digest ? ["plan:changed"] : ["material:changed"]});
     }
@@ -221,7 +223,8 @@ export async function runQaDelivery(options: QaDeliveryOptions): Promise<QaDeliv
     // Stored bytes are digest-checked; the isolated clone is no longer diagnostic.
     if (parent !== undefined) await removeTemporary(parent);
     author = {session: authored.session, generation: authored.control.generation, startedAt, usage: authored.usage, materials: material.materials,
-      materialDigest: material.materialDigest, lineage: material.lineage, observations: authored.response.observations, questions: authored.response.questions};
+      materialDigest: material.materialDigest, lineage: material.lineage, observations: authored.response.observations, questions: authored.response.questions,
+      ...(authored.selfTest === undefined ? {} : {selfTest: authored.selfTest})};
   }
   const executed = await executeQaAttempt({store, adjudicate: true, root: options.root, version: current, baselineCommit, config: options.config,
     trusted: options.trusted, gitRunner: options.gitRunner, processRunner: options.processRunner, evidenceStore: options.evidenceStore,

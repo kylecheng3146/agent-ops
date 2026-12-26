@@ -7,7 +7,7 @@ import { AgentOpsError } from "../fs/paths.js";
 import { nativeProcessGroupAlive, signalNativeProcessGroup } from "../run/hosts/util.js";
 import { nativeProcessIdentity } from "../run/transport.js";
 import type { FileQaStore } from "./store.js";
-import type { QaControl, QaOwner, QaSession, QaState, QaUsage } from "./types.js";
+import type { QaControl, QaOwner, QaSelfTest, QaSession, QaState, QaUsage } from "./types.js";
 
 const exec = promisify(execFile);
 /** Agy keeps its read-only reviewer uses; it is never a writable QA author. */
@@ -119,6 +119,8 @@ export interface QaClaim {
   readonly expectedRevision?: number;
   /** A user-initiated command may restart after Stop; automatic continuation may not. */
   readonly explicit?: boolean;
+  /** The next host of the same authoring, after a provider limit. */
+  readonly failover?: boolean;
   readonly now: string;
   readonly probe?: QaProcessProbe;
 }
@@ -135,7 +137,8 @@ export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promis
     current = await store.updateControl(claim.taskId, current.revision, saved => ({...saved!, revision: saved!.revision + 1,
       owner: null, state: "blocked", updatedAt: claim.now}));
   }
-  if (current !== null && !current.continuation && claim.explicit !== true)
+  // A saved self-test stop holds even when the controller ended before it could disable continuation.
+  if (current !== null && (!current.continuation || current.selfTest?.rounds.at(-1)?.outcome === "stopped") && claim.explicit !== true)
     throw new AgentOpsError("QA_CONTINUATION_DISABLED", "QA was stopped for this task; only an explicit QA command may continue it.");
   // The revision CAS below rejects races with any intervening claim or release.
   if (claim.plannerKey !== undefined) {
@@ -149,7 +152,10 @@ export async function claimQaControl(store: FileQaStore, claim: QaClaim): Promis
     plan: saved?.plan ?? null, attempt: saved?.attempt ?? null, report: saved?.report ?? null,
     // An owned generation cannot also hold a sealed verdict; a claimed native pause is consumed.
     attestation: null, progress: saved?.progress ?? null, updatedAt: claim.now,
-    ...(saved?.decisions === undefined ? {} : {decisions: saved.decisions})}));
+    ...(saved?.decisions === undefined ? {} : {decisions: saved.decisions}),
+    // A resumed session, or an automatic replacement for one that was still correcting, keeps the count.
+    ...(saved?.selfTest !== undefined && (saved.selfTest.sessionId === claim.session.sessionId ||
+      ((claim.explicit !== true || claim.failover === true) && saved.selfTest.rounds.at(-1)?.outcome === "correction")) ? {selfTest: saved.selfTest} : {})}));
 }
 function owns(current: QaControl | null, held: QaControl): current is QaControl {
   return current !== null && current.generation === held.generation && current.continuation &&
@@ -168,6 +174,13 @@ export async function registerQaProcess(store: FileQaStore, held: QaControl, pid
   return await store.updateControl(held.taskId, held.revision, current => {
     if (!owns(current, held)) throw new AgentOpsError("QA_STALE_WRITER", "Stop or takeover fenced this QA process registration.");
     return {...current, revision: current.revision + 1, owner: {...current.owner!, processId: pid, processIdentity: identity}, updatedAt: now};
+  }).catch(stale);
+}
+/** Saves a self-test round while its author still owns this generation, so a pause or crash keeps the count. */
+export async function recordQaSelfTest(store: FileQaStore, held: QaControl, selfTest: QaSelfTest, now: string): Promise<QaControl> {
+  return await store.updateControl(held.taskId, held.revision, current => {
+    if (!owns(current, held)) throw new AgentOpsError("QA_STALE_WRITER", "Stop or takeover fenced this QA self-test.");
+    return {...current, revision: current.revision + 1, selfTest, updatedAt: now};
   }).catch(stale);
 }
 type ReleasePatch = Partial<Pick<QaControl, "state" | "plan" | "attempt" | "report" | "continuation" | "progress" | "native" | "adjudication">>;

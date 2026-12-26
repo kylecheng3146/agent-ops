@@ -20,7 +20,7 @@ import { placeQaMaterials } from "./materials.js";
 import { qaContractsMatch, qaEnvironmentBlocks, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
 import type { QaAttempt, QaAuthorResponse, QaCase, QaCorrection, QaDecision, QaExecution, QaFinding, QaMaterial, QaMaterialLineage, QaOriginalReplay, QaPendingAdjudication, QaPlan,
-  QaQuestion, QaReference, QaReport, QaSession, QaState, QaUsage, QaVersion } from "./types.js";
+  QaQuestion, QaSelfTest, QaReference, QaReport, QaSession, QaState, QaUsage, QaVersion } from "./types.js";
 
 export { qaContractsMatch };
 const fail = (code: string, message: string): never => {throw new AgentOpsError(code, message);};
@@ -206,6 +206,8 @@ export interface QaAttemptOptions {
     readonly lineage: QaMaterialLineage;
     readonly observations: QaAuthorResponse["observations"];
     readonly questions: readonly QaQuestion[];
+    /** Diagnosis and cost only: no verdict below reads it. */
+    readonly selfTest?: QaSelfTest;
   };
   readonly now?: () => string;
   readonly signal?: AbortSignal;
@@ -285,12 +287,12 @@ async function originalStatus(options: Pick<ReplayOptions, "store" | "version" |
   const {store, version} = options, c = original.case;
   const runs = await Promise.all(refs.map(ref => store.get({...ref, kind: "execution"})));
   if (!runs.every(e => e.caseId === c.id && qaVersionMatches(e.version, version)) || qaCaseIdentity(c, version, runs) !== original.identity) return "UNKNOWN";
-  const digests = await originalDigests(options, original);
+  const digests = await availableDigests(options, c, original.materials);
   return digests === null ? "UNKNOWN" : qaCaseVerdict(c, runs, digests).status;
 }
-/** null: a developer file the original case binds is gone, so the original operation cannot run here. */
-async function originalDigests(options: Pick<ReplayOptions, "version" | "gitRunner">, original: QaOriginal) {
-  return await bindingMaterialDigests([original.case], options.gitRunner, options.version.candidateCommit, original.materials).catch(error => {
+/** null: a file the case binds is neither stored nor in the candidate, so the case cannot run here. */
+async function availableDigests(options: Pick<ReplayOptions, "version" | "gitRunner">, c: QaCase, stored: readonly QaMaterial[]) {
+  return await bindingMaterialDigests([c], options.gitRunner, options.version.candidateCommit, stored).catch(error => {
     if (error instanceof AgentOpsError && error.code === "QA_MATERIAL_CHANGED") return null;
     throw error;
   });
@@ -303,7 +305,7 @@ async function replayOriginals(options: ReplayOptions, input: FindingInput, conf
     // A pass seen on this exact version stands, like any other execution.
     const seen = last?.replays?.find(r => r.pin === original.pin);
     if (seen && await originalStatus(options, original, seen.executions) === "PASS") replays.push(seen);
-    else if (original.case.bindings.every(b => configured.has(b.runnerId)) && await originalDigests(options, original) !== null) originals.push(original);
+    else if (original.case.bindings.every(b => configured.has(b.runnerId)) && await availableDigests(options, original.case, original.materials) !== null) originals.push(original);
   }
   for (const attempt of unique(originals.map(o => o.attempt))) {
     const group = originals.filter(o => o.attempt === attempt);
@@ -348,18 +350,23 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const configured = new Set((options.config.verification.acceptanceRunners ?? []).map(r => r.id));
   const mechanical = plan.cases.filter(c => c.mode !== "nonmechanical");
   const stored = storedMaterials(author);
-  const materialDigests = await bindingMaterialDigests(mechanical.filter(c => c.bindings.every(b => configured.has(b.runnerId))), options.gitRunner,
-    version.candidateCommit, stored);
+  const authorized = (c: QaCase) => c.bindings.every(b => configured.has(b.runnerId));
+  // An optional case without its file is UNKNOWN; a required one still refuses the whole attempt.
+  const unavailable = new Set<string>();
+  for (const c of mechanical) if (!c.required && authorized(c) && await availableDigests(options, c, stored) === null) unavailable.add(c.id);
+  const executable = (c: QaCase) => authorized(c) && !unavailable.has(c.id);
+  const materialDigests = await bindingMaterialDigests(mechanical.filter(executable), options.gitRunner, version.candidateCommit, stored);
   // A PASS or FAIL observed under unchanged conditions stands; re-running it would be a blind retry. UNKNOWN may re-execute.
   const reused = mechanical.filter(c => qaCaseVerdict(c, prior.filter(p => p.execution.caseId === c.id).map(p => p.execution), materialDigests).status !== "UNKNOWN").map(c => c.id);
-  const runnable = mechanical.filter(c => !reused.includes(c.id) && c.bindings.every(b => configured.has(b.runnerId)));
+  const runnable = mechanical.filter(c => !reused.includes(c.id) && executable(c));
   const refs = new Map<string, QaReference[]>(reused.map(id => [id, prior.filter(p => p.execution.caseId === id).map(p => p.ref)]));
   if (runnable.length > 0) for (const [caseId, saved] of await runCases(options, runnable, stored)) refs.set(caseId, saved);
   const executions = new Map<string, QaExecution[]>();
   for (const [caseId, list] of refs) executions.set(caseId, await Promise.all(list.map(ref => store.get({...ref, kind: "execution"}))));
   const notesFor = (caseId: string) => author.observations.filter(o => o.caseId === caseId).flatMap(o => o.notes.map(n => bounded(`QA author note (data): ${n}`)));
-  const verdicts = new Map<string, QaCaseVerdict>(plan.cases.map(c => [c.id, c.mode !== "nonmechanical" && !c.bindings.every(b => configured.has(b.runnerId)) && !reused.includes(c.id)
-    ? {status: "UNKNOWN", failedChecks: [], introduced: false, notes: ["A bound runner is not configured and authorized; the case was not executed."]}
+  const verdicts = new Map<string, QaCaseVerdict>(plan.cases.map(c => [c.id, c.mode !== "nonmechanical" && !executable(c) && !reused.includes(c.id)
+    ? {status: "UNKNOWN", failedChecks: [], introduced: false, notes: [unavailable.has(c.id) ? "A bound material file does not exist; the case was not executed."
+      : "A bound runner is not configured and authorized; the case was not executed."]}
     : qaCaseVerdict(c, executions.get(c.id) ?? [], materialDigests)]));
   const results: QaReport["results"] = plan.cases.map(c => {
     const verdict = verdicts.get(c.id)!;
@@ -387,7 +394,7 @@ export async function executeQaAttempt(options: QaAttemptOptions): Promise<QaAtt
   const attempt = await store.put("attempt", {schemaVersion: 1, id: `attempt-${author.generation}`, version, generation: author.generation,
     plan: control.plan, session: author.session, startedAt: author.startedAt, finishedAt: now(), materials: [...author.materials],
     materialDigest: author.materialDigest, executions: unique([...refs.values()].flat().map(r => r.digest)).map(digest => ({kind: "execution" as const, digest})),
-    usage: author.usage, lineage: author.lineage} satisfies QaAttempt);
+    usage: author.usage, lineage: author.lineage, ...(author.selfTest && {selfTest: author.selfTest})} satisfies QaAttempt);
   const report: QaReport = {schemaVersion: 1, id: `report-${author.generation}`, version, attempt, createdAt: now(), results, findings, questions: [...author.questions],
     ...(replays.length ? {replays} : {})};
   const reportRef = await store.put("report", report);

@@ -379,6 +379,7 @@ export const executionChecks = {
     await stopQa(f.store, task.id, at);
     // Controlled stop while the author runs: fenced, killed, rejected, and its partial work kept.
     const running = author('hang', {explicit: true});
+    running.catch(() => {}); // It may reject while the stop is still being awaited; the assertion below reads it.
     const partial = join(f.outside, `checkout-${n}/tests/qa-independent/partial.txt`);
     await until(async () => existsSync(partial) && (await f.store.readControl(task.id))?.owner?.processId != null);
     const pid = (await f.store.readControl(task.id)).owner.processId;

@@ -28,6 +28,14 @@ All notable changes to the project are documented here.
   often the repair passed. The controller now runs the original failing test
   itself on the baseline and the new candidate and closes the finding only on
   a full PASS.
+- The QA controller now installs and builds once in the author's isolated clone
+  and runs each planned mechanical check there when the author answers. Broken
+  material (syntax, imports, collection, missing checks, undeclared new files)
+  returns to the same author session instead of ending as UNKNOWN after import.
+  Two corrections without progress or three in total stop with
+  `QA_AUTHOR_SELF_TEST_STOPPED`; a failed install stops with `QA_SETUP_FAILED`
+  before any author session. The self-test is saved as diagnosis only: baseline
+  and candidate still run in their own clean clones, and only they can seal.
 
 ## [1.4.10] - 2026-12-11
 

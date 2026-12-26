@@ -146,6 +146,19 @@ Office 在房間詳細資料與 QA 狀態看板上以「獨立 QA」顯示同樣
   （trust 綁定 config 與 CLI 版本，升級後可能失效）。QA 會在開啟任何 planner 或 author
   工作階段之前停下，而不是在沒有 runner 的情況下規劃。先用 `agent-ops trust status`
   檢查、授予 trust，再重新執行 QA。
+- **`QA_SETUP_FAILED`**：計畫所用 runner 的 `setup` 或 `build` 步驟在 author 的隔離
+  clone 失敗。不會啟動 author 工作階段，clone 會保留。若 author 作答後才出現這個代碼，表示 runner 的
+  test build 或執行指令未安裝；若只有選測案例需要該 runner，則那些案例記為 UNKNOWN。修正環境或 runner 後再執行 QA。
+- **`QA_AUTHOR_SELF_TEST_STOPPED`**：author 自己的素材仍無法執行。author 開始前，
+  controller 會在它的 clone 安裝並建置一次；author 作答後，controller 在同一 clone
+  對候選版本執行每個計畫中的機械檢查。通過或斷言失敗都會接受；語法、import、收集、
+  缺少檢查、缺少檔案與未宣告檔案的問題，以及逾時或沒有可用結果的執行，都退回同一工作階段
+  （清單過長時放在 clone 內的檔案）；author 建立但被 Git 忽略的檔案也算未宣告，
+  因為正式 clone 不會有它。連續兩次修正沒有進展，或總共三次修正，
+  QA 就會停止並保留 clone 與診斷，暫停後恢復也不重新計數；若只剩選測案例有問題則照常提交，
+  該案例記為 UNKNOWN。只有明確執行 `qa run`
+  才會啟動另一個 author。自測永遠不是證據：基準與候選仍在各自乾淨的 clone 執行。
+  自測與正式執行相同，都以 controller 的權限執行 author 的程式；clone 不是沙箱。
 - **`QA_NATIVE_DENIED`**：native host 拒絕規劃或撰寫動作。規劃會保留拒絕、清除目前
   plan 指標並關閉自動續跑；舊的不可變 plan 與歷史仍保留。須先釐清授權，再明確執行新的
   `qa plan` 或 `qa run`。沒有 native 拒絕的空規劃回應是 `QA_PLAN_NOT_RUN`，不會誤報為

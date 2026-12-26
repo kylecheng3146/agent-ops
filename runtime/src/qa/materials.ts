@@ -18,6 +18,7 @@ const FORBIDDEN = [/(?:^|\/)\.(?:agent-ops|claude|codex|agents|opencode|github|h
   /(?:^|\/)(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|requirements[^/]*\.txt|Pipfile(?:\.lock)?|poetry\.lock|go\.(?:mod|sum)|Gemfile(?:\.lock)?|Cargo\.(?:toml|lock)|pyproject\.toml)$/iu,
   /(?:^|\/)(?:\.npmrc|\.gitattributes|\.gitmodules|\.gitignore|tsconfig[^/]*\.json)$/iu, /(?:^|\/)\.env(?:\.|$)/iu];
 
+export const QA_FILE_MISSING = "declared file is missing";
 export interface QaMaterialRejection { readonly path: string; readonly reason: string }
 export class QaMaterialError extends AgentOpsError {
   constructor(readonly rejections: readonly QaMaterialRejection[], recoveryPaths: readonly string[]) {
@@ -32,10 +33,10 @@ export interface QaInspectedMaterials {
   readonly requestedEdits: QaAuthorResponse["requestedEdits"];
 }
 
-async function git(cwd: string, args: readonly string[]): Promise<Buffer> {
+export async function gitOutput(cwd: string, args: readonly string[]): Promise<Buffer> {
   return (await exec("git", [...args], {cwd, encoding: "buffer", maxBuffer: 16 * 1024 * 1024})).stdout;
 }
-const nul = (output: Buffer): string[] => output.toString("utf8").split("\0").filter(Boolean);
+export const nulList = (output: Buffer): string[] => output.toString("utf8").split("\0").filter(Boolean);
 export function qaMaterialPathReason(path: string): string | null {
   if (!materialPath(path)) return "unsafe or generated path";
   if (FORBIDDEN.some(pattern => pattern.test(path))) return "configuration, dependency or policy file";
@@ -54,7 +55,7 @@ async function realFile(root: string, path: string): Promise<string | null> {
     if (status === null || !status.isDirectory()) return "symlinked or missing parent";
   }
   const status = await lstat(join(root, ...segments)).catch(() => null);
-  if (status === null) return "declared file is missing";
+  if (status === null) return QA_FILE_MISSING;
   if (!status.isFile()) return "not a regular file";
   if (status.nlink !== 1) return "hard link";
   if (status.size > MAX_MATERIAL_BYTES) return "exceeds the 1 MiB material bound";
@@ -69,10 +70,10 @@ async function realFile(root: string, path: string): Promise<string | null> {
  */
 export async function inspectQaMaterials(checkout: string, authoredCommit: string, response: QaAuthorResponse): Promise<QaInspectedMaterials> {
   const rejections: QaMaterialRejection[] = [];
-  const head = (await git(checkout, ["rev-parse", "HEAD"])).toString().trim();
+  const head = (await gitOutput(checkout, ["rev-parse", "HEAD"])).toString().trim();
   if (head !== authoredCommit) rejections.push({path: "HEAD", reason: "QA moved the checkout away from the authored commit"});
   if (response.candidateCommit !== authoredCommit) rejections.push({path: "response", reason: "describes another candidate"});
-  const status = nul(await git(checkout, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]));
+  const status = nulList(await gitOutput(checkout, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]));
   const untracked = new Set<string>();
   for (const entry of status) {
     const code = entry.slice(0, 2), path = entry.slice(3);
@@ -104,7 +105,7 @@ export interface QaImportResult {
 export async function storeQaMaterials(options: {readonly checkout: string; readonly target: string;
   readonly inspected: QaInspectedMaterials; readonly store: FileQaStore}): Promise<QaImportResult> {
   const {checkout, target, inspected} = options;
-  const head = (await git(target, ["rev-parse", "HEAD"])).toString().trim();
+  const head = (await gitOutput(target, ["rev-parse", "HEAD"])).toString().trim();
   if (head !== inspected.authoredCommit)
     throw new AgentOpsError("QA_CANDIDATE_MOVED", "The delivery moved after QA authored its materials; this QA result is stale.", {recoveryPaths: [checkout, target]});
   const materials = inspected.materials.map(({path, role, digest}) => ({path, role, digest}));
@@ -166,12 +167,12 @@ export async function importQaMaterials(options: {readonly checkout: string; rea
   readonly inspected: QaInspectedMaterials; readonly taskId: string}): Promise<QaImportResult> {
   const {checkout, target, inspected} = options;
   const recovery = [checkout, target];
-  const head = (await git(target, ["rev-parse", "HEAD"])).toString().trim();
+  const head = (await gitOutput(target, ["rev-parse", "HEAD"])).toString().trim();
   if (head !== inspected.authoredCommit)
     throw new AgentOpsError("QA_CANDIDATE_MOVED", "The delivery moved after QA authored its materials; this QA result is stale.", {recoveryPaths: recovery});
   const materials = inspected.materials.map(({path, role, digest}) => ({path, role, digest}));
   if (materials.length === 0) return {lineage: {authoredCommit: head, importedCommit: head}, materials, materialDigest: inspected.materialDigest};
-  if ((await git(target, ["diff", "--cached", "--name-only", "-z"])).length > 0)
+  if ((await gitOutput(target, ["diff", "--cached", "--name-only", "-z"])).length > 0)
     throw new AgentOpsError("QA_IMPORT_TARGET_DIRTY", "Staged delivery changes would be swept into the QA import commit.", {recoveryPaths: recovery});
   const bytes = new Map<string, Buffer>();
   for (const material of materials) {
@@ -194,15 +195,15 @@ export async function importQaMaterials(options: {readonly checkout: string; rea
     await writeFile(join(target, ...segments), content, {flag: "wx", mode: 0o644});
   }
   const paths = [...bytes.keys()];
-  await git(target, ["add", "--", ...paths]);
-  await git(target, ["commit", "--quiet", "-m", `test(qa): import independent QA materials for ${options.taskId}\n\nQA-Authored-Commit: ${head}\nQA-Material-Digest: ${inspected.materialDigest}`, "--", ...paths]);
-  const imported = (await git(target, ["rev-parse", "HEAD"])).toString().trim();
-  const changed = nul(await git(target, ["diff", "--name-status", "-z", "--no-renames", head, imported]));
+  await gitOutput(target, ["add", "--", ...paths]);
+  await gitOutput(target, ["commit", "--quiet", "-m", `test(qa): import independent QA materials for ${options.taskId}\n\nQA-Authored-Commit: ${head}\nQA-Material-Digest: ${inspected.materialDigest}`, "--", ...paths]);
+  const imported = (await gitOutput(target, ["rev-parse", "HEAD"])).toString().trim();
+  const changed = nulList(await gitOutput(target, ["diff", "--name-status", "-z", "--no-renames", head, imported]));
   const added = changed.filter((_, i) => i % 2 === 1 && changed[i - 1] === "A").sort();
   if (changed.length !== paths.length * 2 || canonicalJson(added) !== canonicalJson([...paths].sort()))
     throw new AgentOpsError("QA_IMPORT_MISMATCH", "The import commit differs from the inspected QA materials; it is preserved for diagnosis.", {recoveryPaths: recovery});
   for (const material of materials)
-    if (sha256(await git(target, ["show", `${imported}:${material.path}`])) !== material.digest)
+    if (sha256(await gitOutput(target, ["show", `${imported}:${material.path}`])) !== material.digest)
       throw new AgentOpsError("QA_IMPORT_MISMATCH", "Imported material bytes differ from the inspected digest.", {recoveryPaths: recovery});
   return {lineage: {authoredCommit: head, importedCommit: imported}, materials, materialDigest: inspected.materialDigest};
 }

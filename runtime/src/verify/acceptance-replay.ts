@@ -64,7 +64,7 @@ async function executableIdentity(command: string, cwd: string, env: Record<stri
   return "unavailable";
 }
 
-function replayEnvironment(checkout: string, phase: AcceptancePhase, executionId: string, requested: readonly string[] = []): Record<string, string> {
+export function replayEnvironment(checkout: string, phase: AcceptancePhase, executionId: string, requested: readonly string[] = []): Record<string, string> {
   const env = Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] =>
     pair[1] !== undefined && !/^(?:NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|CARGO_TARGET_DIR|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|AGENT_OPS_|CLAUDE_|CODEX_)/u.test(pair[0])));
   env.PATH = [join(checkout, "node_modules/.bin"), join(checkout, ".venv/bin"),
@@ -98,6 +98,17 @@ function collected(runner: AcceptanceRunner, output: SpawnResult, checkout: stri
       return makeAcceptanceRun({...value, results: value.results.map(makeAcceptanceCheck)});
     }
   }
+}
+
+/** One reading of a runner's output, shared by formal replay and the QA author's self-test. */
+export function judgeAcceptance(runner: AcceptanceRunner, output: SpawnResult, checkout: string,
+  options: {executionId: string; phase: AcceptancePhase; frameworkVersion: string}, requested: readonly string[]) {
+  const run = collected(runner, output, checkout, options);
+  // Process errors never become assertion red, even if stdout claims a result. The exit code is reconciled with the
+  // requested checks the runner reported, so a check one criterion binds but the runner never emits cannot void the others.
+  // A failing pytest parametrization counts as a failure of the requested base id it merges into.
+  const failed = mergeParametrizedResults(run, requested).results.some(result => requested.includes(result.checkId) && result.status === "FAIL");
+  return {run, consistent: output.exitCode !== null && output.status !== "UNKNOWN" && (failed ? output.exitCode !== 0 : output.exitCode === 0)};
 }
 
 /** Clean disposable clones are verification checkouts, never managed writer worktrees. */
@@ -226,14 +237,9 @@ async function runAcceptance(options: AcceptanceReplayOptions, failedCommit?: st
         executionDigest = sha256(canonicalJson({commit, materialDigest, runner: group.runner, argv, dependencies,
           executable: identity, platform: process.platform, arch: process.arch, environment: sha256(canonicalJson(env))}));
         output = await command(group.runner.command, argv, cwd, "run", group.runner.timeoutMs);
-        run = collected(group.runner, output, checkout, {executionId, phase,
-          frameworkVersion: group.runner.adapter === "node" ? process.version : "dependency-lock:" + sha256(canonicalJson(dependencies))});
+        ({run, consistent} = judgeAcceptance(group.runner, output, checkout, {executionId, phase,
+          frameworkVersion: group.runner.adapter === "node" ? process.version : "dependency-lock:" + sha256(canonicalJson(dependencies))}, requested));
         aggregate = aggregateAcceptanceRun(run, requested);
-        // Process errors never become assertion red, even if stdout claims a result. The exit code is reconciled with the
-        // requested checks the runner reported, so a check one criterion binds but the runner never emits cannot void the others.
-        // A failing pytest parametrization counts as a failure of the requested base id it merges into.
-        const failed = mergeParametrizedResults(run, requested).results.some(result => requested.includes(result.checkId) && result.status === "FAIL");
-        consistent = output.exitCode !== null && output.status !== "UNKNOWN" && (failed ? output.exitCode !== 0 : output.exitCode === 0);
         if (!consistent && aggregate.status !== "UNKNOWN") aggregate = undefined;
         failure = aggregate?.failureClass ?? output.failureClass;
       } catch (error) {
