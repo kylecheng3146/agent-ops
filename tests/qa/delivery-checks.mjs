@@ -189,6 +189,35 @@ async function pairedDelivery(f, mixed = false) {
   return {root, events, judgment, run: patch => f.orchestrate(root.id, {...opts, ...patch})};
 }
 
+/** The packet, sealed manifest and both prompts of a review whose QA plan carries this many extra cases. */
+async function reviewedWithCases(cases, text) {
+  const {runReviewCommand} = await load('packages/cli/src/commands/review.js');
+  const {parseArgs} = await load('packages/cli/src/args.js');
+  const {FileEvidenceStore} = await load('runtime/src/verify/evidence.js');
+  const {calculateConfigHash} = await load('runtime/src/config/hash.js');
+  const {buildAdversarialPrompt, buildReviewPrompt} = await load('runtime/src/review/runner.js');
+  let seen; await fixture(async f => {
+    const root = await enrolledRoot(f), plan = planFor(root.id, 'behavior', 'answer-two');
+    f.planner.answer = {...plan, cases: [...plan.cases, ...Array.from({length: cases}, (_, i) => ({...plan.cases[1], id: `case-guide-${i}`,
+      expected: text, nonmechanicalReason: text}))]};
+    await f.commit(2);
+    const passed = await f.orchestrate(root.id);
+    assert.equal(passed.state, 'passed', passed.blockers.join('; '));
+    assert.equal((await f.verify(root.id)).status, 'PASS');
+    let invocation;
+    const result = await runReviewCommand({args: parseArgs(['review', '--task', root.id, '--yes', '--rerun', '--base', f.baseline]), authorized: true,
+      targets: ['codex', 'agy'], tasks: f.service(), taskId: root.id, root: f.root, gitRunner: f.gitRunner, config, policyConfigHash: calculateConfigHash(config),
+      evidenceStore: new FileEvidenceStore(f.root, f.root), execute: async request => {invocation = request.invocation; return {status: 'NOT_RUN', reason: 'missing-cli'};}});
+    assert.equal(result.data.result.reason, 'missing-cli', JSON.stringify(result.data.result.reason));
+    const manifest = JSON.parse(invocation.packet.contractManifest.content);
+    assert.deepEqual(JSON.parse(await readFile(join(f.root, invocation.packet.contractManifest.path), 'utf8')), manifest, 'the sealed manifest is on disk');
+    const report = {summary: 'PASS', results: [], findings: [], residualRisks: [], changedFilesInspected: [], supportingFilesInspected: []};
+    const prompts = [buildReviewPrompt(invocation), buildAdversarialPrompt(invocation, report)];
+    seen = {packet: invocation.packet, manifest, prompts, data: prompts.map(p => JSON.parse(p.split('BEGIN_TASK_DATA\n')[1].split('\n')[0]).qa)};
+  });
+  return seen;
+}
+
 export const deliveryChecks = {
   'qa-mixed-repair': async () => {
     for (const invalid of [false, true]) await fixture(async f => {
@@ -518,6 +547,34 @@ export const deliveryChecks = {
     await f.git(['notes', '--ref=agent-ops', 'add', '-f', '-m', `session: developer-session\nreceipt: ${path}\nreceipt-sha256: ${hash(content)}`, head]);
     await assert.rejects(readDeliveredReceipt({git: gitDep, mainRoot: f.root, commonDir: join(f.root, '.git'), path}), {code: 'FOLLOWUP_RECEIPT_INVALID'});
   }),
+
+  // Many QA cases outgrow the 64 KiB packet: both reviewers then read the same data, whole, from the manifest.
+  'qa-review-large': async () => {
+    if (!darwin) return;
+    const long = '\u6e2c'.repeat(240);
+    const [small, large] = await Promise.all([reviewedWithCases(0, long), reviewedWithCases(60, long)]);
+    assert.equal(small.manifest.qa, undefined, 'QA data that fits stays inline and the manifest does not grow');
+    for (const data of small.data) assert.deepEqual(data, small.packet.qa);
+    for (const prompt of small.prompts) assert.doesNotMatch(prompt, /manifest qa field/u);
+    assert.ok(Buffer.byteLength(JSON.stringify(large.packet.qa)) > 65_536, 'the QA data alone exceeds the packet bound');
+    assert.equal(large.packet.qa[0].plan.cases.length, 62);
+    assert.deepEqual(large.manifest.qa, large.packet.qa, 'every case and result stays complete');
+    for (const data of large.data) assert.deepEqual(data, {manifest: {path: large.packet.contractManifest.path, digest: large.packet.contractManifest.digest},
+      field: 'qa', digest: hash(JSON.stringify(large.packet.qa))});
+    for (const prompt of large.prompts) assert.match(prompt, /Read the complete independent QA data from the manifest qa field/u);
+  },
+
+  'qa-review-large-text': async () => {
+    if (!darwin) return;
+    // A line break, direction overrides and control characters: reviewers must read the text its digest names, never the raw one.
+    const {packet, manifest, data, prompts} = await reviewedWithCases(60, 'first line\nsecond\tline \u202eoverride\u202c \u0007' + '\u6e2c'.repeat(220));
+    assert.ok(Buffer.byteLength(JSON.stringify(packet.qa)) > 65_536);
+    assert.deepEqual(manifest.qa, packet.qa, 'the manifest holds the referenced data itself');
+    for (const reference of data) assert.equal(reference.digest, hash(JSON.stringify(manifest.qa)), 'what reviewers read hashes to the digest they are given');
+    assert.equal(manifest.qa[0].plan.cases.length, 62);
+    assert.doesNotMatch(manifest.qa[0].plan.cases.at(-1).expected, /[\n\t\u0007\u202a-\u202e]/u, 'unsafe characters stay escaped in the field reviewers read');
+    for (const prompt of prompts) assert.match(prompt, /Read the complete independent QA data from the manifest qa field/u);
+  },
 
   'qa-review-provenance': () => fixture(async f => {
     const {qaReviewData, qaReviewArtifact, validQaReceiptProof, qaDeliveryVersion, qaDeliveryTree} = await need('runtime/src/qa/gate.js', 'qaReviewData', 'qaReviewArtifact', 'qaDeliveryVersion');

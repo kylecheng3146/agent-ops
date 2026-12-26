@@ -12,6 +12,9 @@ All notable changes to the project are documented here.
   review manifest past 512 KiB either. Rows shared between them are stored once
   in `revisionSurfaceRows`, and each audit in `revisionSurfaces` lists their
   indexes; the digest still names the complete audit.
+- A delivery with many independent QA cases no longer ends its review in
+  `NOT_RUN / scope-too-large`. QA data that does not fit the 64 KiB packet is
+  stored whole in the review manifest and both reviewers read it there.
 
 ## [1.4.10] - 2026-12-11
 

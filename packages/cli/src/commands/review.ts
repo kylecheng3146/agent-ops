@@ -6,6 +6,7 @@ import type {
 } from "../../../../runtime/src/contracts.js";
 import {
   buildReviewPacket,
+  safeDeep,
   type ReviewCriterion,
   type ReviewEvidenceRequirement
 } from "../../../../runtime/src/review/packet.js";
@@ -1104,6 +1105,15 @@ export async function runReviewCommand(
   if (context?.treeTasks !== undefined && criteria.length > 128) {
     return notRunEnvelope({ ...resultBase, status: "NOT_RUN", reason: "scope-too-large" });
   }
+  const packetInput = {
+    ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
+    ...(escapes.length === 0 ? {} : {escape: escapes}),
+    ...(qaData.length === 0 ? {} : {qa: qaData}),
+    request: context?.title ?? GENERIC_REQUEST,
+    criteria,
+    artifactRefs: scope?.changedFiles ?? [],
+    evidenceRequirements
+  };
   let packet;
   try {
     let contractManifest;
@@ -1126,7 +1136,7 @@ export async function runReviewCommand(
           if (execution !== null) contractArtifacts.push({path: executionPath, digest: sha256(execution), content: execution});
         }
       }
-      const qaProofs = [];
+      const qaProofs: Array<{taskId: string; path: string; digest: string}> = [];
       const enrolled = context.records.filter(r => r.task.qa !== undefined);
       const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
       for (const record of enrolled) {
@@ -1154,7 +1164,8 @@ export async function runReviewCommand(
           return rowIndex.get(key);
         })]))]));
       // Compact: indentation alone pushed a 494 KiB 0.10.2 manifest past the 512 KiB bound.
-      const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
+      const seal = (qa: {readonly qa?: readonly unknown[]}) => {
+        const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
         executionTaskContracts: Object.fromEntries(context.records.map(r => [r.task.id, executionContractHash(r.task)])),
         ...(enrolled.length === 0 ? {} : {qaBaselines: Object.fromEntries(enrolled.map(r => [r.task.id, r.createdSourceCommit ?? null]))}),
         contractHashSemantics: "Verifier evidence uses executionTaskContracts; full binding.taskContracts and QA versions also bind intent, goal and surface.",
@@ -1165,10 +1176,18 @@ export async function runReviewCommand(
         ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces: pooled, revisionSurfaceRows,
           revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces; " +
             "each array there lists indexes into revisionSurfaceRows, and the digest is of the audit with those rows in place."}),
-        tasks, superseded: context.historyRecords ?? []}));
-      const digest = sha256(content);
-      const path = ".agent-ops/tasks/review-contracts/" + digest + ".json";
-      contractManifest = {path, digest, content};
+        tasks, superseded: context.historyRecords ?? [], ...qa}));
+        const digest = sha256(content);
+        return {path: ".agent-ops/tasks/review-contracts/" + digest + ".json", digest, content};
+      };
+      contractManifest = seal({});
+      // QA data that does not fit beside the rest of the packet is stored whole in the manifest and referenced.
+      if (qaData.length > 0) try {
+        buildReviewPacket({...packetInput, contractManifest, contractArtifacts});
+      } catch (error) {
+        if (!(error instanceof AgentOpsError) || error.code !== "REVIEW_SCOPE_TOO_LARGE") throw error;
+        contractManifest = seal({qa: safeDeep(qaData) as unknown[]});
+      }
       // Validated before any manifest is written or handed to a snapshot.
       buildReviewPacket({request: context.title, criteria, artifactRefs: [], evidenceRequirements, contractManifest, contractArtifacts});
       for (const artifact of contractArtifacts.filter(a => a.path.startsWith(".agent-ops/tasks/qa-proof/"))) {
@@ -1180,18 +1199,9 @@ export async function runReviewCommand(
           if (previous === null) await writePrivateFile(artifactPath, artifact.content, artifactRoot);
         });
       }
-      await writePrivateFile(options.root + "/" + path, content, options.root);
+      await writePrivateFile(options.root + "/" + contractManifest.path, contractManifest.content, options.root);
     }
-    packet = buildReviewPacket({
-      ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
-      ...(escapes.length === 0 ? {} : {escape: escapes}),
-      ...(qaData.length === 0 ? {} : {qa: qaData}),
-      ...(contractManifest === undefined ? {} : {contractManifest, contractArtifacts}),
-      request: context?.title ?? GENERIC_REQUEST,
-      criteria,
-      artifactRefs: scope?.changedFiles ?? [],
-      evidenceRequirements
-    });
+    packet = buildReviewPacket({...packetInput, ...(contractManifest === undefined ? {} : {contractManifest, contractArtifacts})});
   } catch (error) {
     if (error instanceof AgentOpsError) {
       const reason = error.code === "REVIEW_SENSITIVE_INPUT"

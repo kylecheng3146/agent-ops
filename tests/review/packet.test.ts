@@ -106,6 +106,33 @@ test("large surfaces and complete history are referenced only through an exact s
   assert.deepEqual(reviewPacketData(small).surface, surface);
 });
 
+test("large QA data is referenced only through an exact sealed manifest", () => {
+  const input = {request: "Deliver.", criteria: [{id: "qa-proof", description: "Judge the QA proof."}], artifactRefs: [], evidenceRequirements: []};
+  const manifest = (content: string) => {
+    const digest = sha256(content);
+    return {content, digest, path: `.agent-ops/tasks/review-contracts/${digest}.json`};
+  };
+  const qa = [{taskId: "task-a", results: Array.from({length: 300}, (_, i) => ({caseId: `case-${i}`, status: "PASS", observations: ["x".repeat(240)]}))}];
+  const sealed = manifest(JSON.stringify({qa}));
+  const packet = buildReviewPacket({...input, qa, contractManifest: sealed});
+  assert.deepEqual(packet.qa, qa);
+  assert.deepEqual(reviewPacketData(packet).qa, {manifest: {path: sealed.path, digest: sealed.digest}, field: "qa", digest: sha256(JSON.stringify(qa))});
+  for (const content of ["{}", JSON.stringify({qa: [{...qa[0], results: qa[0]!.results.slice(1)}]}), JSON.stringify({surface: qa})])
+    assert.throws(() => buildReviewPacket({...input, qa, contractManifest: manifest(content)}), /64 KiB/);
+  assert.throws(() => buildReviewPacket({...input, qa}), /64 KiB/);
+  // Both too large: each keeps its own complete copy and reference in the same manifest.
+  const surface = JSON.parse(JSON.stringify({audit: {included: [{behavior: "y".repeat(70_000)}]}, history: [], discovery: {}}));
+  const both = manifest(JSON.stringify({surface, qa})), data = reviewPacketData(buildReviewPacket({...input, surface, qa, contractManifest: both}));
+  const reference = {path: both.path, digest: both.digest};
+  assert.deepEqual([data.surface, data.qa], [{manifest: reference, field: "surface", digest: sha256(JSON.stringify(surface))},
+    {manifest: reference, field: "qa", digest: sha256(JSON.stringify(qa))}]);
+  assert.throws(() => buildReviewPacket({...input, surface, qa, contractManifest: manifest(JSON.stringify({surface}))}), /64 KiB/);
+  const huge = [{taskId: "task-a", notes: "z".repeat(512 * 1024)}];
+  assert.throws(() => buildReviewPacket({...input, qa: huge, contractManifest: manifest(JSON.stringify({qa: huge}))}), {code: "REVIEW_SCOPE_TOO_LARGE"});
+  const small = [{taskId: "task-a", results: []}];
+  assert.deepEqual(reviewPacketData(buildReviewPacket({...input, qa: small, contractManifest: manifest(JSON.stringify({qa: small}))})).qa, small);
+});
+
 function result(
   criterionId: string,
   status: "PASS" | "FAIL",

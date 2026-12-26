@@ -47,32 +47,36 @@ const MAX_PACKET_BYTES = 64 * 1024;
 export function reviewPacketData(packet: ReviewPacket) {
   const artifacts = packet.contractArtifacts?.map(({path, digest}) => ({path, digest}));
   let indexed = false;
-  let sealedSurface = false;
+  let sealedSurface = false, sealedQa = false;
   const manifest = packet.contractManifest;
   const reference = manifest === undefined ? undefined : {path: manifest.path, digest: manifest.digest};
   if (manifest !== undefined && Buffer.byteLength(manifest.content, "utf8") <= 512 * 1024 &&
       sha256(manifest.content) === manifest.digest &&
       manifest.path === ".agent-ops/tasks/review-contracts/" + manifest.digest + ".json") {
     try {
-      const content = JSON.parse(manifest.content) as {artifacts?: unknown; surface?: unknown} | null;
+      const content = JSON.parse(manifest.content) as {artifacts?: unknown; surface?: unknown; qa?: unknown} | null;
       indexed = artifacts !== undefined && JSON.stringify(content?.artifacts) === JSON.stringify(artifacts);
       sealedSurface = packet.surface !== undefined &&
         JSON.stringify(safeDeep(content?.surface)) === JSON.stringify(packet.surface);
+      // Reviewers read this field itself, so it must be the very data the digest names, escapes included.
+      sealedQa = packet.qa !== undefined && JSON.stringify(content?.qa) === JSON.stringify(packet.qa);
     } catch { /* Legacy manifests keep inline metadata. */ }
   }
   const data = {...packet, contractArtifacts: indexed ? undefined : artifacts, contractManifest: reference};
-  // Preserve small packets; large audits remain complete in the validated snapshot manifest.
-  if (sealedSurface && reference !== undefined && Buffer.byteLength(JSON.stringify(data), "utf8") > MAX_PACKET_BYTES) {
-    return {...data, surface: {manifest: reference, field: "surface", digest: sha256(JSON.stringify(packet.surface))}};
-  }
-  return data;
+  const large = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_PACKET_BYTES;
+  // Preserve small packets; large audits, then large QA data, remain complete in the validated snapshot manifest.
+  const compact = sealedSurface && reference !== undefined && large(data)
+    ? {...data, surface: {manifest: reference, field: "surface", digest: sha256(JSON.stringify(packet.surface))}} : data;
+  return sealedQa && reference !== undefined && large(compact)
+    ? {...compact, qa: {manifest: reference, field: "qa", digest: sha256(JSON.stringify(packet.qa))}} : compact;
 }
 
 function safe(value: string): string {
   return safeTaskText(redactSecrets(value));
 }
 
-function safeDeep(value: unknown): unknown {
+/** Text as a packet carries it: one line per value, secrets redacted, control and direction characters escaped. */
+export function safeDeep(value: unknown): unknown {
   if (typeof value === "string") return safe(value);
   if (Array.isArray(value)) return value.map(safeDeep);
   if (typeof value === "object" && value !== null)
