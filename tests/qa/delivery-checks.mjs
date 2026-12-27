@@ -1437,6 +1437,8 @@ export const deliveryChecks = {
       assert.equal(m.content, (await f.store.readMaterial(m.digest)).toString('utf8'), 'The complete stored bytes, never redacted or truncated');
     }
     assert.match(materials[0]?.content ?? '', /answer\(\) === 2/u, 'The attachment carries the assertions themselves');
+    // QA is macOS only: elsewhere the review command stops at QA before it reads any material.
+    if (!darwin) return;
     // The review command itself hands them over: attached as files, and listed in the manifest the reviewer reads.
     const {runReviewCommand} = await load('packages/cli/src/commands/review.js');
     const {parseArgs} = await load('packages/cli/src/args.js');
