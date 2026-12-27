@@ -1737,3 +1737,14 @@ test("unlimited run review completes both rounds beyond work, chain and idle lim
   assert.equal(unlimited.result.status, "PASS");
   assert.deepEqual(unlimited.attempts.map(a => a.command), ["claude", "codex"]);
 });
+
+test("a round whose finding cites an undeclared file keeps its verdict and records the file", async () => {
+  // 2026-12-27: four rounds ended NOT_RUN unparseable-output (INVALID_FINDING_LINK) on such an answer.
+  const answer = JSON.parse(passing("claude")) as {structured_output: Record<string, unknown>};
+  answer.structured_output.findings = [{severity: "minor", blocking: false, title: "Stale note.", details: "A comment is stale.",
+    locations: [{path: "runtime/src/helper.ts", line: 3}], evidence: ["runtime/src/helper.ts:3"], recommendation: "Update it.", criterionIds: []}];
+  const {result} = await run(["claude"], [{stdout: JSON.stringify(answer)}, {stdout: passing("claude")}]);
+  assert.equal(result.status, "PASS", JSON.stringify(result));
+  assert.deepEqual(result.status === "PASS" ? result.report?.supportingFilesInspected : undefined, ["runtime/src/helper.ts"]);
+  assert.equal(result.status === "PASS" ? result.report?.findings.length : undefined, 1);
+});

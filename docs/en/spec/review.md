@@ -167,6 +167,9 @@ followup ledger.
   rejected: critical becomes
   blocking; minor stops blocking, or becomes important when it links a FAIL
   criterion. A finding normalized to blocking drops its links to PASS criteria.
+  A finding location that cites a safe path listed in neither inspected-file
+  list adds that path to `supportingFilesInspected` with a progress note; an
+  in-scope changed file the reviewer omitted is still a scope mismatch.
   Stored reports and followup clarifications are still validated strictly. Nonblocking findings of a delivered PASS reach followup as before.
 - Positive: `A critical injection in an untouched helper is reported as pre-existing, nonblocking, and collected into followup.`
 - Negative: `A caller in an unchanged file breaks because of this change and is marked pre-existing because its lines were not edited.`

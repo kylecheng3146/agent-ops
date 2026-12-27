@@ -268,6 +268,19 @@ export function validateReviewReport(
     ...value.changedFilesInspected,
     ...value.supportingFilesInspected
   ]);
+  // A fresh answer that cites a file in a finding read that file: record it as supporting
+  // instead of losing the whole review. An omitted changed file still fails the scope check.
+  const supporting = [...value.supportingFilesInspected];
+  if (options.normalize === true) {
+    for (const item of findings as ReviewFinding[]) {
+      for (const {path} of item.locations) {
+        if (declared.has(path) || changedFiles?.includes(path)) continue;
+        declared.add(path);
+        supporting.push(path);
+        notes.push(`$.supportingFilesInspected: added ${path}, cited by a finding location.`);
+      }
+    }
+  }
   const blockingByCriterion = new Set<string>();
   for (const item of findings as ReviewFinding[]) {
     if (item.criterionIds.some((criterionId) => !expected.has(criterionId)) ||
@@ -297,7 +310,7 @@ export function validateReviewReport(
       findings: findings as ReviewFinding[],
       residualRisks: [...value.residualRisks],
       changedFilesInspected: [...value.changedFilesInspected],
-      supportingFilesInspected: [...value.supportingFilesInspected]
+      supportingFilesInspected: supporting
     },
     notes
   };

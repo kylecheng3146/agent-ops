@@ -4,6 +4,13 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- A fresh reviewer answer whose finding cites a file it did not list as
+  inspected is no longer discarded as `NOT_RUN unparseable-output`
+  (`INVALID_FINDING_LINK`). The cited path is added to
+  `supportingFilesInspected` with a progress note. Unsafe paths, unknown
+  criterion links, blockers on PASS criteria and an omitted changed file are
+  still rejected, and stored reports are still validated strictly.
+
 - Final reviewers of an enrolled delivery can now read the independent QA test
   files. QA materials are never committed, so the review snapshot carries each
   material any attempt of the QA proof used (including corrections and replayed

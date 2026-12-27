@@ -50,6 +50,40 @@ export const severityBlockingChecks = {
     const {validateFollowupFinding} = await load('runtime/src/followup/store.js');
     assert.equal(validateFollowupFinding(finding('critical', false, ['a'])), false);
   },
+  // 2026-12-27: a minor nonblocking finding cited a file the reviewer had not listed as inspected;
+  // INVALID_FINDING_LINK discarded an all-PASS answer four rounds in a row.
+  'review-undeclared-location-normalized': async () => {
+    const {validateReviewReport, reviewReportStatus} = await load('runtime/src/review/report.js');
+    const ids = ['a', 'b'];
+    const at = (...paths) => ({locations: paths.map(path => ({path, line: 2}))});
+    const answer = report([result('a', 'PASS'), result('b', 'PASS')],
+      [finding('minor', false, [], at('helper.ts', 'source.ts')), finding('important', false, ['a'], at('helper.ts', 'rules/x.json'))]);
+    assert.equal(validateReviewReport(answer, ids, ['source.ts']).errors?.[0]?.code, 'INVALID_FINDING_LINK', 'stored reports stay strict');
+    const parsed = validateReviewReport(answer, ids, ['source.ts'], {normalize: true});
+    assert.equal(parsed.ok, true, `review parses: ${JSON.stringify(parsed.errors)}`);
+    assert.deepEqual(parsed.value.supportingFilesInspected, ['helper.ts', 'rules/x.json'], 'each cited path is added once');
+    assert.equal(parsed.notes.length, 2, 'one note per added path');
+    assert.equal(parsed.value.findings.length, 2);
+    assert.equal(reviewReportStatus(parsed.value), 'PASS');
+    for (const normalize of [false, true]) {
+      const again = validateReviewReport(parsed.value, ids, ['source.ts'], {normalize});
+      assert.deepEqual([again.value, again.notes.length], [parsed.value, 0], 're-validating adds nothing');
+    }
+    // A fully declared report is returned unchanged with no note.
+    const declared = validateReviewReport(report([result('a', 'PASS'), result('b', 'PASS')], [finding('minor', false, [])]), ids, ['source.ts'], {normalize: true});
+    assert.deepEqual([declared.value.supportingFilesInspected, declared.notes.length], [[], 0]);
+    const refused = (findings, changed = ['source.ts'], code) => {
+      const checked = validateReviewReport(report([result('a', 'FAIL'), result('b', 'PASS')], [finding('important', true, ['a']), ...findings]), ids, changed, {normalize: true});
+      assert.equal(checked.ok, false, JSON.stringify(findings));
+      if (code) assert.ok(checked.errors.some(error => error.code === code), JSON.stringify(checked.errors));
+    };
+    refused([finding('minor', false, [], at('/etc/passwd'))], undefined, 'INVALID_LOCATION');
+    refused([finding('minor', false, [], at('../outside.ts'))], undefined, 'INVALID_LOCATION');
+    refused([finding('minor', false, ['z'], at('helper.ts'))], undefined, 'INVALID_FINDING_LINK');
+    refused([finding('important', true, ['b'], at('helper.ts'))], undefined, 'INVALID_FINDING_LINK');
+    // A cited in-scope changed file the reviewer omitted stays a scope mismatch, not a supporting file.
+    refused([finding('minor', false, [], at('other.ts'))], ['source.ts', 'other.ts'], 'INCOMPLETE_SCOPE');
+  },
   'review-prompt-states-severity-blocking': async () => {
     const {buildReviewPrompt, buildAdversarialPrompt} = await load('runtime/src/review/runner.js');
     const invocation = {harness: 'codex', model: 'm', effort: 'medium', packet: {request: 'Review.',
