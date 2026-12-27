@@ -29,22 +29,24 @@ export function qaPolicyBinding(config: AgentOpsConfig, enrolledAt: string,
     enrolledAt, enrollment, late};
 }
 /**
- * The version 1.4.1 and earlier wrote for the same inputs (full task/tree contract and config hashes).
- * Kept beside each current version so an unchanged legacy seal or plan stays current after upgrading.
+ * Other versions that name the same tested delivery as a current one: what 1.4.1 and earlier wrote for the same inputs
+ * (full task/tree contract and config hashes), and earlier contracts that differ only in the developer's own bindings.
  */
-const LEGACY = new WeakMap<QaVersion, QaVersion>();
-export function withLegacyQaVersion(current: QaVersion, legacy: QaVersion): QaVersion {
-  LEGACY.set(current, legacy);
+const EQUIVALENT = new WeakMap<QaVersion, readonly QaVersion[]>();
+export function withEquivalentQaVersions(current: QaVersion, equivalent: readonly QaVersion[]): QaVersion {
+  EQUIVALENT.set(current, equivalent);
   return current;
 }
-export function legacyQaVersion(current: QaVersion): QaVersion | undefined {
-  return LEGACY.get(current);
+/** The version itself first. */
+export function equivalentQaVersions(current: QaVersion): readonly QaVersion[] {
+  return [current, ...EQUIVALENT.get(current) ?? []];
 }
 const CONTRACT_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash"] as const;
 /** Goal, task, tree, scope, policy and config; the candidate commit and source may move with repairs and imports. */
 export function qaContractsMatch(saved: QaVersion, current: QaVersion): boolean {
-  const legacy = legacyQaVersion(current);
-  return CONTRACT_KEYS.every(key => saved[key] === current[key]) || (legacy !== undefined && CONTRACT_KEYS.every(key => saved[key] === legacy[key]));
+  const same = (version: QaVersion | undefined) => version !== undefined && CONTRACT_KEYS.every(key => saved[key] === version[key]);
+  // The equivalent versions include what 1.4.1 and earlier wrote.
+  return equivalentQaVersions(current).some(same);
 }
 /**
  * Only an environment the planner observed missing blocks. A read-only planner cannot probe a toolchain or a desktop
@@ -55,6 +57,5 @@ export const qaEnvironmentBlocks = (e: {readonly required: boolean; readonly sta
 /** Staleness is derived; mutating a progress record cannot make old proof current. */
 export function qaVersionMatches(saved: QaVersion, current: QaVersion): boolean {
   if (!validQaVersion(saved) || !validQaVersion(current)) return false;
-  const legacy = LEGACY.get(current);
-  return canonicalJson(saved) === canonicalJson(current) || (legacy !== undefined && canonicalJson(saved) === canonicalJson(legacy));
+  return equivalentQaVersions(current).some(version => canonicalJson(saved) === canonicalJson(version));
 }

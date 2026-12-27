@@ -14,6 +14,11 @@ All notable changes to the project are documented here.
   criterion links, blockers on PASS criteria and an omitted changed file are
   still rejected, and stored reports are still validated strictly.
 
+- Correcting only a criterion's `acceptance.bindings` with `task revise` no
+  longer voids independent QA. QA writes and runs its own tests, so its plan and
+  seal stay current, including a seal that rests on an approved test correction;
+  `verify`, both reviews and completion still require fresh evidence for the new
+  bindings.
 - Final reviewers of an enrolled delivery can now read the independent QA test
   files. QA materials are never committed, so the review snapshot carries each
   material any attempt of the QA proof used (including corrections and replayed

@@ -63,7 +63,11 @@ the two fresh reviews; it never replaces either.
    The QA contracts cover the goal, title, intent, criteria and only the surface's
    included `{id, path}` set (or a child's `covers`): reclassifying the surface
    (exclusions, dismissals, UNKNOWN rows, scenarios, behavior text) keeps the seal
-   current, while a new or moved included surface makes it stale. Any other later
+   current, while a new or moved included surface makes it stale. A `task revise` that
+   changes only a criterion's `acceptance.bindings` (the checks and materials of
+   your own verification) keeps the plan and seal too, also a seal that rests on
+   an approved test correction, because QA writes and runs its own tests; `verify`, both reviews and completion still bind the new
+   bindings. The criterion's wording, mode and baseline always bind. Any other later
    change makes it stale; an unchanged candidate reuses it with no model call,
    and a moved candidate re-executes the existing materials without a new session.
    The configuration binds QA only through `verification.acceptanceRunners` and the

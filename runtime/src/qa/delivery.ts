@@ -19,7 +19,7 @@ import { qaFailureMaterials } from "./finding-replay.js";
 import { removeLeftQaMaterials, storeQaMaterials, withQaMaterialLock } from "./materials.js";
 import type { QaPlannerRunner } from "./planner-pool.js";
 import { runQaPlanning } from "./planning.js";
-import { qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
+import { equivalentQaVersions, qaEnvironmentBlocks, requireQaPlatform, requireQaRunners } from "./policy.js";
 import { changedQaMaterial, currentQaAttestation, executeQaAttempt, qaContractsMatch, qaUsageSum, sealQaAttestation } from "./proof.js";
 import { claimQaControl, configuredQaHosts, endQaExecution, keepQaContribution, qaExecuting, releaseQaControl, startQaExecution, stopQa, type QaProcessProbe, type QaSessionSink } from "./session.js";
 import type { FileQaStore } from "./store.js";
@@ -100,7 +100,9 @@ function planTrigger(plan: QaPlan | null, current: QaVersion, options: Pick<QaDe
   const command = options.planOnly ? ["command:qa-plan"] : [];
   if (plan === null) return [...command, "plan:missing"];
   if (planCurrent) return [...command, "command:replan"];
-  const keys = PLAN_KEYS.filter(key => plan.version[key] !== current[key]).map(key => `version:${key}`);
+  // Against the closest equivalent, as qa show explains it: a key a binding-only revision moved is not a trigger.
+  const keys = equivalentQaVersions(current).map(version => PLAN_KEYS.filter(key => plan.version[key] !== version[key]))
+    .reduce((closest, next) => next.length < closest.length ? next : closest).map(key => `version:${key}`);
   return [...command, ...(keys.length === 0 ? ["plan:scope"] : keys)];
 }
 

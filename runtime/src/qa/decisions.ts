@@ -2,7 +2,7 @@ import { AgentOpsError } from "../fs/paths.js";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { currentQaAttestation, qaContractsMatch } from "./proof.js";
-import { qaVersionMatches } from "./policy.js";
+import { equivalentQaVersions, qaVersionMatches } from "./policy.js";
 import type { FileQaStore } from "./store.js";
 import type { QaControl, QaOriginalReplay, QaPlan, QaReference, QaReport, QaState, QaUsage, QaVersion } from "./types.js";
 
@@ -116,8 +116,10 @@ export interface QaShow {
 }
 const VERSION_KEYS = ["taskId", "goalHash", "taskContractHash", "treeContractHash", "scopeHash", "policyHash", "configHash",
   "candidateCommit", "sourceFingerprint"] as const;
+/** Against whichever equivalent version is closest, so a key that no longer binds is never named as a change. */
 const changedKeys = (saved: QaVersion | null | undefined, current: QaVersion | undefined): string[] | null =>
-  saved == null || current === undefined ? null : VERSION_KEYS.filter(k => saved[k] !== current[k]);
+  saved == null || current === undefined ? null : equivalentQaVersions(current).map(version => VERSION_KEYS.filter(k => saved[k] !== version[k]))
+    .reduce((closest, keys) => keys.length < closest.length ? keys : closest);
 /** The newest saved planner failure for this task: planning writes one private diagnostics file per failed session. */
 async function lastPlannerFailure(store: FileQaStore, taskId: string): Promise<{reason: string; diagnostics: string; at: string | null} | null> {
   const directory = join(store.directory, "planning-diagnostics");

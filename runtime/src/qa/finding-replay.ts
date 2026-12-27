@@ -101,8 +101,10 @@ async function reportsSinceSeal(store: FileQaStore, control: QaControl, version:
   for (const {reference, revision, report, correction} of cursor.state === "passed" ? await sealedCorrections(store, cursor) : []) {
     const valid = await validCorrection(store, report).catch(() => false);
     // Another contract is planned, authored and executed anew. The proven seal closed its finding there,
-    // so neither the origin nor a copy carried by a later report returns.
-    if (valid && (revision !== cursor.revision || !qaContractsMatch(report.version, version))) {
+    // so neither the origin nor a copy carried by a later report returns. A binding-only revision counts as another
+    // contract here (a copy carries no equivalent versions): its finding stays closed by the proof sealed before it,
+    // which keeps validating exactly, while plan and seal still follow the equivalence.
+    if (valid && (revision !== cursor.revision || !qaContractsMatch(report.version, {...version}))) {
       closed.push(...(await store.get({...correction.origin, kind: "report"})).findings.map(findingKey));
       continue;
     }

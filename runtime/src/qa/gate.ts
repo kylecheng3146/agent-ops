@@ -8,7 +8,7 @@ import { sha256 } from "../fs/hash.js";
 import { AgentOpsError } from "../fs/paths.js";
 import { goalHash, qaTaskContractHash, qaTreeContractHash, taskContractHash, treeContractHash } from "../task/contract.js";
 import { FileTaskStore, type StoredTaskRecord } from "../task/store.js";
-import { withLegacyQaVersion } from "./policy.js";
+import { withEquivalentQaVersions } from "./policy.js";
 import { qaHistory } from "./decisions.js";
 import { sealedCorrections } from "./finding-replay.js";
 import { currentQaAttestation } from "./proof.js";
@@ -34,7 +34,38 @@ export function qaDeliveryTree(records: readonly StoredTaskRecord[], rootId: str
     grown = false;
     for (const r of live) if (r.task.parentTaskId !== undefined && ids.has(r.task.parentTaskId) && !ids.has(r.task.id)) {ids.add(r.task.id); grown = true;}
   }
-  return [root, ...live.filter(r => r.task.id !== rootId && ids.has(r.task.id)).sort((a, b) => a.task.id < b.task.id ? -1 : 1)];
+  const tree = [root, ...live.filter(r => r.task.id !== rootId && ids.has(r.task.id)).sort((a, b) => a.task.id < b.task.id ? -1 : 1)];
+  for (const {task, revisions} of tree) REVISIONS.set(task, revisions ?? []);
+  return tree;
+}
+/** The recorded revisions of each task a delivery tree handed out; a task from anywhere else has none and gets no leniency. */
+const REVISIONS = new WeakMap<AgentTask, NonNullable<StoredTaskRecord["revisions"]>>();
+/**
+ * What QA was asked to test. It writes and runs its own tests, so which checks and files prove a criterion in the
+ * developer's own verification is left out; verify, both reviews and completion still bind them in full.
+ */
+const testedContract = (task: AgentTask): string => qaTaskContractHash({...task, criteria: task.criteria.map(c =>
+  c.acceptance === undefined ? c : {...c, acceptance: {...c.acceptance, bindings: []}})});
+/**
+ * Every tree of recorded task states that differ from the current ones only in their own bindings. Each task is taken
+ * on its own, so neither revision timestamps (which can be equal) nor a real change to another task drop a state.
+ * ponytail: the product is capped at MAX_REBOUND_TREES; per-task hashes in the sealed version would avoid the product.
+ */
+const MAX_REBOUND_TREES = 256;
+function reboundTrees(tasks: readonly AgentTask[]): AgentTask[][] {
+  const states = tasks.map(task => {
+    const tested = testedContract(task), seen = new Set([qaTaskContractHash(task)]);
+    return [task, ...(REVISIONS.get(task) ?? []).flatMap(({previousTask}) => {
+      const hash = qaTaskContractHash(previousTask);
+      if (testedContract(previousTask) !== tested || seen.has(hash)) return [];
+      seen.add(hash);
+      return [previousTask];
+    })];
+  });
+  // Fail closed: past the cap no earlier contract matches, so QA is planned again instead of a large product being built.
+  if (states.reduce((count, options) => count * options.length, 1) > MAX_REBOUND_TREES) return [];
+  // The first combination is the current tree itself.
+  return states.reduce<AgentTask[][]>((trees, options) => trees.flatMap(tree => options.map(task => [...tree, task])), [[]]).slice(1);
 }
 /** Which tasks the delivery integrates; their contracts are bound separately by the tree hash. */
 export function qaScopeHash(taskIds: readonly string[]): string {
@@ -46,9 +77,11 @@ export function qaDeliveryVersion(input: {readonly tasks: readonly AgentTask[]; 
   const root = input.tasks[0]!;
   const shared = {taskId: root.id, goalHash: goalHash(root), scopeHash: qaScopeHash(input.tasks.map(t => t.id)), policyHash: root.qa!.policyHash};
   const tail = {candidateCommit: input.candidateCommit, sourceFingerprint: input.sourceFingerprint};
-  return withLegacyQaVersion(
-    {...shared, taskContractHash: qaTaskContractHash(root), treeContractHash: qaTreeContractHash(input.tasks), configHash: qaConfigHash(input.config), ...tail},
-    {...shared, taskContractHash: taskContractHash(root), treeContractHash: treeContractHash(input.tasks), configHash: calculateConfigHash(input.config), ...tail});
+  const version = (tasks: readonly AgentTask[]): QaVersion =>
+    ({...shared, taskContractHash: qaTaskContractHash(tasks[0]!), treeContractHash: qaTreeContractHash(tasks), configHash: qaConfigHash(input.config), ...tail});
+  return withEquivalentQaVersions(version(input.tasks), [
+    {...shared, taskContractHash: taskContractHash(root), treeContractHash: treeContractHash(input.tasks), configHash: calculateConfigHash(input.config), ...tail},
+    ...reboundTrees(input.tasks).map(version)]);
 }
 /** Only config that changes how QA cases execute binds QA: the acceptance runners and the qa field itself. */
 export function qaConfigHash(config: AgentOpsConfig): string {

@@ -50,7 +50,10 @@ PASS 是必要的交付 gate，與 verify 和兩輪全新審查並列，不取�
    目標、QA task 與 tree 契約、範圍、config 與 QA 政策。QA 契約涵蓋目標、標題、
    intent、驗收條件，以及 surface 中只有 included 的 `{id, path}` 集合（子 task 則是
    `covers`）：重新分類 surface（排除、dismissed、UNKNOWN、scenarios、behavior 文字）
-   不會讓封存過期；新增或移動 included surface 則會。其他任何後續變更都會讓它過期；
+   不會讓封存過期；新增或移動 included surface 則會。
+   只改驗收條件 `acceptance.bindings`（你自己驗證用的檢查與素材）的 `task revise`
+   也會保留計畫與封存（包括靠已核准的測試修正封存的情況），因為 QA 自己撰寫並執行測試；`verify`、兩輪審查與完成檢查仍
+   綁定新的 bindings。條件的文字、mode 與 baseline 一律綁定。其他任何後續變更都會讓它過期；
    候選版本不變時直接重用，不呼叫模型；候選版本移動時，只重新執行既有素材，不開新的
    工作階段。config 只透過 `verification.acceptanceRunners` 與 `qa` 欄位綁定 QA，
    修改審查角色、驗證指令或其他設定都不會讓封存與計畫失效。1.4.1 以前封存或規劃的

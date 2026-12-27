@@ -149,8 +149,8 @@ async function fixture(check) {
   }
 }
 // A session attached to a task turns the next creation into its subtask, so a second root needs its own session.
-const enrolledRoot = async (f, criterionId = 'behavior', sessionId = 'developer-session', goal = 'Users get the answer two with independent QA') => (await f.service().create({title: 'Deliver with independent QA',
-  goal, criteria: criteria(criterionId), sessionId})).task;
+const enrolledRoot = async (f, criterionId = 'behavior', sessionId = 'developer-session', goal = 'Users get the answer two with independent QA', list = criteria(criterionId)) => (await f.service().create({title: 'Deliver with independent QA',
+  goal, criteria: list, sessionId})).task;
 
 /** Test-only two-session PASS review, so the next gate after QA can be observed; never production review output. */
 async function reviewed(f, task, fingerprint, head) {
@@ -170,8 +170,8 @@ async function reviewed(f, task, fingerprint, head) {
     primaryReportDigest: reviewReportDigest(report), adversarialReportDigest: reviewReportDigest(second), reportArtifact, createdAt: at});
 }
 
-async function pairedDelivery(f, mixed = false, correction = false) {
-  const root = correction ? await enrolledRoot(f, 'behavior', 'developer-session', 'Users get a positive answer') : await enrolledRoot(f);
+async function pairedDelivery(f, mixed = false, correction = false, list = undefined) {
+  const root = correction ? await enrolledRoot(f, 'behavior', 'developer-session', 'Users get a positive answer', list) : await enrolledRoot(f);
   const plan = planFor(root.id, 'behavior', 'answer-two');
   if (correction) plan.cases[0].expected = 'The answer is positive';
   plan.cases[0].mode = 'invariant';
@@ -198,8 +198,8 @@ async function recordFailure(f, ref) {
   for (const {checkId} of run.results) await f.store.recordFailedRun(version.taskId, {runnerId, checkId, materialDigest, commit}, ref);
 }
 
-async function correctionTrial(f, variant) {
-  const {root, events, judgment, plan, run} = await pairedDelivery(f, false, true);
+async function correctionTrial(f, variant, list = undefined) {
+  const {root, events, judgment, plan, run} = await pairedDelivery(f, false, true, list);
   judgment.disposition = 'test-correction';
   judgment.reason = 'Equality to two rejects other positive answers.';
   judgment.location = material(root.id) + ':4';
@@ -712,6 +712,49 @@ export const deliveryChecks = {
     await assert.rejects(qaProofMaterials(f.store, proof, attempts[0], f.root), {code: 'QA_MATERIAL_MISSING'});
     f.store.readMaterial = read;
   }),
+  // A seal that rests on an approved test correction survives a binding-only revision and a moved candidate.
+  'qa-correction-rebound': () => fixture(async f => {
+    if (!darwin) return;
+    const {taskContractHash} = await load('runtime/src/task/contract.js');
+    const bound = paths => [{id: 'behavior', description: 'Observable behavior', verifierIds: ['tests'],
+      acceptance: {mode: 'behavioral', baselineCommit: f.baseline, bindings: [{runnerId: 'qa-runner', checkIds: ['answer-two'], redCheckIds: ['answer-two'],
+        materials: paths.map(path => ({path, role: 'test'}))}]}}, criteria('behavior')[1]];
+    const {result, run, plan, events} = await correctionTrial(f, 'correct', bound(['test.mjs']));
+    assert.equal(result.state, 'passed', result.blockers?.join(', '));
+    assert.ok((await f.store.get(result.report)).correction, 'The seal rests on a test correction');
+    const id = result.taskId, before = taskContractHash((await f.record(id)).task);
+    let minute = 0;
+    const later = () => f.service(config, {now: () => new Date(Date.parse(at) + ++minute * 60_000).toISOString()});
+    await later().revise(id, {expectedContractHash: before, criteria: bound(['feature.mjs']), reason: 'Rebind'});
+    assert.notEqual(taskContractHash((await f.record(id)).task), before, 'The developer contract moved');
+    const spent = [f.planner.calls, f.calls.length];
+    // Spending is off: a seal that did not survive cannot buy a new plan here.
+    const kept = await run({spend: false});
+    assert.deepEqual({state: kept.state, sessions: kept.sessions}, {state: 'passed', sessions: 0}, `A rebind keeps the corrected seal: ${kept.blockers?.join(', ')}`);
+    await f.commit(4, false, 'notes');
+    const moved = await run({spend: false});
+    assert.deepEqual({state: moved.state, sessions: moved.sessions}, {state: 'passed', sessions: 0},
+      `The moved candidate reruns the stored corrected test and seals again: ${moved.blockers?.join(', ')}`);
+    assert.ok(!moved.blockers?.includes('correction:ineligible'));
+    assert.deepEqual([f.planner.calls, f.calls.length], spent, 'No planner, author or adjudicator was called');
+    // An explicit replan under the rebound contract makes no new comparison: the proof sealed before the rebind closed the finding.
+    const judged = events.filter(e => e.role === 'adjudicator').length;
+    f.planner.answer = plan;
+    await run({planOnly: true, explicit: true, replan: {reason: 'Fresh tests under the rebound contract'}});
+    const fresh = await run({});
+    assert.equal(fresh.state, 'passed', `A fresh plan under the rebound contract passes: ${fresh.blockers?.join(', ')}`);
+    assert.equal(events.filter(e => e.role === 'adjudicator').length, judged, 'and needs no new comparison');
+    // A real change after those reseals is planned and authored anew; the proof sealed before the rebind still closes its finding.
+    const reworded = bound(['feature.mjs']);
+    reworded[0].description = 'Observable behavior, stated anew';
+    await later().revise(id, {expectedContractHash: taskContractHash((await f.record(id)).task), criteria: reworded, reason: 'Reword'});
+    f.planner.answer = plan;
+    const replanned = await run({});
+    assert.ok(replanned.sessions > 0, 'The real change needs a new plan');
+    assert.equal(replanned.state, 'passed', `QA under the new contract passes: ${replanned.blockers?.join(', ')}`);
+    const {checkQaDeliveryEvidence} = await load('runtime/src/qa/gate.js');
+    assert.equal(await checkQaDeliveryEvidence(await f.record(id), {root: f.root, config, sourceFingerprint: await f.fingerprint()}), null, 'and that seal is current');
+  }),
   'qa-correction-case-set': () => fixture(async f => {
     const {result, events} = await correctionTrial(f, 'extra');
     const report = await f.store.get(result.report);
@@ -1090,6 +1133,146 @@ export const deliveryChecks = {
     await writeFile(path, content);
     await f.git(['notes', '--ref=agent-ops', 'add', '-f', '-m', `session: developer-session\nreceipt: ${path}\nreceipt-sha256: ${hash(content)}`, head]);
     await assert.rejects(readDeliveredReceipt({git: gitDep, mainRoot: f.root, commonDir: join(f.root, '.git'), path}), {code: 'FOLLOWUP_RECEIPT_INVALID'});
+  }),
+
+  // QA writes its own tests, so which checks prove a criterion for the developer is not part of what QA was asked to test.
+  'qa-developer-binding-revision': () => fixture(async f => {
+    if (!darwin) return;
+    const {checkQaDeliveryEvidence, qaDeliveryTree, qaDeliveryVersion} = await need('runtime/src/qa/gate.js', 'checkQaDeliveryEvidence', 'qaDeliveryTree', 'qaDeliveryVersion');
+    const {showQa} = await load('runtime/src/qa/decisions.js');
+    const {taskContractHash} = await load('runtime/src/task/contract.js');
+    const bound = (id, paths, patch = {}, description = 'Observable behavior') => [{id, description, verifierIds: ['tests'],
+      acceptance: {mode: 'behavioral', baselineCommit: f.baseline, bindings: [{runnerId: 'qa-runner', checkIds: ['answer-two'], redCheckIds: ['answer-two'],
+        materials: paths.map(path => ({path, role: 'test'}))}], ...patch}}, criteria(id)[1]];
+    let minute = 0;
+    const service = () => f.service(config, {now: () => new Date(Date.parse(at) + ++minute * 60_000).toISOString()});
+    const contract = async id => taskContractHash((await f.record(id)).task);
+    const revise = async (id, next, patch = {}) => await service().revise(id, {expectedContractHash: await contract(id), criteria: next, reason: 'Revise', ...patch});
+    const root = (await service().create({title: 'Deliver with independent QA', goal: 'Users get the answer two with independent QA',
+      criteria: bound('behavior', ['test.mjs']), sessionId: 'developer-session'})).task;
+    const child = (await service().create({title: 'Child', parentTaskId: root.id, criteria: bound('part', ['test.mjs'])})).task;
+    const evidence = async () => await checkQaDeliveryEvidence(await f.record(root.id), {root: f.root, config, sourceFingerprint: await f.fingerprint()});
+    f.planner.answer = planFor(root.id, 'behavior', 'answer-two');
+    f.planner.answer.cases[0].criterionIds.push('part');
+    await f.commit(2);
+    assert.equal((await f.orchestrate(root.id)).state, 'passed');
+    const spent = () => [f.planner.calls, f.calls.length];
+    const paid = spent(), before = await contract(root.id);
+
+    // Root and child each rebind twice: the sealed proof still names this delivery and nothing is called.
+    for (const paths of [['test.mjs', 'feature.mjs'], ['feature.mjs']]) for (const [id, criterion] of [[root.id, 'behavior'], [child.id, 'part']])
+      await revise(id, bound(criterion, paths));
+    assert.equal(await evidence(), null, 'A new binding keeps the seal');
+    assert.notEqual(await contract(root.id), before, 'verify, review and completion evidence binds the task contract, which moved');
+    const rebound = await f.orchestrate(root.id);
+    assert.deepEqual({state: rebound.state, sessions: rebound.sessions}, {state: 'passed', sessions: 0});
+    const version = async () => qaDeliveryVersion({tasks: qaDeliveryTree((await f.tasks.read()).tasks, root.id).map(r => r.task), config,
+      candidateCommit: f.git(['rev-parse', 'HEAD']), sourceFingerprint: await f.fingerprint()});
+    assert.deepEqual((await showQa(f.store, root.id, await version())).explain.planChanged, [], 'qa show names no change that voids nothing');
+    const loose = structuredClone((await f.tasks.read()).tasks.map(r => r.task));
+    assert.deepEqual((await showQa(f.store, root.id, qaDeliveryVersion({tasks: loose, config, candidateCommit: f.git(['rev-parse', 'HEAD']),
+      sourceFingerprint: await f.fingerprint()}))).explain.planChanged, ['taskContractHash', 'treeContractHash'], 'A task without its recorded revisions matches only its own contract');
+
+    // A new commit runs the stored tests again, still without a planner or author.
+    await f.commit(2, false, 'notes');
+    assert.equal((await evidence())?.code, 'QA_REQUIRED', 'A moved candidate still needs its own run');
+    const moved = await f.orchestrate(root.id);
+    assert.deepEqual({state: moved.state, sessions: moved.sessions}, {state: 'passed', sessions: 0});
+    assert.equal(await evidence(), null);
+    assert.deepEqual(spent(), paid);
+
+    // Anything QA was asked to test still voids it: the wording, the proof mode, the baseline, or a child's criterion.
+    const change = async (id, next, patch = {}, ...then) => {
+      const before = await readFile(join(f.root, '.agent-ops/tasks/state.json'), 'utf8');
+      await revise(id, next, patch);
+      for (const later of then) await revise(id, later);
+      const problem = await evidence();
+      const planned = await f.orchestrate(root.id, {spend: false});
+      await writeFile(join(f.root, '.agent-ops/tasks/state.json'), before);
+      return [problem?.code, planned.blockers];
+    };
+    const stale = ['QA_REQUIRED', ['qa:session-required']];
+    assert.deepEqual(await change(root.id, bound('behavior', ['feature.mjs'], {}, 'Another behavior')), stale);
+    assert.deepEqual(await change(root.id, bound('behavior', ['feature.mjs'], {mode: 'review-only', bindings: [], reviewOnlyReason: 'Prose'})), stale);
+    assert.deepEqual(await change(child.id, bound('part', ['feature.mjs'], {}, 'Another part')), stale);
+    assert.deepEqual(await change(root.id, bound('behavior', ['feature.mjs'], {}, 'Another behavior'), {}, bound('behavior', ['test.mjs'], {}, 'Another behavior')), stale,
+      'A later binding revision does not hide the earlier change');
+    // An added criterion or another verifier list is a real change too, alone or with a binding revision.
+    const extra = {id: 'extra', description: 'Another observable behavior', verifierIds: ['tests']};
+    assert.deepEqual(await change(root.id, [...bound('behavior', ['feature.mjs']), extra]), stale, 'An added criterion voids QA');
+    assert.deepEqual(await change(root.id, [...bound('behavior', ['test.mjs']), extra]), stale, 'and also with a binding revision');
+    const unverified = bound('behavior', ['feature.mjs']); unverified[0].verifierIds = [];
+    assert.deepEqual(await change(root.id, unverified), stale, 'Another verifier list voids QA');
+    const baseline = f.git(['rev-parse', 'HEAD~1']);
+    assert.deepEqual(await change(root.id, bound('behavior', ['feature.mjs']), {baseline}), stale);
+    assert.deepEqual(await change(root.id, bound('behavior', ['test.mjs']), {baseline}), stale, 'A binding changed along with the baseline hides nothing');
+    assert.equal(await evidence(), null, 'The restored contract is current again');
+  }),
+
+  // Revision timestamps, restored wording and the combination cap of the binding-only equivalence.
+  'qa-binding-revision-edges': () => fixture(async f => {
+    if (!darwin) return;
+    const {checkQaDeliveryEvidence} = await need('runtime/src/qa/gate.js', 'checkQaDeliveryEvidence');
+    const {taskContractHash} = await load('runtime/src/task/contract.js');
+    let n = 0;
+    const bound = (id, description = 'Observable behavior') => [{id, description, verifierIds: ['tests'],
+      acceptance: {mode: 'behavioral', baselineCommit: f.baseline, bindings: [{runnerId: 'qa-runner', checkIds: [`answer-${++n}`],
+        redCheckIds: [`answer-${n}`], materials: [{path: 'test.mjs', role: 'test'}]}]}}, criteria(id)[1]];
+    let clock = 0, frozen = false;
+    const service = () => f.service(config, {now: () => new Date(Date.parse(at) + (frozen ? clock : ++clock) * 60_000).toISOString()});
+    const revise = async (id, next) => await service().revise(id, {expectedContractHash: taskContractHash((await f.record(id)).task), criteria: next, reason: 'Revise'});
+    const root = (await service().create({title: 'Deliver with independent QA', goal: 'Users get the answer two with independent QA',
+      criteria: bound('behavior'), sessionId: 'developer-session'})).task;
+    const child = (await service().create({title: 'Child', parentTaskId: root.id, criteria: bound('part')})).task;
+    const evidence = async () => (await checkQaDeliveryEvidence(await f.record(root.id), {root: f.root, config, sourceFingerprint: await f.fingerprint()}))?.code ?? null;
+    f.planner.answer = planFor(root.id, 'behavior', 'answer-two');
+    f.planner.answer.cases[0].criterionIds.push('part');
+    await f.commit(2);
+    assert.equal((await f.orchestrate(root.id)).state, 'passed');
+
+    // A root rebind, a reseal on a moved candidate, then a child rebind in the very same instant as the root rebind.
+    await revise(root.id, bound('behavior'));
+    await f.commit(2, false, 'moved');
+    assert.equal((await f.orchestrate(root.id, {spend: false})).state, 'passed');
+    frozen = true;
+    await revise(child.id, bound('part'));
+    await revise(root.id, bound('behavior'));
+    frozen = false;
+    assert.equal(await evidence(), null, 'Revisions sharing one timestamp on either side of the seal still match it');
+
+    // Restoring the wording after a real change matches the QA sealed for that wording again.
+    await revise(root.id, bound('behavior', 'Another behavior'));
+    assert.equal(await evidence(), 'QA_REQUIRED', 'The changed wording voids QA');
+    await revise(root.id, bound('behavior'));
+    assert.equal(await evidence(), null, 'The restored wording, with other bindings, is the sealed delivery again');
+
+    // The root now has 4 binding-only states (the changed wording is not one) and the child 2; the cap is 256 combinations.
+    for (let i = 0; i < 14; i++) await revise(child.id, bound('part'));
+    for (let i = 0; i < 11; i++) await revise(root.id, bound('behavior'));
+    assert.equal(await evidence(), null, '16 x 15 = 240 combinations still match');
+    await revise(root.id, bound('behavior'));
+    assert.equal(await evidence(), null, '16 x 16 = 256 combinations still match');
+    await revise(root.id, bound('behavior'));
+    assert.equal(await evidence(), 'QA_REQUIRED', '17 x 16 = 272 combinations match no earlier contract: QA is planned again');
+  }),
+
+  // A binding-only revision never closes a finding that was not validly closed.
+  'qa-binding-revision-open-finding': () => fixture(async f => {
+    if (!darwin) return;
+    const {taskContractHash} = await load('runtime/src/task/contract.js');
+    const bound = paths => [{id: 'behavior', description: 'Observable behavior', verifierIds: ['tests'],
+      acceptance: {mode: 'behavioral', baselineCommit: f.baseline, bindings: [{runnerId: 'qa-runner', checkIds: ['answer-two'], redCheckIds: ['answer-two'],
+        materials: paths.map(path => ({path, role: 'test'}))}]}}, criteria('behavior')[1]];
+    const {root, run} = await pairedDelivery(f, false, true, bound(['test.mjs']));
+    const failed = await run();
+    assert.notEqual(failed.state, 'passed', 'The paired failure blocks');
+    const later = f.service(config, {now: () => new Date(Date.parse(at) + 60 * 60_000).toISOString()});
+    await later.revise(root.id, {expectedContractHash: taskContractHash((await f.record(root.id)).task), criteria: bound(['feature.mjs']), reason: 'Rebind'});
+    const rebound = await run({spend: false});
+    assert.equal(rebound.state, failed.state, 'QA stays blocked after a binding-only revision');
+    for (const finding of failed.blockers.filter(b => b.startsWith('finding:')))
+      assert.ok(rebound.blockers.includes(finding), `${finding} still blocks: ${rebound.blockers.join(', ')}`);
+    assert.ok(failed.blockers.some(b => b.startsWith('finding:')), 'The failure names its finding');
   }),
 
   // Many QA cases outgrow the 64 KiB packet: both reviewers then read the same data, whole, from the manifest.
