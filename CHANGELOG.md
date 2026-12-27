@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
 - A fresh reviewer answer whose finding cites a file it did not list as
   inspected is no longer discarded as `NOT_RUN unparseable-output`
   (`INVALID_FINDING_LINK`). The cited path is added to
