@@ -1254,6 +1254,13 @@ export const deliveryChecks = {
     assert.equal(await evidence(), null, '16 x 16 = 256 combinations still match');
     await revise(root.id, bound('behavior'));
     assert.equal(await evidence(), 'QA_REQUIRED', '17 x 16 = 272 combinations match no earlier contract: QA is planned again');
+    // Past the cap, newly planned QA still seals and stays current for its own exact contract.
+    f.planner.answer = planFor(root.id, 'behavior', 'answer-two');
+    f.planner.answer.cases[0].criterionIds.push('part');
+    assert.equal((await f.orchestrate(root.id)).state, 'passed');
+    assert.equal(await evidence(), null);
+    const again = await f.orchestrate(root.id, {spend: false});
+    assert.deepEqual({state: again.state, sessions: again.sessions}, {state: 'passed', sessions: 0}, 'and a second run starts no session');
   }),
 
   // A binding-only revision never closes a finding that was not validly closed.
