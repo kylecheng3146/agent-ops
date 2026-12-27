@@ -1017,8 +1017,10 @@ async function attemptTarget(
       if (options.independence !== undefined && reason === "quota-exhausted") {
         const payload = extractReviewObject(target, spawned.stdout);
         const checked = payload && validateReviewReport(payload, request.expectedCriterionIds, request.changedFiles, {normalize: true});
-        if (checked?.ok && reviewReportStatus(checked.value) === "FAIL")
+        if (checked?.ok && reviewReportStatus(checked.value) === "FAIL") {
+          logNormalized(options, target, checked.notes);
           return {kind: "verdict", report: checked.value, sessionId, metrics: metrics()};
+        }
         // Only a provider rejection is replaceable. A broken answer or nonzero PASS is not.
         const text = spawned.stdout.trim();
         if (text && !quotaOnlyOutput(text)) return skip("unparseable-output", "Rejected call also returned review output.");
@@ -1192,7 +1194,7 @@ function logNormalized(
   notes: readonly string[]
 ): void {
   for (const note of notes) {
-    options.onProgress?.(`${target}: normalized finding ${note}`);
+    options.onProgress?.(`${target}: normalized answer ${note}`);
   }
 }
 

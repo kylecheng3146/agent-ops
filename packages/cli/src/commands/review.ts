@@ -1285,10 +1285,14 @@ export async function runReviewCommand(
       try {
         // Attached QA materials exist only in the reviewers' snapshot; the packet already checked their name and content.
         const attached = new Set(packet.contractArtifacts?.map(a => a.path).filter(path => path.startsWith(".agent-ops/tasks/qa-material/")));
+        // A finding may name a file that does not exist (a missing test, a wrong import): such a cited
+        // path may be absent, but it still may not be a symbolic link or leave the repository.
+        const cited = new Set([result.report, result.adversarial?.report].flatMap(report =>
+          report?.findings.flatMap(finding => finding.locations.map(location => location.path)) ?? []));
         await assertSafeSupportingPaths(options.root, [
           ...result.report.supportingFilesInspected,
           ...(result.adversarial?.report.supportingFilesInspected ?? [])
-        ].filter(path => !attached.has(path)));
+        ].filter(path => !attached.has(path)), cited);
       } catch (error) {
         if (scopeReason(error) === "unsafe-review-path") {
           return notRunEnvelope({

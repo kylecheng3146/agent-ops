@@ -7,7 +7,10 @@ All notable changes to the project are documented here.
 - A fresh reviewer answer whose finding cites a file it did not list as
   inspected is no longer discarded as `NOT_RUN unparseable-output`
   (`INVALID_FINDING_LINK`). The cited path is added to
-  `supportingFilesInspected` with a progress note. Unsafe paths, unknown
+  `supportingFilesInspected` with a progress note, and a cited file that does
+  not exist (a missing test, a wrong import) no longer turns the finished review
+  into `unsafe-review-path`; a symbolic link or a path leaving the repository
+  still does. Unsafe paths, unknown
   criterion links, blockers on PASS criteria and an omitted changed file are
   still rejected, and stored reports are still validated strictly.
 

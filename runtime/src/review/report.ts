@@ -41,7 +41,7 @@ export interface ReviewValidationError {
 }
 
 export type ReviewReportValidation =
-  /** `notes` names each finding whose severity/blocking conflict was normalized. */
+  /** `notes` names each finding whose severity/blocking conflict was normalized, and each cited path added to supportingFilesInspected. */
   | { readonly ok: true; readonly value: ReviewReport; readonly notes: readonly string[] }
   | { readonly ok: false; readonly errors: readonly ReviewValidationError[] };
 

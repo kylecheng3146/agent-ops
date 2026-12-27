@@ -434,6 +434,25 @@ test("review requires current PASS evidence before it spawns", async () => {
     });
     assert.equal(unsafeAdversarialSupportingPath.data?.result.reason, "unsafe-review-path");
 
+    // A finding that cites a missing file (its supporting path added by normalization) keeps the verdict.
+    const citedMissingPath = await runReviewCommand({
+      args: parseArgs(["review", "--task", record.task.id, "--yes", "--rerun"]), authorized: true, tasks,
+      sessionId: SESSION, root, gitRunner, config: REVIEW_CONFIG,
+      policyConfigHash: calculateConfigHash(REVIEW_CONFIG), evidenceStore,
+      targets: ["codex"],
+      execute: async (request) => {
+        const complete = completePassing(request, ["src/reviewed.ts"]);
+        const report = {
+          ...complete.report,
+          supportingFilesInspected: ["missing-cited.test.ts"],
+          findings: [{severity: "minor" as const, blocking: false, title: "Missing test.", details: "The test file does not exist.",
+            locations: [{path: "missing-cited.test.ts"}], evidence: ["missing-cited.test.ts"], recommendation: "Add it.", criterionIds: []}]
+        };
+        return {...complete, report};
+      }
+    });
+    assert.equal(citedMissingPath.status, "ok", JSON.stringify({reason: citedMissingPath.data?.result.reason, status: citedMissingPath.data?.result.status, errors: citedMissingPath.errors}));
+
     const referencesBeforeSourceChange = await tasks.status({ sessionId: SESSION });
     const sourceChanged = await runReviewCommand({
       args: parseArgs(["review", "--task", record.task.id, "--yes", "--rerun"]), authorized: true, tasks,

@@ -184,9 +184,10 @@ export function isReviewerPolicyPath(path: string): boolean {
 
 export async function assertSafeSupportingPaths(
   root: string,
-  paths: readonly string[]
+  paths: readonly string[],
+  mayBeMissing: ReadonlySet<string> = new Set()
 ): Promise<void> {
   for (const path of paths) {
-    await assertSafeWorktreePath(root, path, false);
+    await assertSafeWorktreePath(root, path, mayBeMissing.has(path));
   }
 }
