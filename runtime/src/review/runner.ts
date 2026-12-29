@@ -395,7 +395,7 @@ function surfaceBlock(invocation: ReviewInvocation, round: "primary" | "adversar
       "extra `git grep -F` queries in total over these to find copied siblings the change missed; cite each in evidence."]),
     ...(truncated.length === 0 ? [] : [`Derived queries never searched (over the 400-per-kind cap): ` +
       `${truncated.map(row => `${row.dropped} ${row.source}`).join(", ")}. Discovery did not gate siblings of these later diff ` +
-      "identifiers; spend your hunting queries on the files the change touched last and record what stays unchecked as a residual risk."])
+      "identifiers; spend your hunting queries on the files the change touched last and record what stays unchecked in the evidence of surface-coverage."])
   ];
 }
 

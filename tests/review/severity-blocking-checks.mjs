@@ -100,6 +100,11 @@ export const severityBlockingChecks = {
       }
     }
     assert.ok(assessment.includes('Use no findings or residualRisks; this overrides the finding and residualRisks instructions below.'), 'the followup assessment rule wins');
+    // Truncated discovery adds its own instruction to the second round; it must not send unchecked content back to residual risks.
+    const truncated = buildAdversarialPrompt({...invocation, packet: {...invocation.packet,
+      surface: {surface: {}, discovery: {truncated: [{source: 'diff-token', dropped: 3}]}}}}, passed);
+    assert.ok(truncated.includes('record what stays unchecked in the evidence of surface-coverage.'));
+    assert.ok(!truncated.includes('as a residual risk'));
   },
   'review-residual-risks-still-validate': async () => {
     const {validateReviewReport} = await load('runtime/src/review/report.js');
