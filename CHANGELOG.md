@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-29
+
 - Reviewers are told that an empty `residualRisks` list is a valid answer and
   that each entry must be a risk a maintainer has to act on, with its trigger
   and consequence. Notes on unchanged behavior no longer belong there, and
