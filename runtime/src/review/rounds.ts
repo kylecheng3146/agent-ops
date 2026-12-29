@@ -53,7 +53,8 @@ export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, 
       if (current && diagnostics.includes(REVIEW_CAP_DIAGNOSTIC)) counts.set(before, Math.max(counts.get(before) ?? 0, REVIEW_ROUND_CAP));
       if ((counts.get(before) ?? 0) >= REVIEW_ROUND_CAP) {
         if (diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC) || (caps === 0 && (approach !== null || text !== before))) {
-          counts.clear();
+          // A new approach or the user's approval allows three more; a changed text only leaves this count behind.
+          if (approach !== null || diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC)) counts.clear();
           caps += 1;
           approachRecorded = false;
         } else {

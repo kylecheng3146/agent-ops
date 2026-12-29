@@ -408,6 +408,12 @@ reports without running a reviewer, including from the main checkout.
 Criteria mode runs/reads one pre-edit advisory, with no time/token budget;
 only --rerun starts another attempt. It never replaces final proof.
 
+Three failed reviews of the same contract text (goal, title, intent, criterion
+ids and descriptions) stop review: surface, check or pin changes keep the count.
+Record a new approach (premise, test, approach) with task revise --approach-file;
+the second time, only the user can continue it, with allow-review. When the same
+criterion fails twice in a row, the result shows both rounds' findings as a hint.
+
 Options:
   --task <id>          Required task whose original criteria are reviewed
   --tree               Cover this task and every non-archived descendant in one two-round review
@@ -442,7 +448,8 @@ Options:
 Allow three more failed reviews of a task that reached the review round cap a
 second time. Refused unless review is waiting for this decision and the new
 approach is recorded. Requires user approval: with the completion gate on agy or
-Claude Code the PreToolUse hook asks the user; on other hosts the agent must ask.
+Claude Code the PreToolUse hook asks the user; other hosts rely on the written rule that the
+agent must ask.
 
 Options:
   --task <id>      Required

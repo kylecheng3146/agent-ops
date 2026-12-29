@@ -131,6 +131,29 @@ export const roundCapChecks = {
       assert.notEqual(await f.capped(), null, 'restoring the text restores its count');
     });
   },
+  'round-cap-restored-text-stays-capped': async () => {
+    await fixture(async f => {
+      await f.fail(3);
+      await f.revise({criteria: [criterion('tests', 'Another design holds.'), criterion('scope')]});
+      assert.equal(await f.capped(), null, 'a changed text leaves the first cap');
+      await f.revise({criteria: ids.map(id => criterion(id))});
+      assert.match(await f.capped() ?? 'review ran', /Only the user can allow more reviews/, 'restoring the text returns to its cap');
+    });
+  },
+  'round-cap-help': async () => {
+    const {runCli} = await load('packages/cli/src/cli.js');
+    const help = async command => {
+      let text = '';
+      assert.equal(await runCli([command, '--help'], {isTTY: false, input: process.stdin, output: process.stdout,
+        writeStdout: value => {text += value;}, writeStderr: value => {text += value;}}, {version: '0.0.0-test'}), 0);
+      return text.replace(/\s+/g, ' ');
+    };
+    const review = await help('review');
+    for (const part of ['same contract text', 'premise, test, approach', '--approach-file', 'allow-review', 'same criterion fails twice in a row'])
+      assert.ok(review.includes(part), `review help: ${part}`);
+    assert.match(await help('task'), /--approach-file/);
+    assert.match(await help('allow-review'), /PreToolUse hook asks the user; other hosts rely on the written rule/);
+  },
   'round-cap-approach-unlock': async () => {
     await fixture(async f => {
       const {parseArgs, contract} = f;
