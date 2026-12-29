@@ -271,8 +271,8 @@ const CONTRACT_INSTRUCTIONS = [
   "An empty residualRisks array is a valid, expected answer. List only a risk " +
     "a maintainer has to act on, and always report such a risk: name what " +
     "triggers it and its consequence. Do not list behavior this change leaves " +
-    "as it was or a limit it accepts on purpose. Put what you could not " +
-    "inspect in the evidence of the criterion it affects.",
+    "as it was. Put what you could not inspect in the evidence of the " +
+    "criterion it affects.",
   "Every FAIL criterion must have at least one blocking finding whose " +
     "criterionIds includes it. Blocking findings may reference only FAIL " +
     "criteria.",
@@ -512,7 +512,7 @@ function assessmentPrompt(invocation: ReviewInvocation, primary?: ReviewReport):
     "You are a read-only current-source finding assessor in an isolated repository. Do not modify files or run repairs.",
     "Assess only the original finding in task data against the current committed source. This is not task verification or completion review.",
     "Return the ordinary review report shape below, with summary exactly PRESENT, ABSENT, or UNKNOWN. PRESENT means the specific original issue is conclusively still present; ABSENT means specific current-source reasoning proves it no longer applies. Otherwise use UNKNOWN.",
-    "Use exactly one result with criterionId followup-assessment and status PASS (a completed assessment, never a verification PASS). Its summary must explain how the current source proves or fails to prove the original claim. Use no findings or residualRisks.",
+    "Use exactly one result with criterionId followup-assessment and status PASS (a completed assessment, never a verification PASS). Its summary must explain how the current source proves or fails to prove the original claim. Use no findings or residualRisks; this overrides the finding and residualRisks instructions below.",
     "For PRESENT or ABSENT, each result evidence entry must be a literal current-source citation in the form path:line: exact nonempty source line. Include each cited path in supportingFilesInspected. Explain the semantic connection in the result summary. Generic tests passing, changed fingerprints, path existence or deletion alone prove nothing. If there is no specific semantic proof, return UNKNOWN.",
     "Reproducible bugs still require subsequent behavioral red-to-green acceptance. This assessment neither repairs nor resolves an item.",
     ...(primary === undefined ? [] : [

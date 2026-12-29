@@ -94,12 +94,12 @@ export const severityBlockingChecks = {
     for (const prompt of [buildReviewPrompt(invocation), buildAdversarialPrompt(invocation, passed), assessment]) {
       for (const rule of ['An empty residualRisks array is a valid, expected answer.',
         'List only a risk a maintainer has to act on, and always report such a risk: name what triggers it and its consequence.',
-        'Do not list behavior this change leaves as it was or a limit it accepts on purpose.',
+        'Do not list behavior this change leaves as it was.',
         'Put what you could not inspect in the evidence of the criterion it affects.']) {
         assert.ok(prompt.includes(rule), `reviewer prompt states: ${rule}`);
       }
     }
-    assert.ok(assessment.includes('Use no findings or residualRisks.'), 'the followup assessment keeps its own rule');
+    assert.ok(assessment.includes('Use no findings or residualRisks; this overrides the finding and residualRisks instructions below.'), 'the followup assessment rule wins');
   },
   'review-residual-risks-still-validate': async () => {
     const {validateReviewReport} = await load('runtime/src/review/report.js');

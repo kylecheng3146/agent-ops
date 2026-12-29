@@ -182,8 +182,8 @@ A residual risk MUST be something a maintainer has to act on; a report with no
 residual risks is valid.
 
 - Trigger: A reviewer writes `residualRisks`.
-- Action: Name what triggers the risk and its consequence. Leave out behavior the change did not alter and limits it accepts on purpose. Put what could not be inspected in the evidence of the criterion it affects.
-- Evidence: Both review prompts state the rule. The report shape is unchanged, and residual risks of a delivered PASS still reach followup.
+- Action: Name what triggers the risk and its consequence. Leave out behavior the change did not alter. Put what could not be inspected in the evidence of the criterion it affects.
+- Evidence: Both review prompts state the rule; a followup assessment uses no residual risks, and its prompt says that this takes precedence. The report shape is unchanged, and residual risks of a delivered PASS still reach followup.
 - Positive: `If the lock expires during a retry, the row is written twice; add a guard before enabling retries.`
 - Negative: `The history is still limited to ten entries, as before.`
 
