@@ -84,6 +84,31 @@ export const severityBlockingChecks = {
     // A cited in-scope changed file the reviewer omitted stays a scope mismatch, not a supporting file.
     refused([finding('minor', false, [], at('other.ts'))], ['source.ts', 'other.ts'], 'INCOMPLETE_SCOPE');
   },
+  // 2026-12-29: 721 of 858 pending followup items were residual risks, mostly notes on unchanged behavior.
+  'review-residual-risks-actionable': async () => {
+    const {buildReviewPrompt, buildAdversarialPrompt} = await load('runtime/src/review/runner.js');
+    const invocation = {harness: 'codex', model: 'm', effort: 'medium', packet: {request: 'Review.',
+      criteria: [{id: 'a', description: 'A.'}], artifactRefs: ['source.ts'], evidenceRequirements: [{criterionId: 'a', requirement: 'test'}]}};
+    const passed = report([result('a', 'PASS')], []);
+    const assessment = buildReviewPrompt({...invocation, followupAssessment: true});
+    for (const prompt of [buildReviewPrompt(invocation), buildAdversarialPrompt(invocation, passed), assessment]) {
+      for (const rule of ['An empty residualRisks array is a valid, expected answer.',
+        'List only a risk a maintainer has to act on, and always report such a risk: name what triggers it and its consequence.',
+        'Do not list behavior this change leaves as it was or a limit it accepts on purpose.',
+        'Put what you could not inspect in the evidence of the criterion it affects.']) {
+        assert.ok(prompt.includes(rule), `reviewer prompt states: ${rule}`);
+      }
+    }
+    assert.ok(assessment.includes('Use no findings or residualRisks.'), 'the followup assessment keeps its own rule');
+  },
+  'review-residual-risks-still-validate': async () => {
+    const {validateReviewReport} = await load('runtime/src/review/report.js');
+    for (const residualRisks of [[], ['A retry after the lock expires can write twice.', 'Second risk.']]) {
+      const parsed = validateReviewReport({...report([result('a', 'PASS')], []), residualRisks}, ['a'], ['source.ts']);
+      assert.equal(parsed.ok, true, JSON.stringify(parsed.errors));
+      assert.deepEqual(parsed.value.residualRisks, residualRisks);
+    }
+  },
   'review-prompt-states-severity-blocking': async () => {
     const {buildReviewPrompt, buildAdversarialPrompt} = await load('runtime/src/review/runner.js');
     const invocation = {harness: 'codex', model: 'm', effort: 'medium', packet: {request: 'Review.',

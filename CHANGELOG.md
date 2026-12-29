@@ -4,6 +4,13 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- Reviewers are told that an empty `residualRisks` list is a valid answer and
+  that each entry must be a risk a maintainer has to act on, with its trigger
+  and consequence. Notes on unchanged behavior or accepted limits no longer
+  belong there, and anything a reviewer could not inspect goes into the evidence
+  of the criterion it affects. The report format and the blocking rules are
+  unchanged.
+
 ## [1.6.0] - 2026-12-27
 
 - A fresh reviewer answer whose finding cites a file it did not list as

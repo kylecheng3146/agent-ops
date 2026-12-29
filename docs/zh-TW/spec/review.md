@@ -137,6 +137,16 @@ PASS MUST 交給第二個規劃的 target 嘗試反駁，且反駁成立時 MUST
 - Positive: `未改動 helper 裡的 critical injection 標為 pre-existing、nonblocking，並收進 followup。`
 - Negative: `未改動檔案中的 caller 因本次變更而壞掉，卻因為那幾行沒被修改就標為 pre-existing。`
 
+## REVIEW-RESIDUAL-001
+
+Residual risk MUST 是維護者需要採取行動的事；沒有 residual risk 的 report 也有效。
+
+- Trigger: reviewer 填寫 `residualRisks`。
+- Action: 寫明觸發條件與後果。不列本次變更沒有改動的行為，也不列刻意接受的限制。無法檢查的內容寫進受影響 criterion 的 evidence。
+- Evidence: 兩輪 review prompt 都載明這條規則。report 格式不變；已交付 PASS 的 residual risk 照舊進入 followup。
+- Positive: `重試期間 lock 過期會讓同一列寫入兩次；啟用重試前要加上防護。`
+- Negative: `歷史紀錄仍然只保留十筆，和以前一樣。`
+
 ## REVIEW-ROUNDS-001
 
 同一份 task contract 的 review 失敗三次後 MUST 停止，要求換方案，而不是再修一輪。

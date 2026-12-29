@@ -268,6 +268,11 @@ const CONTRACT_INSTRUCTIONS = [
     "may be blocking true or false. A defect that must block but is not " +
     "critical is 'important' with blocking true. A pre-existing finding is " +
     "blocking false at any severity.",
+  "An empty residualRisks array is a valid, expected answer. List only a risk " +
+    "a maintainer has to act on, and always report such a risk: name what " +
+    "triggers it and its consequence. Do not list behavior this change leaves " +
+    "as it was or a limit it accepts on purpose. Put what you could not " +
+    "inspect in the evidence of the criterion it affects.",
   "Every FAIL criterion must have at least one blocking finding whose " +
     "criterionIds includes it. Blocking findings may reference only FAIL " +
     "criteria.",
