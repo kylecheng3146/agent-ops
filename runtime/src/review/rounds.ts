@@ -16,7 +16,10 @@ export interface ReviewRounds {
   readonly approachRecorded: boolean;
   /** Approach records since the latest PASS, oldest first. */
   readonly approaches: readonly ApproachRecord[];
+  /** What blocked the latest failed review. */
+  readonly unresolved: Blocking;
 }
+type Blocking = NonNullable<ReviewVerdict["blocking"]>;
 
 const latestPass = (verdicts: readonly ReviewVerdict[]): number =>
   Math.max(-Infinity, ...verdicts.filter(verdict => verdict.status === "PASS").map(verdict => Date.parse(verdict.createdAt)));
@@ -69,12 +72,12 @@ export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, 
   }
   const failed = counts.get(contracts.at(-1)!.text)!.size;
   const capped = failed >= REVIEW_ROUND_CAP;
-  return {failed, capped, needsUser: capped && caps > 0, approachRecorded: capped && approachRecorded, approaches};
+  return {failed, capped, needsUser: capped && caps > 0, approachRecorded: capped && approachRecorded, approaches,
+    unresolved: verdicts.at(-1)?.blocking ?? []};
 }
 
 /** Criteria every surfaced, escaped or QA'd task shares: failing them twice says nothing about one premise. */
 const SHARED_CRITERIA = new Set(["surface-coverage", "qa-proof", "escape-label"]);
-type Blocking = NonNullable<ReviewVerdict["blocking"]>;
 const failedCriteria = (findings: Blocking): Set<string> =>
   new Set(findings.flatMap(finding => finding.criterionIds).filter(id => !SHARED_CRITERIA.has(id.slice(id.lastIndexOf(":") + 1))));
 

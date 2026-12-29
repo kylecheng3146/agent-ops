@@ -23,10 +23,11 @@ All notable changes to the project are documented here.
   and the criteria advisory does not run again.
 - The second cap since the latest PASS is the user's decision: the new
   `agent-ops allow-review --task <id>` allows three more failed reviews. The
-  completion gate asks the user on agy and Claude Code, it is never
-  pre-authorized, and a run worker cannot use it.
-- A review that fails on the same criterion as the previous one now shows the
-  findings of both and asks for the premise the fixes shared. It blocks nothing.
+  completion gate's PreToolUse question asks the user on agy and Claude Code;
+  hosts without it rely on the written rule. The command is never pre-authorized,
+  and a run worker cannot use it.
+- A review that fails on the same criterion as the previous one now prints a hint
+  with the findings of both and asks for the premise the fixes shared. It blocks nothing.
 
 ## [1.6.0] - 2026-12-27
 

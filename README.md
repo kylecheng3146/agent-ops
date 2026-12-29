@@ -210,11 +210,13 @@ requires an attached completed task with two to five criteria, current PASS
 evidence, and a PASS review for the current source fingerprint. It never runs
 tests or review from `Stop`. Error, max-step, and non-idle stops continue. A
 user can approve one fingerprint-bound escape with
-`agent-ops allow-stop --session <conversationId>`. A task that keeps failing
-review stops at a round cap; the second time, only the user can let it be
-reviewed again, with `agent-ops allow-review --task <id>`. How rounds count, the
-approach record and the hint are in
-[REVIEW-ROUNDS-001](docs/en/spec/review.md#review-rounds-001). Use
+`agent-ops allow-stop --session <conversationId>`. Review of a
+task also stops after three failures of the same contract text; audit, check and
+pin changes keep the count. An approach record (`task revise --approach-file`)
+or a changed text lifts the first stop; from the second on, only the user can,
+with `agent-ops allow-review --task <id>`. Hosts without the PreToolUse question
+rely on the written rule. A criterion that fails twice in a row prints a hint.
+See [REVIEW-ROUNDS-001](docs/en/spec/review.md#review-rounds-001). Use
 `agent-ops agy-run -- <agy arguments>` for a process-exit recheck in headless or
 CI use. Codex, Claude Code, and OpenCode retain their existing non-blocking Stop
 behavior in this release.

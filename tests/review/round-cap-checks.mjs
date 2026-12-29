@@ -133,11 +133,15 @@ export const roundCapChecks = {
   },
   'round-cap-restored-text-stays-capped': async () => {
     await fixture(async f => {
-      await f.fail(3);
+      await f.fail(2);
+      const third = await f.save('FAIL');
       await f.revise({criteria: [criterion('tests', 'Another design holds.'), criterion('scope')]});
       assert.equal(await f.capped(), null, 'a changed text leaves the first cap');
+      await f.save('NOT_RUN', {}, third);
       await f.revise({criteria: ids.map(id => criterion(id))});
-      assert.match(await f.capped() ?? 'review ran', /Only the user can allow more reviews/, 'restoring the text returns to its cap');
+      const text = await f.capped() ?? 'review ran';
+      assert.match(text, /Only the user can allow more reviews/, 'restoring the text returns to its cap');
+      assert.match(text, /\[tests\] Defect 3\./, 'with the findings of its latest failure');
     });
   },
   // One source keeps one report. A later review of it must not erase an earlier outcome.

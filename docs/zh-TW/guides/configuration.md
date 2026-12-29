@@ -350,8 +350,14 @@ Git-visible net change 且缺少當前 task、驗證或 review 證據時，才�
 請使用 `agent-ops agy-run -- <agy arguments>`；使用者可核准一次
 `agent-ops allow-stop --session <conversationId>`，該命令在 agy 由官方定義的
 `force_ask` 強制詢問，在 Claude Code 則由 `permissionDecision: ask` 強制詢問。
-`agent-ops allow-review --task <id>` 讓第二次達到 review 次數上限的 task 可以再審，
-以同樣方式詢問使用者；其他 host 或關閉 gate 時，只有文字規則（REVIEW-ROUNDS-001）約束。
+
+同一段 contract 文字（goal、title、intent，以及每個非 pinned finding 的 criterion 的 id 與
+description）的 review 失敗三次後，該 task 的 review 會停止；只改 surface、check 或 pin 不會重新
+計數。第一次停止可用修改文字，或用 `task revise --approach-file <json>` 儲存 approach 記錄
+（`premise`、`test`、`approach`）解除。第二次起只有使用者能以
+`agent-ops allow-review --task <id>` 繼續，詢問方式與 `allow-stop` 相同；沒有 PreToolUse 詢問的
+host 或關閉 gate 時，只靠文字規則約束。同一個 criterion 連續兩次 review 都失敗時，結果會印出提示
+並列出兩次的 finding。詳見 [REVIEW-ROUNDS-001](../spec/review.md#review-rounds-001)。
 
 官方依據：[agy CLI workspace rule file](https://www.antigravity.google/docs/cli/best-practices/)
 與 [Antigravity hook contract](https://www.antigravity.google/docs/hooks/)。

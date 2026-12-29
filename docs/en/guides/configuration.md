@@ -411,9 +411,17 @@ enforces the same gate through its own Stop contract, answering a refusal with
 headless execution use `agent-ops agy-run -- <agy arguments>`; a user-approved
 one-time escape is `agent-ops allow-stop --session <conversationId>`, guarded by
 agy's documented `force_ask` decision and by Claude's `permissionDecision: ask`.
-`agent-ops allow-review --task <id>`, which lets a task that reached the review
-round cap a second time be reviewed again, is guarded the same way; on other
-hosts, or with the gate off, only the written rule (REVIEW-ROUNDS-001) applies.
+
+Review of a task stops after three failed reviews of the same contract text
+(goal, title, intent, and the id and description of every criterion that is not a
+pinned finding); a surface, check or pin change keeps the count. The first stop
+is lifted by a changed text or by an approach record (`premise`, `test`,
+`approach`) saved with `task revise --approach-file <json>`. From the second stop
+on, only the user can continue, with `agent-ops allow-review --task <id>`, which
+is guarded like `allow-stop`; hosts without that PreToolUse question, or with the
+gate off, rely on the written rule. When the same criterion fails in two reviews
+in a row, the result prints a hint with the findings of both. See
+[REVIEW-ROUNDS-001](../spec/review.md#review-rounds-001).
 
 Official references: [agy CLI workspace rule files](https://www.antigravity.google/docs/cli/best-practices/)
 and [Antigravity hook contracts](https://www.antigravity.google/docs/hooks/).

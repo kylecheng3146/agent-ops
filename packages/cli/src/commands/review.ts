@@ -13,7 +13,6 @@ import {
 } from "../../../../runtime/src/review/packet.js";
 import {
   runIndependentReview,
-  type PriorReviewFinding,
   type ReviewAttempt,
   type ReviewRunResult,
   type ReviewVerificationCommandSummary,
@@ -894,7 +893,7 @@ async function persistReviewEvidence(
 const oneLine = (text: string): string => safeTaskText(redactSecrets(text));
 
 /** What stops review at the cap and how to go on. Printed here only, so it costs no context until it happens. */
-function roundCapText(task: AgentTask, rounds: ReviewRounds, unresolved: readonly PriorReviewFinding[]): string {
+function roundCapText(task: AgentTask, rounds: ReviewRounds): string {
   const record = [
     "Write down the premise the failed fixes shared and test it directly. Then save the new approach as a JSON file with exactly these non-empty fields:",
     '  {"premise": "<what every fix so far assumed>", "test": "<how you tested it, and the result>", "approach": "<what you will do differently>"}',
@@ -910,7 +909,7 @@ function roundCapText(task: AgentTask, rounds: ReviewRounds, unresolved: readonl
     ...(rounds.approaches.length === 0 ? ["- none"] : rounds.approaches.flatMap(({premise, test, approach}) =>
       [`- Approach: ${oneLine(approach)}`, `  Premise: ${oneLine(premise)}`, `  Test: ${oneLine(test)}`])),
     "Unresolved blocking findings:",
-    ...(unresolved.length === 0 ? ["- none"] : unresolved.map(finding => `- [${finding.criterionIds.map(oneLine).join(", ")}] ${oneLine(finding.title)}`)),
+    ...(rounds.unresolved.length === 0 ? ["- none"] : rounds.unresolved.map(finding => `- [${finding.criterionIds.map(oneLine).join(", ")}] ${oneLine(finding.title)}`)),
     `${rounds.approachRecorded ? "Now" : "Then"} show the user this list and ask them to choose: allow ${REVIEW_ROUND_CAP} more failed reviews, split or reduce the scope, or stop. ` +
       "Do not choose for them. Only if they allow more reviews:",
     `  agent-ops allow-review --task ${task.id}`, ""].join("\n");
@@ -983,7 +982,7 @@ export async function runReviewCommand(
       const result: ReviewRunResult = {...resultBase, status: "NOT_RUN", reason: "round-cap", taskId: context.taskId};
       const message = "Independent review was not run.";
       return {code: "REVIEW_NOT_RUN", status: "error", errors: [{code: "REVIEW_NOT_RUN", message}], data: {message, result,
-        text: renderReviewResult(result) + roundCapText(own.task, rounds, await findPriorFailingFindings(options.root, context.taskId))}};
+        text: renderReviewResult(result) + roundCapText(own.task, rounds)}};
     }
   }
   const evidenceRequirements: ReviewEvidenceRequirement[] = (
