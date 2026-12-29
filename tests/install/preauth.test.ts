@@ -61,7 +61,7 @@ test("the managed entries are merged in beside the user's own and leave the rest
 
 test("nothing that only the user may approve is pre-authorized", () => {
   for (const entry of CLAUDE_PREAUTH_ALLOW) {
-    assert.doesNotMatch(entry, /trust|allow-stop|init|update|uninstall|config/u, entry);
+    assert.doesNotMatch(entry, /trust|allow-stop|allow-review|init|update|uninstall|config/u, entry);
     assert.match(
       entry,
       /^(Bash\(agent-ops (task|verify|review|batch|worktree|doctor) \*\)|EnterWorktree|Bash\(npx lint-staged \*\))$/u,
@@ -194,7 +194,7 @@ test("the rules cover review, batch, advance and the auth probe", async (t) => {
   assert.equal(CODEX_RULES_CONTENT.match(/"agent-ops", "review"\]/gu)?.length, 2);
   assert.equal(CODEX_RULES_CONTENT.match(/"agent-ops", "task", "advance"\]/gu)?.length, 2);
   assert.match(CODEX_RULES_CONTENT, /"AGENT_OPS_HOST=codex", "AGENT_OPS_HOST=claude", "AGENT_OPS_HOST=agy"/u);
-  assert.doesNotMatch(CODEX_RULES_CONTENT.replace(/not_match = .*/gu, ""), /trust|allow-stop|complete/u);
+  assert.doesNotMatch(CODEX_RULES_CONTENT.replace(/not_match = .*/gu, ""), /trust|allow-stop|allow-review|complete/u);
 
   // When Codex itself is installed, let it judge the file: it also runs every
   // match / not_match example while loading.

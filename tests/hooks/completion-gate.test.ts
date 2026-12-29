@@ -440,6 +440,16 @@ test("a fingerprint-bound permit is consumed by one allowed Stop", async () => {
         { command: "agent-ops", args: ["allow-stop", "--json", "--session", "other-session"] }
       ]
     }))?.code, "COMPLETION_GATE_PERMIT_CONFIRMATION");
+    const review = await gate.handle({
+      event: "command",
+      projectRoot: root,
+      sessionId: SESSION,
+      command: "npx",
+      args: ["agent-ops", "allow-review", "--task", "task-one"],
+      scope: root
+    });
+    assert.equal(review?.code, "COMPLETION_GATE_PERMIT_CONFIRMATION");
+    assert.match(JSON.stringify(review), /reviewed again/u);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

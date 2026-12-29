@@ -250,7 +250,7 @@ fingerprint，因此兩個對話修改同一個 checkout 會互相作廢對方�
   `rules/agent-ops.rules`，內含 `agent-ops review` 與 `doctor --check-auth` 的 allow
   規則（含與不含 `AGENT_OPS_HOST=`），以及 `agent-ops worktree commit` 與
   `npx lint-staged` 的 allow 規則，讓 pre-commit hook 能寫入主 `.git`。`trust`、
-  `allow-stop`、`init`、`update`、`uninstall` 永遠不會被預先授權。關閉 auto 模式或
+  `allow-stop`、`allow-review`、`init`、`update`、`uninstall` 永遠不會被預先授權。關閉 auto 模式或
   `uninstall` 會精確移除這些項目；同名但不是 agent-ops 寫的規則檔不會被動到。
 - opt-in `run` profile 另外在 Claude 與 Codex 授權 `agent-ops run` 與明確選取的
   `agent-ops followup process`。一般 init/update 計畫會列出精確項目；移除 profile
@@ -350,6 +350,8 @@ Git-visible net change 且缺少當前 task、驗證或 review 證據時，才�
 請使用 `agent-ops agy-run -- <agy arguments>`；使用者可核准一次
 `agent-ops allow-stop --session <conversationId>`，該命令在 agy 由官方定義的
 `force_ask` 強制詢問，在 Claude Code 則由 `permissionDecision: ask` 強制詢問。
+`agent-ops allow-review --task <id>` 讓第二次達到 review 次數上限的 task 可以再審，
+以同樣方式詢問使用者；其他 host 或關閉 gate 時，只有文字規則（REVIEW-ROUNDS-001）約束。
 
 官方依據：[agy CLI workspace rule file](https://www.antigravity.google/docs/cli/best-practices/)
 與 [Antigravity hook contract](https://www.antigravity.google/docs/hooks/)。

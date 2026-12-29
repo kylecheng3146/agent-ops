@@ -37,6 +37,7 @@ import {isCovers, parseSurface} from "../surface/schema.js";
 import type {TaskOrigin} from "../escape/origin.js";
 import {declareEscape, resolveOrigin} from "../escape/link.js";
 import {configProposal} from "../escape/rules.js";
+import {approachDiagnostic, REVIEW_APPROVAL_DIAGNOSTIC} from "./approach.js";
 import {logGateCatch} from "../logging/local-log.js";
 import {qaPolicyBinding} from "../qa/policy.js";
 import type {QaPolicyBinding} from "../qa/types.js";
@@ -55,6 +56,10 @@ export interface ReviseTaskInput {
   readonly reason: string;
   readonly diagnostics?: readonly string[];
   readonly baseline?: string;
+  /** {premise, test, approach}: the new approach after repeated failed reviews. */
+  readonly approach?: unknown;
+  /** The user allowed more reviews; set only by approveReviews. */
+  readonly reviewsApproved?: true;
 }
 export interface ReplanTaskInput {
   readonly expectedTreeContractHash: string;
@@ -424,16 +429,19 @@ export class TaskService {
     if (!/^[a-f0-9]{64}$/u.test(input.expectedContractHash) || input.reason.trim() === "" || input.reason.length > 8192 || input.reason.includes("\0") ||
       (input.diagnostics ?? []).some(d => d.length > 4096 || d.includes("\0")))
       throw taskError("TASK_REVISION_INVALID", "Revision requires expected contract and bounded reason/diagnostics.");
+    const diagnostics = [...(input.diagnostics ?? []), ...(input.approach === undefined ? [] : [approachDiagnostic(input.approach)]),
+      ...(input.reviewsApproved === undefined ? [] : [REVIEW_APPROVAL_DIAGNOSTIC])];
     const previous = await this.status({taskId});
     if (previous.status !== "active") throw taskError("TASK_NOT_ACTIVE", "Only active tasks can revise acceptance.");
     if (taskContractHash(previous.task) !== input.expectedContractHash) throw taskError("TASK_CONTRACT_CHANGED", "Task contract changed.");
     if (input.adoptQa === true && previous.task.qa !== undefined && input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined) return previous;
     // With none of them, a revision only rebinds the task to the current configuration (checked below).
-    const rebindOnly = input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined && input.adoptQa === undefined;
+    const rebindOnly = input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined && input.adoptQa === undefined &&
+      input.approach === undefined && input.reviewsApproved === undefined;
     if (rebindOnly && this.#completion === undefined)
       throw taskError("TASK_REVISION_INVALID", "Revision requires criteria, a surface, an origin, or a combination.");
     // Re-declaring the same origin only refreshes its ledger record; the contract and its proof stand.
-    if (input.adoptQa === undefined && input.criteria === undefined && input.surface === undefined && input.origin !== undefined &&
+    if (input.adoptQa === undefined && input.approach === undefined && input.criteria === undefined && input.surface === undefined && input.origin !== undefined &&
         canonicalJson(input.origin) === canonicalJson(previous.task.origin ?? null)) return previous;
     const surface = input.surface === undefined ? previous.task.surface : parseSurface(input.surface);
     // An explicit --baseline moves every typed criterion (e.g. a task opened on the wrong branch); its evidence is then void.
@@ -494,11 +502,16 @@ export class TaskService {
         policyConfigHash, completionBase: null, updatedAt: now,
         revisions: [...(current.revisions ?? []), {previousTask: current.task, previousEvidence: current.evidence,
           previousFailure: current.failureFingerprint, previousHash: input.expectedContractHash,
-          currentHash: taskContractHash(next), reason: input.reason, diagnostics: [...(input.diagnostics ?? [])], at: now}]};
+          currentHash: taskContractHash(next), reason: input.reason, diagnostics, at: now}]};
       const {reviewBase: _reviewBase, noChangePaths: _paths, ...withoutReview} = result;
       replaceTask(state, withoutReview);
       return cloneRecord(withoutReview);
     });
+  }
+
+  /** The user allowed three more failed reviews. The caller has checked that review is stopped and waits for that decision. */
+  async approveReviews(taskId: string, expectedContractHash: string): Promise<StoredTaskRecord> {
+    return await this.revise(taskId, {expectedContractHash, reviewsApproved: true, reason: "The user allowed more reviews of this task."});
   }
 
   /** Adoption is a contract revision, preserving the immutable goal and earlier evidence/history. */

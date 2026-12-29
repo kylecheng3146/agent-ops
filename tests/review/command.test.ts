@@ -61,7 +61,7 @@ test("a third failed review under one contract stops review before any reviewer 
     assert.equal(capped.data?.result.status, "NOT_RUN");
     assert.equal(capped.data?.result.reason, "round-cap");
     assert.match(capped.data?.text ?? "", /round-cap/);
-    assert.match(capped.data?.text ?? "", /agent-ops task revise --task \S+ --expected-contract [a-f0-9]{64} --reason/);
+    assert.match(capped.data?.text ?? "", /agent-ops task revise --task \S+ --expected-contract [a-f0-9]{64} --approach-file <path> --reason/);
     assert.match(capped.data?.text ?? "", /ask the user/);
 
     await tasks.revise(task.id, {

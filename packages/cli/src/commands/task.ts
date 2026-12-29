@@ -319,7 +319,8 @@ export async function runTaskCommand(
         ...(payload === undefined ? {} : {criteria: payload as AcceptanceCriterion[]}),
         ...(options.args.surfaceFile === undefined ? {} : {surface: await surfaceFile(options.args.surfaceFile)}),
         ...(origin === undefined ? {} : {origin}),
-        reason: options.args.reason!, ...(options.args.baseline === undefined ? {} : {baseline: options.args.baseline})
+        reason: options.args.reason!, ...(options.args.baseline === undefined ? {} : {baseline: options.args.baseline}),
+        ...(options.args.approachFile === undefined ? {} : {approach: await jsonFile(options.args.approachFile)})
       });
       // The revision is saved first: an advisory NOT_RUN keeps TASK_REVISED, and a cancelled round throws with it kept.
       return await withCriteriaStatus(await withEscape(taskEnvelope(action, "TASK_REVISED", "Contract revised; obtain a fresh review, and new verification if the criteria or configuration changed.", record),

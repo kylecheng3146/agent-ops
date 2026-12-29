@@ -129,6 +129,7 @@ import { FileQaStore } from "../../../runtime/src/qa/store.js";
 import { runReviewShowCommand } from "./commands/review-show.js";
 import { runEscapesCommand, runEscapesReflectCommand } from "./commands/escapes.js";
 import { targetReflector } from "../../../runtime/src/escape/reflect.js";
+import { runAllowReviewCommand } from "./commands/allow-review.js";
 import { runAllowStopCommand } from "./commands/allow-stop.js";
 import { CompletionGateService } from "../../../runtime/src/hooks/completion-gate.js";
 import {
@@ -664,6 +665,9 @@ process.exitCode = await runCli(
               loadConfig: async (at = root) => (await loadEffectiveConfig(at, "project")).config,
               fingerprint: async base => await qaSourceFingerprint(root, base, true),
               inRun: process.env.AGENT_OPS_RUN_ID !== undefined || await runPolicyContext(root) !== null});
+          }
+          if (args.command === "allow-review") {
+            return await runAllowReviewCommand({ args, root, tasks: taskService, inRun: process.env.AGENT_OPS_RUN_ID !== undefined });
           }
           if (args.command === "allow-stop") {
             const config = (await loadEffectiveConfig(root, "project")).config;

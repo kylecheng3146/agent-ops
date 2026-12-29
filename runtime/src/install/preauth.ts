@@ -10,7 +10,7 @@ import { FileTransaction, type FileOperation } from "../fs/transaction.js";
 /**
  * What a session may do without asking, decided once, when the user confirms
  * init or update: the commands a worktree session runs itself. `trust`,
- * `allow-stop`, `init`, `update` and `uninstall` stay out, so the approvals
+ * `allow-stop`, `allow-review`, `init`, `update` and `uninstall` stay out, so the approvals
  * that are the user's alone remain the user's.
  */
 export const CLAUDE_LOCAL_SETTINGS_PATH = ".claude/settings.local.json";

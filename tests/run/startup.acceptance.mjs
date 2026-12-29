@@ -50,6 +50,7 @@ import {recoveryChecks} from '../qa/recovery-checks.mjs';
 import {redactionChecks} from '../security/redaction-checks.mjs';
 import {batchPrecheckChecks} from '../review/batch-precheck-checks.mjs';
 import {severityBlockingChecks} from '../review/severity-blocking-checks.mjs';
+import {roundCapChecks} from '../review/round-cap-checks.mjs';
 
 const build = resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist');
 const mod = path => import(pathToFileURL(join(build, path)).href);
@@ -193,7 +194,8 @@ const checks = {
   ...redactionChecks,
   ...batchPrecheckChecks,
   ...helperMaterialChecks,
-  ...severityBlockingChecks
+  ...severityBlockingChecks,
+  ...roundCapChecks
 };
 
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-startup';

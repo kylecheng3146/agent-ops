@@ -2,6 +2,7 @@ import type {
   Harness,
   ReviewTargetId,
   AgentOpsConfig,
+  AgentTask,
   VerificationEvidence
 } from "../../../../runtime/src/contracts.js";
 import {
@@ -12,6 +13,7 @@ import {
 } from "../../../../runtime/src/review/packet.js";
 import {
   runIndependentReview,
+  type PriorReviewFinding,
   type ReviewAttempt,
   type ReviewRunResult,
   type ReviewVerificationCommandSummary,
@@ -20,9 +22,7 @@ import {
 import { renderReviewResult } from "../../../../runtime/src/review/render.js";
 import { reviewReportResults } from "../../../../runtime/src/review/report.js";
 import {
-  countFailedReviewRounds,
   findPriorFailingFindings,
-  REVIEW_ROUND_CAP,
   findReviewAttestation,
   invalidateReviewAttestation,
   readReviewReportArtifact,
@@ -31,6 +31,7 @@ import {
   saveReviewReportArtifact,
   type ReviewContractBinding
 } from "../../../../runtime/src/review/attestation.js";
+import { repeatedCriteria, reviewRounds, REVIEW_ROUND_CAP, type RepeatedCriterion, type ReviewRounds } from "../../../../runtime/src/review/rounds.js";
 import {
   detectHostTarget,
   planReviewTargets,
@@ -46,6 +47,7 @@ import {resolveGitCommit} from "../../../../runtime/src/verify/change-surface.js
 import {sha256} from "../../../../runtime/src/fs/hash.js";
 import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../../../../runtime/src/security/permissions.js";
 import {redactSecrets} from "../../../../runtime/src/security/redact.js";
+import {safeTaskText} from "../../../../runtime/src/task/render.js";
 import { FileTaskStore, type StoredTaskRecord } from "../../../../runtime/src/task/store.js";
 import { join } from "node:path";
 import { AgentOpsError } from "../../../../runtime/src/fs/paths.js";
@@ -889,6 +891,39 @@ async function persistReviewEvidence(
   return result;
 }
 
+const oneLine = (text: string): string => safeTaskText(redactSecrets(text));
+
+/** What stops review at the cap and how to go on. Printed here only, so it costs no context until it happens. */
+function roundCapText(task: AgentTask, rounds: ReviewRounds, unresolved: readonly PriorReviewFinding[]): string {
+  const record = [
+    "Write down the premise the failed fixes shared and test it directly. Then save the new approach as a JSON file with exactly these non-empty fields:",
+    '  {"premise": "<what every fix so far assumed>", "test": "<how you tested it, and the result>", "approach": "<what you will do differently>"}',
+    `  agent-ops task revise --task ${task.id} --expected-contract ${taskContractHash(task)} --approach-file <path> --reason "<why the approach changes>"`
+  ];
+  if (!rounds.needsUser) return [
+    `Review failed ${REVIEW_ROUND_CAP} times under this contract text. Stop fixing findings one by one.`, ...record,
+    "A reason, a surface change or a check change alone does not unlock review. If the task itself is wrong, ask the user how to proceed.", ""].join("\n");
+  return [
+    `Review failed ${REVIEW_ROUND_CAP} times again after a change of approach. Only the user can allow more reviews of this task.`,
+    ...(rounds.approachRecorded ? [] : ["First record the approach you propose now.", ...record]),
+    "Approaches recorded so far:",
+    ...(rounds.approaches.length === 0 ? ["- none"] : rounds.approaches.flatMap(({premise, test, approach}) =>
+      [`- Approach: ${oneLine(approach)}`, `  Premise: ${oneLine(premise)}`, `  Test: ${oneLine(test)}`])),
+    "Unresolved blocking findings:",
+    ...(unresolved.length === 0 ? ["- none"] : unresolved.map(finding => `- [${finding.criterionIds.map(oneLine).join(", ")}] ${oneLine(finding.title)}`)),
+    `${rounds.approachRecorded ? "Now" : "Then"} show the user this list and ask them to choose: allow ${REVIEW_ROUND_CAP} more failed reviews, split or reduce the scope, or stop. ` +
+      "Do not choose for them. Only if they allow more reviews:",
+    `  agent-ops allow-review --task ${task.id}`, ""].join("\n");
+}
+
+/** A hint, never a gate: two failures on one criterion often share a wrong premise. */
+function repeatedCriterionText(repeated: readonly RepeatedCriterion[]): string {
+  return repeated.length === 0 ? "" : ["", "The same criterion failed in two reviews in a row:",
+    ...repeated.flatMap(({criterionId, before, now}) => [`- ${oneLine(criterionId)}`,
+      ...before.map(title => `  Previous review: ${oneLine(title)}`), ...now.map(title => `  This review: ${oneLine(title)}`)]),
+    "Before fixing again, write down the premise both fixes shared and test it directly.", ""].join("\n");
+}
+
 export async function runReviewCommand(
   options: ReviewCommandOptions
 ): Promise<CliEnvelope<ReviewCommandData>> {
@@ -942,15 +977,13 @@ export async function runReviewCommand(
   // Before any scope, surface or reviewer cost: a contract that keeps failing
   // needs a new approach, not another round of one-by-one fixes.
   if (context !== undefined && options.root !== undefined) {
-    const own = context.records.find(r => r.task.id === context.taskId)!.task;
-    if (await countFailedReviewRounds(options.root, context.taskId, taskContractHash(own)) >= REVIEW_ROUND_CAP) {
+    const own = context.records.find(r => r.task.id === context.taskId)!;
+    const rounds = await reviewRounds(options.root, own);
+    if (rounds.capped) {
       const result: ReviewRunResult = {...resultBase, status: "NOT_RUN", reason: "round-cap", taskId: context.taskId};
       const message = "Independent review was not run.";
       return {code: "REVIEW_NOT_RUN", status: "error", errors: [{code: "REVIEW_NOT_RUN", message}], data: {message, result,
-        text: renderReviewResult(result) +
-          `Review failed ${REVIEW_ROUND_CAP} times under this contract. Stop fixing findings one by one: reconsider ` +
-          "the approach, then record the new plan (criteria or intent) with a reason, or ask the user how to proceed:\n" +
-          `  agent-ops task revise --task ${context.taskId} --expected-contract ${taskContractHash(own)} --reason "<what changed in the approach>"\n`}};
+        text: renderReviewResult(result) + roundCapText(own.task, rounds, await findPriorFailingFindings(options.root, context.taskId))}};
     }
   }
   const evidenceRequirements: ReviewEvidenceRequirement[] = (
@@ -1355,6 +1388,8 @@ export async function runReviewCommand(
     return notRunEnvelope(persisted);
   }
   const finalResult = persisted;
+  const repeated = finalResult.status !== "FAIL" || options.root === undefined || context === undefined ? []
+    : await repeatedCriteria(options.root, context.taskId, sourceFingerprint, finalResult);
   // Evidence is only appended while the task is active: a completed record
   // must stay exactly as it was verified.
   if (
@@ -1387,7 +1422,7 @@ export async function runReviewCommand(
   const data = {
     message,
     result: finalResult,
-    text: renderReviewResult(finalResult)
+    text: renderReviewResult(finalResult) + repeatedCriterionText(repeated)
   };
   if (finalResult.status === "PASS") {
     return okEnvelope("REVIEW_RESULT", data);

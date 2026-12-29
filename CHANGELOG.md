@@ -11,6 +11,21 @@ All notable changes to the project are documented here.
   it affects. The report format and the blocking rules are
   unchanged.
 
+- The review round cap no longer restarts on every `task revise`. Failed reviews
+  add up per contract text (goal, title, intent, and the id and description of
+  every criterion that is not a pinned finding), so a surface, check binding,
+  baseline or pin change keeps the count. This applies to reviews saved before
+  the upgrade: a task that already failed three times may stop at its next one.
+- `task revise --approach-file <json>` records `premise`, `test` and `approach`
+  and lifts the first cap. Verification evidence and independent QA stay current
+  and the criteria advisory does not run again.
+- The second cap since the latest PASS is the user's decision: the new
+  `agent-ops allow-review --task <id>` allows three more failed reviews. The
+  completion gate asks the user on agy and Claude Code, it is never
+  pre-authorized, and a run worker cannot use it.
+- A review that fails on the same criterion as the previous one now shows the
+  findings of both and asks for the premise the fixes shared. It blocks nothing.
+
 ## [1.6.0] - 2026-12-27
 
 - A fresh reviewer answer whose finding cites a file it did not list as

@@ -5,12 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-  countFailedReviewRounds,
   findPriorFailingFindings,
   MAX_PRIOR_FINDINGS,
   MAX_PRIOR_FINDINGS_BYTES,
   REVIEW_ATTESTATION_DIRECTORY
 } from "../../runtime/src/review/attestation.js";
+import type { AgentTask } from "../../runtime/src/contracts.js";
+import { reviewRounds } from "../../runtime/src/review/rounds.js";
+import { taskContractHash } from "../../runtime/src/task/contract.js";
 import type { ReviewFinding, ReviewReport } from "../../runtime/src/review/report.js";
 
 const TASK = "task-prior";
@@ -151,26 +153,29 @@ test("a newer PASS settles earlier findings; NOT_RUN decides nothing", async () 
 
 test("failed rounds count per contract since the latest PASS; NOT_RUN and other tasks never count", async () => {
   await withRoot(async (root) => {
-    const fail = (day: number, contract = "contract-a", taskId = TASK) => artifact(root, {
+    const task: AgentTask = { schemaVersion: 2, id: TASK, title: "Converge", criteria: [{ id: "tests", description: "Tests pass.", verifierIds: ["unit"] }] };
+    const own = taskContractHash(task);
+    const failed = async (current: Parameters<typeof reviewRounds>[1]["task"] = task) => (await reviewRounds(root, { task: current })).failed;
+    const fail = (day: number, contract = own, taskId = TASK) => artifact(root, {
       status: "FAIL", createdAt: `2026-09-0${day}T00:00:00.000Z`, contract, taskId, primary: report([finding(`Defect ${day}`)])
     });
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-a"), 0);
+    assert.equal(await failed(), 0);
     await fail(1);
     await fail(2);
-    await artifact(root, { status: "NOT_RUN", createdAt: "2026-09-03T00:00:00.000Z", contract: "contract-a" });
-    await fail(3, "contract-a", "task-other");
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-a"), 2, "no PASS yet: every FAIL counts");
+    await artifact(root, { status: "NOT_RUN", createdAt: "2026-09-03T00:00:00.000Z", contract: own });
+    await fail(3, own, "task-other");
+    assert.equal(await failed(), 2, "no PASS yet: every FAIL counts");
     await fail(4);
     await fail(5);
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-a"), 4);
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-b"), 0, "a revised contract starts over");
+    assert.equal(await failed(), 4);
+    assert.equal(await failed({ ...task, title: "Another task" }), 0, "a changed text starts over");
     await artifact(root, {
-      status: "PASS", createdAt: "2026-09-06T00:00:00.000Z", contract: "contract-a",
+      status: "PASS", createdAt: "2026-09-06T00:00:00.000Z", contract: own,
       primary: report([]), adversarial: { refuted: false, report: report([]) }
     });
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-a"), 0, "a newer PASS resets");
+    assert.equal(await failed(), 0, "a newer PASS resets");
     await fail(7);
-    assert.equal(await countFailedReviewRounds(root, TASK, "contract-a"), 1);
+    assert.equal(await failed(), 1);
   });
 });
 

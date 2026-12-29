@@ -19,6 +19,15 @@ export function taskContractHash(task: AgentTask): string {
     ...(task.qa === undefined ? {} : {qa: task.qa}) }));
 }
 /**
+ * What the task asks for, in words: review rounds count against this. A surface,
+ * check binding, baseline, configuration or pinned finding is part of fixing the
+ * same thing, not a different approach, so none of them changes it.
+ */
+export function contractTextHash(task: AgentTask): string {
+  return sha256(canonicalJson({domain: "agent-ops-contract-text-v1", goalHash: goalHash(task), title: task.title, intent: task.intent ?? null,
+    criteria: task.criteria.filter(c => c.finding === undefined).map(({id, description}) => ({id, description})).sort((a, b) => a.id < b.id ? -1 : 1)}));
+}
+/**
  * What verification actually ran: the criteria. Surface, origin, goal and revision
  * changes leave it alone, so they need a fresh review but not a fresh verify.
  */

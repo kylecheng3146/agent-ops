@@ -189,20 +189,36 @@ residual risks is valid.
 
 ## REVIEW-ROUNDS-001
 
-Review MUST stop after three failed reviews of one task contract and ask for a
-new approach instead of another fix round.
+Review MUST stop after three failed reviews of one task's contract text and ask
+for a new approach instead of another fix round. The second stop since the
+latest PASS is the user's decision.
 
 - Trigger: `review` (directly or through `batch`, `task advance` or a run) for a
-  task with three or more FAIL reports bound to its current task contract hash
-  and newer than its latest PASS.
+  task with three or more FAIL reports for its current contract text and newer
+  than its latest PASS. The contract text is the goal, title, intent, and the id
+  and description of every criterion that is not a pinned finding.
 - Action: Return NOT_RUN `round-cap` before resolving scope or starting any
-  reviewer, printing the exact `task revise` command. Reconsider the approach and
-  revise the criteria or intent with a reason, or ask the user.
-- Evidence: NOT_RUN reports never count; each source fingerprint keeps one
-  report, so re-reviewing unchanged code adds nothing; a contract revision or a
-  newer PASS starts the count again. The cap is a constant, not configuration.
-- Positive: `Third FAIL on the same contract; the agent revises the intent to a different design and reviews again.`
-- Negative: `Keep committing one fix per finding through a fifth review of the same contract.`
+  reviewer, printing the exact commands. The first time, write down the premise
+  the failed fixes shared and test it directly, then record
+  `{"premise", "test", "approach"}` with `task revise --approach-file`, or change
+  the contract text. From the second time on, record the approach you propose,
+  show the user the recorded approaches and the open findings, and ask them to
+  allow three more failed reviews, split or reduce the scope, or stop. Run
+  `allow-review --task <id>` only when the user allows more reviews.
+- Evidence: A surface, origin, configuration, check binding, baseline or pin
+  change and a reason alone keep the count; a text restored later has its earlier
+  count. NOT_RUN reports never count, and each source fingerprint keeps one
+  report. An approach record keeps verification evidence and independent QA
+  current. `allow-review` is refused before that second stop, without an approach
+  recorded at it, and inside a run. The completion gate's PreToolUse hook turns
+  it into a question on agy and Claude Code; on every other host, and with the
+  gate off, this written rule is all that holds the agent back. A newer PASS
+  starts everything again. The cap is a constant, not configuration.
+- Hint: When the same criterion fails in two decided reviews in a row, on
+  different source, the result names it with the findings of both reviews and asks
+  for the shared premise. It blocks nothing.
+- Positive: `Third FAIL; the agent tests the premise its fixes shared, records a different design and reviews again.`
+- Negative: `Revise only the surface audit after each FAIL and commit one fix per finding through a seventh review.`
 
 ## REVIEW-HOST-001
 

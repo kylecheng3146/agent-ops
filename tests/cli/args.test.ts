@@ -46,6 +46,7 @@ test("recognizes every top-level command", () => {
     "review",
     "batch",
     "allow-stop",
+    "allow-review",
     "worktree",
     "run",
     "office",
@@ -63,6 +64,8 @@ test("recognizes every top-level command", () => {
         ? [command, "status"]
         : command === "allow-stop"
           ? [command, "--session", "session-one"]
+          : command === "allow-review"
+            ? [command, "--task", "task-one"]
           : command === "review"
             ? [command, "--task", "task-one", "--yes"]
           : command === "batch"

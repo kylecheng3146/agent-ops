@@ -61,6 +61,8 @@ Commands:
              Independent QA for an opted-in delivery task (macOS)
   batch      Verify and review a parent task's subtasks together
   allow-stop Grant one fingerprint-bound completion-gate Stop permit (requires --session)
+  allow-review
+             Let a task that keeps failing review be reviewed again (requires --task)
   agy-run    Run headless agy with a process-exit completion recheck
   worktree <add|finish|list|resume|remove>
              Give one session its own Git worktree for parallel work
@@ -347,6 +349,7 @@ Options:
   --criteria-file <path>                revise: replacement criterion array
   --surface-file <path>                 create (required), revise: EVIDENCE-SURFACE-001
                                         audit JSON, or {"covers":[surface-id]} under a surfaced parent
+  --approach-file <path>                revise: {"premise","test","approach"} JSON after three failed reviews
   --escape-of <commit>                  create, revise: the commit this bug escaped from (Escape Loop)
   --escape-label <label>                with --escape-of: requirement|surface|scenario|criteria|verify|review|flagged|out-of-model
   --escape-receipt <id>                 with --escape-of: link this local finish receipt instead of resolving one
@@ -433,6 +436,17 @@ Options:
                        one summary line, so no shell redirect is needed
   --json
   --yes                Required authorization for the reviewer sessions
+`,
+  "allow-review": `Usage: agent-ops allow-review --task <id> [options]
+
+Allow three more failed reviews of a task that reached the review round cap a
+second time. Refused unless review is waiting for this decision and the new
+approach is recorded. Requires user approval: with the completion gate on agy or
+Claude Code the PreToolUse hook asks the user; on other hosts the agent must ask.
+
+Options:
+  --task <id>      Required
+  --json
 `,
   "allow-stop": `Usage: agent-ops allow-stop --session <id> [options]
 

@@ -290,7 +290,8 @@ evidence. Give each editing conversation its own worktree instead:
   (`CODEX_HOME`, else `~/.codex`), `rules/agent-ops.rules` with allow rules
   for `agent-ops review` and `doctor --check-auth`, with and without
   `AGENT_OPS_HOST=`, and for `agent-ops worktree commit` and `npx lint-staged`,
-  so a pre-commit hook can write the main `.git`. `trust`, `allow-stop`, `init`, `update` and `uninstall`
+  so a pre-commit hook can write the main `.git`. `trust`, `allow-stop`,
+  `allow-review`, `init`, `update` and `uninstall`
   are never pre-authorized. Turning auto mode off, or `uninstall`, takes
   exactly those entries back out; a rules file of that name agent-ops did not
   write is left alone.
@@ -410,6 +411,9 @@ enforces the same gate through its own Stop contract, answering a refusal with
 headless execution use `agent-ops agy-run -- <agy arguments>`; a user-approved
 one-time escape is `agent-ops allow-stop --session <conversationId>`, guarded by
 agy's documented `force_ask` decision and by Claude's `permissionDecision: ask`.
+`agent-ops allow-review --task <id>`, which lets a task that reached the review
+round cap a second time be reviewed again, is guarded the same way; on other
+hosts, or with the gate off, only the written rule (REVIEW-ROUNDS-001) applies.
 
 Official references: [agy CLI workspace rule files](https://www.antigravity.google/docs/cli/best-practices/)
 and [Antigravity hook contracts](https://www.antigravity.google/docs/hooks/).

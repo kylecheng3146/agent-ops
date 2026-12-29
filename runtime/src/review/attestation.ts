@@ -673,8 +673,8 @@ export async function invalidateReviewAttestation(
 export const MAX_PRIOR_FINDINGS = 20;
 export const MAX_PRIOR_FINDINGS_BYTES = 16 * 1024;
 
-function blockingFindings(
-  artifact: ReviewReportArtifact
+export function blockingFindings(
+  artifact: Pick<ReviewReportArtifact, "report" | "adversarial">
 ): readonly PriorReviewFinding[] {
   // A refuted PASS failed on the adversarial report; otherwise the primary
   // report is the one that failed.
@@ -708,7 +708,7 @@ function blockingFindings(
  * decide nothing and are skipped, as is any unreadable record: callers use
  * these as hints, and without them review simply runs as it always has.
  */
-async function decidedTaskReviews(
+export async function decidedTaskReviews(
   root: string,
   taskId: string
 ): Promise<readonly ReviewReportArtifact[]> {
@@ -750,26 +750,6 @@ async function decidedTaskReviews(
     }
   }
   return decided;
-}
-
-/** After this many failed reviews of one contract, review stops and asks for a rethink. */
-export const REVIEW_ROUND_CAP = 3;
-
-/**
- * Failed reviews of this task under its current contract since its latest
- * PASS. Each source fingerprint keeps one report, so re-reviewing unchanged
- * code does not add a round; a contract revision starts the count again.
- */
-export async function countFailedReviewRounds(
-  root: string,
-  taskId: string,
-  contractHash: string
-): Promise<number> {
-  const reviews = await decidedTaskReviews(root, taskId);
-  const lastPass = Math.max(-Infinity, ...reviews.filter(review => review.status === "PASS")
-    .map(review => Date.parse(review.createdAt)));
-  return reviews.filter(review => review.status === "FAIL" && review.taskContractHash === contractHash &&
-    Date.parse(review.createdAt) > lastPass).length;
 }
 
 /**

@@ -429,10 +429,10 @@ export class CompletionGateService {
     });
   }
 
-  #isPermitCommand(event: NormalizedHookEvent): boolean {
+  #permitCommand(event: NormalizedHookEvent): "allow-stop" | "allow-review" | undefined {
     const commands = event.event === "command" ? [event] :
       event.event === "command-batch" ? event.commands : [];
-    return commands.some(({ command, args }) => [command, ...args].includes("allow-stop"));
+    return (["allow-stop", "allow-review"] as const).find(permit => commands.some(({ command, args }) => [command, ...args].includes(permit)));
   }
 
   /**
@@ -529,8 +529,11 @@ export class CompletionGateService {
     if (this.#isForcedRemove(event)) {
       return gateResult("block", "UNKNOWN", "WORKTREE_REMOVE_CONFIRMATION", "Allow this only if the user wants the worktree's uncommitted or unmerged work discarded.");
     }
-    if (this.#isPermitCommand(event)) {
-      return gateResult("block", "UNKNOWN", "COMPLETION_GATE_PERMIT_CONFIRMATION", "Allow this command only to grant one Stop for the current source fingerprint.");
+    const permit = this.#permitCommand(event);
+    if (permit !== undefined) {
+      return gateResult("block", "UNKNOWN", "COMPLETION_GATE_PERMIT_CONFIRMATION", permit === "allow-stop"
+        ? "Allow this command only to grant one Stop for the current source fingerprint."
+        : "Allow this command only if you want this task, which keeps failing review, to be reviewed again.");
     }
     const sessionId = event.sessionId;
     if (sessionId === undefined) {

@@ -324,7 +324,8 @@ test("each command answers its own help topic", async () => {
     ["review", /Usage: agent-ops review/u],
     ["verify", /Usage: agent-ops verify/u],
     ["doctor", /--check-auth/u],
-    ["allow-stop", /--session <id>   Required/u]
+    ["allow-stop", /--session <id>   Required/u],
+    ["allow-review", /Requires user approval[^]*--task <id>      Required/u]
   ] as const) {
     const { io, stdout } = createIo();
     assert.equal(await runCli([command, "--help"], io, createServices()), 0);
