@@ -160,6 +160,8 @@ export const roundCapChecks = {
       assert.deepEqual(criteriaSnapshot(after.task), criteriaSnapshot(before.task), 'the criteria advisory has nothing new to read');
       assert.ok(JSON.stringify(after.revisions.at(-1)).includes('Take the lock in the caller.'), 'kept in the revision history');
       assert.equal(await f.capped(), null, 'review runs again');
+      const combined = await f.revise({approach: APPROACH, criteria: [criterion('tests', 'Another design holds.'), criterion('scope')]});
+      assert.deepEqual(combined.evidence, {}, 'other changes in the same revision keep their usual effect');
       await f.fail(2);
       assert.equal(await f.capped(), null);
       await f.fail(1);
@@ -248,6 +250,7 @@ export const roundCapChecks = {
       assert.equal(first.data.result.status, 'FAIL', JSON.stringify(first.data.result));
       assert.doesNotMatch(first.data.text, HINT, 'a first failure has no hint');
       const saved = await f.save('FAIL');
+      await f.revise({criteria: [criterion('tests', 'Another design holds.'), criterion('scope')]});
       const second = await f.review(failing('Second defect.', ['tests']));
       assert.equal(second.code, 'REVIEW_FAILED', 'the hint changes no verdict');
       assert.match(second.data.text, HINT);
