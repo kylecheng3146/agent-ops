@@ -9,6 +9,8 @@ export interface ApproachRecord {
 
 // Kept as prefixed revision diagnostics, like pins: a new revision field would make an older CLI reject the whole task state.
 const APPROACH_PREFIX = "approach:";
+/** Review was at its cap when this revision was made. The reports alone cannot say so later: a new review of the same source replaces the old one. */
+export const REVIEW_CAP_DIAGNOSTIC = "review-rounds:capped";
 export const REVIEW_APPROVAL_DIAGNOSTIC = "review-rounds:user-approved";
 const FIELDS = ["premise", "test", "approach"] as const;
 const MAX_DIAGNOSTIC = 4096;

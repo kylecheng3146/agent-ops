@@ -9,7 +9,7 @@ export async function runAllowReviewCommand(options: {
   readonly args: ParsedArgs;
   readonly root: string;
   readonly tasks: TaskService;
-  /** A worker of an unattended run: nobody is there to approve. */
+  /** Called by a run worker, which has nobody to ask. */
   readonly inRun: boolean;
 }): Promise<CliEnvelope<{ readonly message: string }>> {
   const taskId = options.args.taskId;
@@ -17,7 +17,7 @@ export async function runAllowReviewCommand(options: {
     throw new AgentOpsError("REVIEW_APPROVAL_INVALID", "allow-review requires --task.");
   }
   if (options.inRun) {
-    throw new AgentOpsError("REVIEW_APPROVAL_UNATTENDED", "A run worker cannot approve reviews; stop and leave the decision to the user.");
+    throw new AgentOpsError("REVIEW_APPROVAL_UNATTENDED", "A run worker cannot approve reviews; relay the list so the user runs agent-ops allow-review in this worktree.");
   }
   const record = await options.tasks.status({ taskId });
   const rounds = await reviewRounds(options.root, record);

@@ -210,7 +210,8 @@ latest PASS is the user's decision.
   count. NOT_RUN reports never count, and each source fingerprint keeps one
   report. An approach record keeps verification evidence and independent QA
   current. `allow-review` is refused before that second stop, without an approach
-  recorded at it, and inside a run. The completion gate's PreToolUse hook turns
+  recorded at it, and from a run worker; there the user runs it in the
+  worker's worktree. The completion gate's PreToolUse hook turns
   it into a question on agy and Claude Code; on every other host, and with the
   gate off, this written rule is all that holds the agent back. A newer PASS
   starts everything again. The cap is a constant, not configuration.

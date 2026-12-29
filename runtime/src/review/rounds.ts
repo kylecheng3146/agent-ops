@@ -1,4 +1,4 @@
-import {approachIn, REVIEW_APPROVAL_DIAGNOSTIC, type ApproachRecord} from "../task/approach.js";
+import {approachIn, REVIEW_APPROVAL_DIAGNOSTIC, REVIEW_CAP_DIAGNOSTIC, type ApproachRecord} from "../task/approach.js";
 import {contractTextHash, taskContractHash} from "../task/contract.js";
 import type {StoredTaskRecord} from "../task/store.js";
 import {blockingFindings, decidedTaskReviews, type ReviewReportArtifact} from "./attestation.js";
@@ -27,7 +27,8 @@ const latestPass = (reviews: readonly ReviewReportArtifact[]): number =>
  * revision that only edits the audit, a check or a pin keeps counting, and
  * restoring an earlier text restores its count. Reaching the cap once can be
  * unlocked by a new approach or text; after that, only by the user. Each source
- * fingerprint keeps one report, so re-reviewing unchanged code adds nothing.
+ * fingerprint keeps one report, so re-reviewing unchanged code adds nothing, and
+ * a cap is also read from the revision that was made at it.
  */
 export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, "task" | "revisions">): Promise<ReviewRounds> {
   const reviews = await decidedTaskReviews(root, record.task.id);
@@ -47,7 +48,9 @@ export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, 
       const {diagnostics, at} = revisions[index - 1]!;
       const before = contracts[index - 1]!.text;
       const approach = approachIn(diagnostics);
-      if (approach !== null && Date.parse(at) > since) approaches.push(approach);
+      const current = Date.parse(at) > since;
+      if (approach !== null && current) approaches.push(approach);
+      if (current && diagnostics.includes(REVIEW_CAP_DIAGNOSTIC)) counts.set(before, Math.max(counts.get(before) ?? 0, REVIEW_ROUND_CAP));
       if ((counts.get(before) ?? 0) >= REVIEW_ROUND_CAP) {
         if (diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC) || (caps === 0 && (approach !== null || text !== before))) {
           counts.clear();

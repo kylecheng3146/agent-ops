@@ -37,7 +37,8 @@ import {isCovers, parseSurface} from "../surface/schema.js";
 import type {TaskOrigin} from "../escape/origin.js";
 import {declareEscape, resolveOrigin} from "../escape/link.js";
 import {configProposal} from "../escape/rules.js";
-import {approachDiagnostic, REVIEW_APPROVAL_DIAGNOSTIC} from "./approach.js";
+import {reviewRounds} from "../review/rounds.js";
+import {approachDiagnostic, REVIEW_APPROVAL_DIAGNOSTIC, REVIEW_CAP_DIAGNOSTIC} from "./approach.js";
 import {logGateCatch} from "../logging/local-log.js";
 import {qaPolicyBinding} from "../qa/policy.js";
 import type {QaPolicyBinding} from "../qa/types.js";
@@ -434,6 +435,7 @@ export class TaskService {
     const previous = await this.status({taskId});
     if (previous.status !== "active") throw taskError("TASK_NOT_ACTIVE", "Only active tasks can revise acceptance.");
     if (taskContractHash(previous.task) !== input.expectedContractHash) throw taskError("TASK_CONTRACT_CHANGED", "Task contract changed.");
+    if (this.#completion !== undefined && (await reviewRounds(this.#completion.root, previous)).capped) diagnostics.push(REVIEW_CAP_DIAGNOSTIC);
     if (input.adoptQa === true && previous.task.qa !== undefined && input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined) return previous;
     // With none of them, a revision only rebinds the task to the current configuration (checked below).
     const rebindOnly = input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined && input.adoptQa === undefined &&

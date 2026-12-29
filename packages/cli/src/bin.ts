@@ -667,7 +667,10 @@ process.exitCode = await runCli(
               inRun: process.env.AGENT_OPS_RUN_ID !== undefined || await runPolicyContext(root) !== null});
           }
           if (args.command === "allow-review") {
-            return await runAllowReviewCommand({ args, root, tasks: taskService, inRun: process.env.AGENT_OPS_RUN_ID !== undefined });
+            return await runAllowReviewCommand({ args, root, tasks: taskService,
+              // The worker's environment, not the checkout: the user approves from their own shell in the same worktree,
+              // and only while the run is active, because a stopped run accepts no revision.
+              inRun: process.env.AGENT_OPS_RUN_ID !== undefined });
           }
           if (args.command === "allow-stop") {
             const config = (await loadEffectiveConfig(root, "project")).config;

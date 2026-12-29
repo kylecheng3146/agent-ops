@@ -14,6 +14,9 @@ const finding = (title, criterionIds) => ({severity: 'important', blocking: true
 const report = (title, failing) => ({summary: 'Review.', residualRisks: [], changedFilesInspected: [], supportingFilesInspected: [],
   results: ids.map(criterionId => ({criterionId, status: failing.includes(criterionId) ? 'FAIL' : 'PASS', summary: 'Judged.', evidence: ['source']})),
   findings: failing.length === 0 ? [] : [finding(title, failing)]});
+const CONFIG = {schemaVersion: 3, profiles: ['core'], pathMappings: [], securityExceptions: [],
+  verification: {commands: [{id: 'unit', command: 'node', args: ['--test'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
+  features: {completionGate: {enabled: false}, stopVerification: {enabled: false}}};
 const APPROACH = {premise: 'Every fix assumed the lock is held.', test: 'Logged the owner: it is not held.', approach: 'Take the lock in the caller.'};
 
 async function fixture(run) {
@@ -26,14 +29,15 @@ async function fixture(run) {
     const {parseArgs} = await load('packages/cli/src/args.js');
     const store = new FileTaskStore(join(root, '.agent-ops', 'tasks', 'state.json'), root);
     const tasks = new TaskService(store);
-    const {task} = await tasks.create({title: 'Converge', goal: 'Converge.', criteria: ids.map(id => criterion(id))});
+    // The CLI's service knows the checkout, so a revision records that review was at its cap.
+    const reviser = new TaskService(store, {completion: {root, gitRunner: {}, loadConfig: async () => CONFIG}});
+    const {calculateConfigHash} = await load('runtime/src/config/hash.js');
+    const {task} = await tasks.create({policyConfigHash: calculateConfigHash(CONFIG), title: 'Converge', goal: 'Converge.', criteria: ids.map(id => criterion(id))});
     const directory = join(root, '.agent-ops', 'reviews');
     await mkdir(directory, {recursive: true, mode: 0o700});
     let n = 0, clock = Date.now();
     // Each saved review is later than every revision made before it.
-    const save = async (status, extra = {}) => {
-      n += 1;
-      const fingerprint = n.toString(16).padStart(64, '0');
+    const save = async (status, extra = {}, fingerprint = (n += 1).toString(16).padStart(64, '0')) => {
       const record = await tasks.status({taskId: task.id});
       await writeFile(join(directory, `${fingerprint}.${task.id}.reports.json`), JSON.stringify({schemaVersion: 2, sourceFingerprint: fingerprint,
         taskId: task.id, status, harness: 'codex', plannedTargets: ['codex', 'codex'], attempts: [], preflight: [],
@@ -54,7 +58,7 @@ async function fixture(run) {
     };
     const current = async () => (await tasks.status({taskId: task.id})).task;
     const revise = async input => {
-      const updated = await tasks.revise(task.id, {expectedContractHash: contract.taskContractHash(await current()), reason: 'Revised.', ...input});
+      const updated = await reviser.revise(task.id, {expectedContractHash: contract.taskContractHash(await current()), reason: 'Revised.', ...input});
       clock = Math.max(clock, Date.parse(updated.updatedAt));
       return updated;
     };
@@ -160,6 +164,16 @@ export const roundCapChecks = {
       assert.equal(await f.capped(), null);
       await f.fail(1);
       assert.notEqual(await f.capped(), null, 'three more failures reach the cap again');
+    });
+    // Reviewing the same source again replaces its report; the cap it reached still counts.
+    await fixture(async f => {
+      await f.fail(2);
+      const third = await f.save('FAIL');
+      await f.revise({approach: APPROACH});
+      await f.save('FAIL', {}, third);
+      assert.equal(await f.capped(), null);
+      await f.fail(2);
+      assert.match(await f.capped(), /Only the user can allow more reviews/, 'the first cap is not forgotten');
     });
     // A changed text unlocks the first cap too.
     await fixture(async f => {
