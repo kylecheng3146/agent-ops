@@ -1,7 +1,7 @@
 import {approachIn, REVIEW_APPROVAL_DIAGNOSTIC, REVIEW_CAP_DIAGNOSTIC, type ApproachRecord} from "../task/approach.js";
 import {contractTextHash, taskContractHash} from "../task/contract.js";
 import type {StoredTaskRecord} from "../task/store.js";
-import {blockingFindings, decidedTaskReviews, type ReviewReportArtifact} from "./attestation.js";
+import {blockingFindings, decidedTaskReviews, taskReviewVerdicts, type ReviewVerdict} from "./attestation.js";
 import type {PriorReviewFinding} from "./runner.js";
 
 /** After this many failed reviews of one contract text, review stops and asks for a rethink. */
@@ -19,54 +19,55 @@ export interface ReviewRounds {
   readonly approaches: readonly ApproachRecord[];
 }
 
-const latestPass = (reviews: readonly ReviewReportArtifact[]): number =>
-  Math.max(-Infinity, ...reviews.filter(review => review.status === "PASS").map(review => Date.parse(review.createdAt)));
+const latestPass = (verdicts: readonly ReviewVerdict[]): number =>
+  Math.max(-Infinity, ...verdicts.filter(verdict => verdict.status === "PASS").map(verdict => Date.parse(verdict.createdAt)));
 
 /**
  * Walks the task's contracts in order. Failures add up per contract text, so a
  * revision that only edits the audit, a check or a pin keeps counting, and
  * restoring an earlier text restores its count. Reaching the cap once can be
- * unlocked by a new approach or text; after that, only by the user. Each source
- * fingerprint keeps one report, so re-reviewing unchanged code adds nothing, and
- * a cap is also read from the revision that was made at it.
+ * unlocked by a new approach or text; after that, only by the user. One source
+ * counts once per text until an unlock, so re-reviewing unchanged code adds nothing.
  */
 export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, "task" | "revisions">): Promise<ReviewRounds> {
-  const reviews = await decidedTaskReviews(root, record.task.id);
-  const since = latestPass(reviews);
-  const failures = new Map<string, number>();
-  for (const {status, taskContractHash: hash, createdAt} of reviews)
-    if (status === "FAIL" && hash !== undefined && Date.parse(createdAt) > since) failures.set(hash, (failures.get(hash) ?? 0) + 1);
-
+  const verdicts = await taskReviewVerdicts(root, record.task.id);
+  const since = latestPass(verdicts);
   const revisions = record.revisions ?? [];
   const contracts = [...revisions.map(revision => ({hash: revision.previousHash, text: contractTextHash(revision.previousTask)})),
     {hash: taskContractHash(record.task), text: contractTextHash(record.task)}];
-  const counts = new Map<string, number>();
+  const failures = new Map<string, Set<string>>();
+  for (const {status, taskContractHash: hash, createdAt, sourceFingerprint} of verdicts)
+    if (status === "FAIL" && hash !== undefined && Date.parse(createdAt) > since)
+      failures.set(hash, (failures.get(hash) ?? new Set()).add(sourceFingerprint));
+  // The failed sources per contract text, since the latest unlock.
+  const counts = new Map<string, Set<string>>();
   const approaches: ApproachRecord[] = [];
   let caps = 0, approachRecorded = false;
   for (const [index, {hash, text}] of contracts.entries()) {
     if (index > 0) {
       const {diagnostics, at} = revisions[index - 1]!;
-      const before = contracts[index - 1]!.text;
-      const approach = approachIn(diagnostics);
-      const current = Date.parse(at) > since;
-      if (approach !== null && current) approaches.push(approach);
-      if (current && diagnostics.includes(REVIEW_CAP_DIAGNOSTIC)) counts.set(before, Math.max(counts.get(before) ?? 0, REVIEW_ROUND_CAP));
-      if ((counts.get(before) ?? 0) >= REVIEW_ROUND_CAP) {
-        if (diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC) || (caps === 0 && (approach !== null || text !== before))) {
+      const before = contracts[index - 1]!.text, held = counts.get(before)!;
+      const approach = approachIn(diagnostics), approved = diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC);
+      if (Date.parse(at) > since) {
+        if (approach !== null) approaches.push(approach);
+        if (diagnostics.includes(REVIEW_CAP_DIAGNOSTIC)) while (held.size < REVIEW_ROUND_CAP) held.add(`lost report ${held.size}`);
+      }
+      if (held.size >= REVIEW_ROUND_CAP) {
+        if (approved || (caps === 0 && (approach !== null || text !== before))) {
           // A new approach or the user's approval allows three more; a changed text only leaves this count behind.
-          if (approach !== null || diagnostics.includes(REVIEW_APPROVAL_DIAGNOSTIC)) counts.clear();
+          if (approach !== null || approved) counts.clear();
           caps += 1;
           approachRecorded = false;
         } else {
           approachRecorded ||= approach !== null;
           // A changed text does not leave a cap that only the user can lift.
-          counts.set(text, Math.max(counts.get(text) ?? 0, counts.get(before)!));
+          counts.set(text, new Set([...counts.get(text) ?? [], ...held]));
         }
       }
     }
-    counts.set(text, (counts.get(text) ?? 0) + (failures.get(hash) ?? 0));
+    counts.set(text, new Set([...counts.get(text) ?? [], ...failures.get(hash) ?? []]));
   }
-  const failed = counts.get(contracts.at(-1)!.text)!;
+  const failed = counts.get(contracts.at(-1)!.text)!.size;
   const capped = failed >= REVIEW_ROUND_CAP;
   return {failed, capped, needsUser: capped && caps > 0, approachRecorded: capped && approachRecorded, approaches};
 }
@@ -87,7 +88,8 @@ export async function repeatedCriteria(root: string, taskId: string, sourceFinge
   current: Parameters<typeof blockingFindings>[0]): Promise<readonly RepeatedCriterion[]> {
   const previous = (await decidedTaskReviews(root, taskId)).filter(review => review.sourceFingerprint !== sourceFingerprint)
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);
-  if (previous?.status !== "FAIL") return [];
+  // A PASS in between settles it, even one whose report a later review of the same source replaced.
+  if (previous?.status !== "FAIL" || latestPass(await taskReviewVerdicts(root, taskId)) > Date.parse(previous.createdAt)) return [];
   const before = blockingFindings(previous), now = blockingFindings(current);
   const titles = (findings: readonly PriorReviewFinding[], id: string): string[] =>
     findings.filter(finding => finding.criterionIds.includes(id)).map(finding => finding.title);

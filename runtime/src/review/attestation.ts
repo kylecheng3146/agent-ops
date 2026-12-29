@@ -138,6 +138,26 @@ export interface ReviewReportArtifact extends Partial<ReviewContractBinding> {
     readonly report: ReviewReport;
   };
   readonly createdAt: string;
+  /** Outcomes of earlier reviews of this same source, whose reports this one replaced, oldest first. */
+  readonly earlier?: readonly ReviewVerdict[];
+}
+
+export interface ReviewVerdict {
+  readonly status: "PASS" | "FAIL";
+  readonly taskContractHash?: string;
+  readonly createdAt: string;
+}
+
+/** A PASS, or a FAIL with a report; NOT_RUN decides nothing. */
+function isDecided(value: ReviewReportArtifact): boolean {
+  return (value.status === "PASS" || (value.status === "FAIL" && value.report !== undefined)) && Number.isFinite(Date.parse(value.createdAt));
+}
+
+function verdictsIn(value: ReviewReportArtifact | null): ReviewVerdict[] {
+  const earlier = Array.isArray(value?.earlier) ? value.earlier as readonly (ReviewVerdict | null)[] : [];
+  return [...earlier.filter(row => (row?.status === "PASS" || row?.status === "FAIL") && Number.isFinite(Date.parse(row.createdAt))) as ReviewVerdict[],
+    ...(value !== null && isDecided(value) ? [value] : [])]
+    .map(({status, taskContractHash, createdAt}) => ({status: status as "PASS" | "FAIL", ...(taskContractHash === undefined ? {} : {taskContractHash}), createdAt}));
 }
 
 function isReviewTarget(value: unknown): value is ReviewTargetId {
@@ -358,7 +378,12 @@ export async function saveReviewReportArtifact(
   }
   if (coverage !== undefined && (binding === undefined || coverageDigest(coverage) !== binding.coverageDigest))
     throw new AgentOpsError("REVIEW_COVERAGE_INVALID", "Coverage summary must match the sealed contract digest.");
-  const value = reportArtifact(result, sourceFingerprint, taskId, tree, binding, coverage);
+  const path = artifactPath(root, sourceFingerprint, taskId);
+  // One report per source: the replaced one keeps its outcome here, or a lost PASS or FAIL would change the review round count.
+  const earlier = await readPrivateFile(path, root)
+    .then(source => source === null ? [] : verdictsIn(JSON.parse(source) as ReviewReportArtifact | null)).catch(() => []);
+  const value: ReviewReportArtifact = {...reportArtifact(result, sourceFingerprint, taskId, tree, binding, coverage),
+    ...(earlier.length === 0 ? {} : {earlier})};
   const serialized = `${JSON.stringify(value, null, 2)}\n`;
   if (Buffer.byteLength(serialized, "utf8") > REPORT_ARTIFACT_MAX_BYTES) {
     throw new AgentOpsError(
@@ -368,7 +393,7 @@ export async function saveReviewReportArtifact(
   }
   const relativePath =
     `${REVIEW_ATTESTATION_DIRECTORY}/${recordKey(sourceFingerprint, taskId)}${REVIEW_REPORT_ARTIFACT_SUFFIX}`;
-  await writePrivateFile(artifactPath(root, sourceFingerprint, taskId), serialized, root);
+  await writePrivateFile(path, serialized, root);
   return relativePath;
 }
 
@@ -703,12 +728,8 @@ export function blockingFindings(
   return findings;
 }
 
-/**
- * This task's decided reviews: PASS, or FAIL with a report. NOT_RUN artifacts
- * decide nothing and are skipped, as is any unreadable record: callers use
- * these as hints, and without them review simply runs as it always has.
- */
-export async function decidedTaskReviews(
+/** This task's stored reports. Unreadable records are skipped: without them review simply runs as it always has. */
+async function taskReviewReports(
   root: string,
   taskId: string
 ): Promise<readonly ReviewReportArtifact[]> {
@@ -720,7 +741,7 @@ export async function decidedTaskReviews(
     return [];
   }
   // ponytail: linear scan of every report; index by task if the directory grows large.
-  const decided: ReviewReportArtifact[] = [];
+  const reports: ReviewReportArtifact[] = [];
   for (const name of names) {
     // `<fingerprint>` or `<fingerprint>.<task id>`, then the suffix.
     const key = name.slice(0, -REVIEW_REPORT_ARTIFACT_SUFFIX.length);
@@ -738,18 +759,28 @@ export async function decidedTaskReviews(
       if (
         ![1, 2].includes(value?.schemaVersion) ||
         value.sourceFingerprint !== fingerprint ||
-        value.taskId !== taskId ||
-        !(value.status === "PASS" || (value.status === "FAIL" && value.report !== undefined)) ||
-        !Number.isFinite(Date.parse(value.createdAt))
+        value.taskId !== taskId
       ) {
         continue;
       }
-      decided.push(value);
+      reports.push(value);
     } catch {
       continue;
     }
   }
-  return decided;
+  return reports;
+}
+
+/** This task's decided reviews: PASS, or FAIL with a report. */
+export async function decidedTaskReviews(root: string, taskId: string): Promise<readonly ReviewReportArtifact[]> {
+  return (await taskReviewReports(root, taskId)).filter(isDecided);
+}
+
+/** Every recorded outcome of this task's reviews, oldest first, including those whose report a later review of the same source replaced. */
+export async function taskReviewVerdicts(root: string, taskId: string): Promise<readonly (ReviewVerdict & {readonly sourceFingerprint: string})[]> {
+  return (await taskReviewReports(root, taskId))
+    .flatMap(report => verdictsIn(report).map(verdict => ({...verdict, sourceFingerprint: report.sourceFingerprint})))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
 /**

@@ -16,6 +16,8 @@ All notable changes to the project are documented here.
   every criterion that is not a pinned finding), so a surface, check binding,
   baseline or pin change keeps the count. This applies to reviews saved before
   the upgrade: a task that already failed three times may stop at its next one.
+  Reviewing the same source again still replaces its report, which now keeps the
+  earlier outcomes, so neither a FAIL nor a PASS drops out of the count.
 - `task revise --approach-file <json>` records `premise`, `test` and `approach`
   and lifts the first cap. Verification evidence and independent QA stay current
   and the criteria advisory does not run again.

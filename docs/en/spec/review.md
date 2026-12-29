@@ -207,8 +207,9 @@ latest PASS is the user's decision.
   `allow-review --task <id>` only when the user allows more reviews.
 - Evidence: A surface, origin, configuration, check binding, baseline or pin
   change and a reason alone keep the count; a text restored later has its earlier
-  count. NOT_RUN reports never count, and each source fingerprint keeps one
-  report. An approach record keeps verification evidence and independent QA
+  count. NOT_RUN reports never count, and one source counts once per text until an
+  unlock. A new review of the same source replaces its report but keeps the
+  earlier outcome in it, so neither a FAIL nor a PASS is forgotten. An approach record keeps verification evidence and independent QA
   current. `allow-review` is refused before that second stop, without an approach
   recorded at it, and from a run worker; there the user runs it in the
   worker's worktree. The completion gate's PreToolUse hook turns

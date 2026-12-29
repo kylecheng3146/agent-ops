@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -29,20 +29,20 @@ async function fixture(run) {
     const {parseArgs} = await load('packages/cli/src/args.js');
     const store = new FileTaskStore(join(root, '.agent-ops', 'tasks', 'state.json'), root);
     const tasks = new TaskService(store);
-    // The CLI's service knows the checkout, so a revision records that review was at its cap.
+    // As in the CLI: this service checks every revision against the configuration.
     const reviser = new TaskService(store, {completion: {root, gitRunner: {}, loadConfig: async () => CONFIG}});
     const {calculateConfigHash} = await load('runtime/src/config/hash.js');
     const {task} = await tasks.create({policyConfigHash: calculateConfigHash(CONFIG), title: 'Converge', goal: 'Converge.', criteria: ids.map(id => criterion(id))});
-    const directory = join(root, '.agent-ops', 'reviews');
-    await mkdir(directory, {recursive: true, mode: 0o700});
+    const {saveReviewReportArtifact} = await load('runtime/src/review/attestation.js');
     let n = 0, clock = Date.now();
     // Each saved review is later than every revision made before it.
     const save = async (status, extra = {}, fingerprint = (n += 1).toString(16).padStart(64, '0')) => {
-      const record = await tasks.status({taskId: task.id});
-      await writeFile(join(directory, `${fingerprint}.${task.id}.reports.json`), JSON.stringify({schemaVersion: 2, sourceFingerprint: fingerprint,
-        taskId: task.id, status, harness: 'codex', plannedTargets: ['codex', 'codex'], attempts: [], preflight: [],
-        taskContractHash: contract.taskContractHash(record.task), report: report(`Defect ${n}.`, status === 'FAIL' ? ['tests'] : []),
-        createdAt: new Date(clock += 1000).toISOString(), ...extra}), {mode: 0o600});
+      const current = (await tasks.status({taskId: task.id})).task, hash = contract.taskContractHash(current);
+      // The product's own writer, so a second review of one source replaces the first one's report as it does for real.
+      const path = join(root, await saveReviewReportArtifact(root, {status, harness: 'codex', plannedTargets: ['codex', 'codex'],
+        ...(status === 'NOT_RUN' ? {reason: 'quota-exhausted'} : {report: report(`Defect ${n}.`, status === 'FAIL' ? ['tests'] : [])})}, fingerprint, task.id, undefined,
+      {taskContractHash: hash, taskContracts: {[task.id]: hash}, goalHash: contract.goalHash(current), candidateCommit: 'a'.repeat(40), coverageDigest: 'b'.repeat(64)}));
+      await writeFile(path, JSON.stringify({...JSON.parse(await readFile(path, 'utf8')), createdAt: new Date(clock += 1000).toISOString(), ...extra}));
       return fingerprint;
     };
     const fail = async times => {for (let i = 0; i < times; i += 1) await save('FAIL');};
@@ -140,6 +140,64 @@ export const roundCapChecks = {
       assert.match(await f.capped() ?? 'review ran', /Only the user can allow more reviews/, 'restoring the text returns to its cap');
     });
   },
+  // One source keeps one report. A later review of it must not erase an earlier outcome.
+  'round-cap-same-source-rereview': async () => {
+    await fixture(async f => {
+      await f.fail(1);
+      const second = await f.save('FAIL');
+      await f.save('NOT_RUN', {}, second);
+      await f.save('FAIL', {}, second);
+      assert.equal(await f.capped(), null, 'one source counts once');
+      await f.save('NOT_RUN', {}, second);
+      await f.fail(1);
+      assert.notEqual(await f.capped(), null, 'a NOT_RUN does not erase the failure it replaced');
+    });
+    await fixture(async f => {
+      await f.fail(2);
+      const passed = await f.save('PASS');
+      await f.save('NOT_RUN', {}, passed);
+      await f.fail(1);
+      assert.equal(await f.capped(), null, 'a NOT_RUN does not erase the PASS it replaced');
+      await f.revise({surface: surface('Works.')});
+      await f.save('FAIL', {}, passed);
+      assert.equal(await f.capped(), null, 'nor does a failure');
+      const {repeatedCriteria} = await load('runtime/src/review/rounds.js');
+      assert.equal((await repeatedCriteria(f.root, f.task.id, passed, {report: report('Again.', ['tests'])})).length, 1);
+      await f.fail(1);
+      assert.notEqual(await f.capped(), null, 'three failures since that PASS');
+    });
+    await fixture(async f => {
+      await f.fail(3);
+      await f.revise({approach: APPROACH});
+      const passed = await f.save('PASS');
+      await f.revise({surface: surface('Works.')});
+      await f.save('FAIL', {}, passed);
+      const {repeatedCriteria} = await load('runtime/src/review/rounds.js');
+      assert.deepEqual(await repeatedCriteria(f.root, f.task.id, passed, {report: report('Again.', ['tests'])}), [], 'the replaced PASS still ends a series');
+      await f.fail(2);
+      assert.doesNotMatch(await f.capped() ?? 'review ran', /Only the user|review ran/, 'the first cap since the PASS, although one was reached before it');
+      await f.revise({approach: APPROACH});
+      assert.equal(await f.capped(), null, 'so an approach record unlocks it');
+    });
+    await fixture(async f => {
+      await f.fail(2);
+      const third = await f.save('FAIL');
+      await f.revise({approach: APPROACH});
+      await f.save('FAIL', {}, third);
+      await f.save('FAIL', {}, third);
+      await f.fail(1);
+      assert.equal(await f.capped(), null, 'unchanged source counts once after the unlock');
+      await f.fail(1);
+      assert.match(await f.capped(), /Only the user can allow more reviews/, 'and the first cap is not forgotten');
+    });
+    await fixture(async f => {
+      await f.fail(3);
+      await f.revise({approach: APPROACH});
+      await rm(join(f.root, '.agent-ops', 'reviews'), {recursive: true});
+      await f.fail(3);
+      assert.match(await f.capped(), /Only the user can allow more reviews/, 'a recorded cap survives lost reports');
+    });
+  },
   'round-cap-help': async () => {
     const {runCli} = await load('packages/cli/src/cli.js');
     const help = async command => {
@@ -189,16 +247,6 @@ export const roundCapChecks = {
       assert.equal(await f.capped(), null);
       await f.fail(1);
       assert.notEqual(await f.capped(), null, 'three more failures reach the cap again');
-    });
-    // Reviewing the same source again replaces its report; the cap it reached still counts.
-    await fixture(async f => {
-      await f.fail(2);
-      const third = await f.save('FAIL');
-      await f.revise({approach: APPROACH});
-      await f.save('FAIL', {}, third);
-      assert.equal(await f.capped(), null);
-      await f.fail(2);
-      assert.match(await f.capped(), /Only the user can allow more reviews/, 'the first cap is not forgotten');
     });
     // A changed text unlocks the first cap too.
     await fixture(async f => {
