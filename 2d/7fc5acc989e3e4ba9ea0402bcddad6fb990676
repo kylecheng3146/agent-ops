@@ -1,0 +1,9 @@
+worktree: session-05288408 (agent-ops/session-05288408)
+session: 05288408-4ec6-4cd5-97cc-5f00b30cc4ea
+agent-ops task task-59f41a64-ad82-4c4b-ace9-a76a97e6cf20: Keep review residual risks actionable
+intent: One instruction added to the shared reply instructions in runtime/src/review/runner.ts, plus a check, both review specs and a changelog entry. No schema, validator or blocking change; existing followup items are left alone.
+criteria:
+- residual-risks-actionable: Both the primary and the adversarial review prompt tell the reviewer that an empty residualRisks array is a valid, expected answer; that each entry must be a risk a maintainer has to act on, naming what triggers it and its consequence, and that such a risk must still be reported; that behavior this change leaves as it was does not belong there; and that what the reviewer could not inspect goes into the evidence of the criterion it affects. The followup-assessment prompt, which shares these instructions, carries the same rule but says that its own instruction to use no findings or residualRisks takes precedence. The English and Traditional Chinese review specs and the changelog describe the rule.
+- review-contract-unchanged: The report schema, report validation, severity and blocking rules, pre-existing finding rules and the other reply instructions are unchanged: a report with an empty or a filled residualRisks array still validates with its entries preserved, and the full test suite passes.
+receipt: /Users/wixtar-kyle/Projects/agent-ops/.git/agent-ops/receipts/e6c3a27f259267bb0de262dc4301e256ce64b84249ec2ee1246ad8d5c527c451-2d7fc5acc989e3e4ba9ea0402bcddad6fb990676.json
+receipt-sha256: 0f642b6dc8244acdee07f0196577e3fbd09f5efc9723d6507b2832fc0e7ce280
