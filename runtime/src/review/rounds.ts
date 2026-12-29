@@ -1,8 +1,7 @@
 import {approachIn, REVIEW_APPROVAL_DIAGNOSTIC, REVIEW_CAP_DIAGNOSTIC, type ApproachRecord} from "../task/approach.js";
 import {contractTextHash, taskContractHash} from "../task/contract.js";
 import type {StoredTaskRecord} from "../task/store.js";
-import {blockingFindings, decidedTaskReviews, taskReviewVerdicts, type ReviewVerdict} from "./attestation.js";
-import type {PriorReviewFinding} from "./runner.js";
+import {blockingFindings, taskReviewVerdicts, type ReviewVerdict} from "./attestation.js";
 
 /** After this many failed reviews of one contract text, review stops and asks for a rethink. */
 export const REVIEW_ROUND_CAP = 3;
@@ -27,7 +26,8 @@ const latestPass = (verdicts: readonly ReviewVerdict[]): number =>
  * revision that only edits the audit, a check or a pin keeps counting, and
  * restoring an earlier text restores its count. Reaching the cap once can be
  * unlocked by a new approach or text; after that, only by the user. One source
- * counts once per text until an unlock, so re-reviewing unchanged code adds nothing.
+ * counts once per contract: reviewing again with nothing revised adds nothing,
+ * while failing again after an audit-only revision does.
  */
 export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, "task" | "revisions">): Promise<ReviewRounds> {
   const verdicts = await taskReviewVerdicts(root, record.task.id);
@@ -38,8 +38,8 @@ export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, 
   const failures = new Map<string, Set<string>>();
   for (const {status, taskContractHash: hash, createdAt, sourceFingerprint} of verdicts)
     if (status === "FAIL" && hash !== undefined && Date.parse(createdAt) > since)
-      failures.set(hash, (failures.get(hash) ?? new Set()).add(sourceFingerprint));
-  // The failed sources per contract text, since the latest unlock.
+      failures.set(hash, (failures.get(hash) ?? new Set()).add(`${hash}:${sourceFingerprint}`));
+  // The failed rounds per contract text, since the latest unlock.
   const counts = new Map<string, Set<string>>();
   const approaches: ApproachRecord[] = [];
   let caps = 0, approachRecorded = false;
@@ -74,7 +74,8 @@ export async function reviewRounds(root: string, record: Pick<StoredTaskRecord, 
 
 /** Criteria every surfaced, escaped or QA'd task shares: failing them twice says nothing about one premise. */
 const SHARED_CRITERIA = new Set(["surface-coverage", "qa-proof", "escape-label"]);
-const failedCriteria = (findings: readonly PriorReviewFinding[]): Set<string> =>
+type Blocking = NonNullable<ReviewVerdict["blocking"]>;
+const failedCriteria = (findings: Blocking): Set<string> =>
   new Set(findings.flatMap(finding => finding.criterionIds).filter(id => !SHARED_CRITERIA.has(id.slice(id.lastIndexOf(":") + 1))));
 
 export interface RepeatedCriterion {
@@ -86,12 +87,11 @@ export interface RepeatedCriterion {
 /** Criteria that failed in this review and in the task's previous decided review of different source. */
 export async function repeatedCriteria(root: string, taskId: string, sourceFingerprint: string | undefined,
   current: Parameters<typeof blockingFindings>[0]): Promise<readonly RepeatedCriterion[]> {
-  const previous = (await decidedTaskReviews(root, taskId)).filter(review => review.sourceFingerprint !== sourceFingerprint)
-    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);
-  // A PASS in between settles it, even one whose report a later review of the same source replaced.
-  if (previous?.status !== "FAIL" || latestPass(await taskReviewVerdicts(root, taskId)) > Date.parse(previous.createdAt)) return [];
-  const before = blockingFindings(previous), now = blockingFindings(current);
-  const titles = (findings: readonly PriorReviewFinding[], id: string): string[] =>
+  // A failure of this source is the same round again; a PASS of it still ends the series.
+  const previous = (await taskReviewVerdicts(root, taskId)).filter(verdict => verdict.sourceFingerprint !== sourceFingerprint || verdict.status === "PASS").at(-1);
+  if (previous?.status !== "FAIL") return [];
+  const before = previous.blocking ?? [], now = blockingFindings(current);
+  const titles = (findings: Blocking, id: string): string[] =>
     findings.filter(finding => finding.criterionIds.includes(id)).map(finding => finding.title);
   const earlier = failedCriteria(before);
   return [...failedCriteria(now)].filter(id => earlier.has(id)).map(id => ({criterionId: id, before: titles(before, id), now: titles(now, id)}));

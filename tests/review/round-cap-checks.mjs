@@ -147,10 +147,23 @@ export const roundCapChecks = {
       const second = await f.save('FAIL');
       await f.save('NOT_RUN', {}, second);
       await f.save('FAIL', {}, second);
-      assert.equal(await f.capped(), null, 'one source counts once');
+      assert.equal(await f.capped(), null, 'one source counts once per contract');
       await f.save('NOT_RUN', {}, second);
       await f.fail(1);
       assert.notEqual(await f.capped(), null, 'a NOT_RUN does not erase the failure it replaced');
+    });
+    await fixture(async f => {
+      const same = await f.save('FAIL');
+      await f.revise({surface: surface('Works.')});
+      await f.save('FAIL', {}, same);
+      await f.revise({surface: surface('Works well.')});
+      assert.equal(await f.capped(), null);
+      await f.save('FAIL', {}, same);
+      assert.notEqual(await f.capped(), null, 'audit-only revisions of unchanged source reach the cap');
+      const {repeatedCriteria} = await load('runtime/src/review/rounds.js');
+      await f.save('NOT_RUN', {}, same);
+      assert.deepEqual((await repeatedCriteria(f.root, f.task.id, 'f'.repeat(64), {report: report('Again.', ['tests'])})).map(r => r.before), [['Defect 1.']],
+        'the hint still knows a failure whose report was replaced');
     });
     await fixture(async f => {
       await f.fail(2);

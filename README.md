@@ -212,7 +212,9 @@ tests or review from `Stop`. Error, max-step, and non-idle stops continue. A
 user can approve one fingerprint-bound escape with
 `agent-ops allow-stop --session <conversationId>`. A task that keeps failing
 review stops at a round cap; the second time, only the user can let it be
-reviewed again, with `agent-ops allow-review --task <id>`. Use
+reviewed again, with `agent-ops allow-review --task <id>`. How rounds count, the
+approach record and the hint are in
+[REVIEW-ROUNDS-001](docs/en/spec/review.md#review-rounds-001). Use
 `agent-ops agy-run -- <agy arguments>` for a process-exit recheck in headless or
 CI use. Codex, Claude Code, and OpenCode retain their existing non-blocking Stop
 behavior in this release.

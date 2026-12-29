@@ -146,6 +146,8 @@ export interface ReviewVerdict {
   readonly status: "PASS" | "FAIL";
   readonly taskContractHash?: string;
   readonly createdAt: string;
+  /** What blocked a FAIL. */
+  readonly blocking?: readonly Pick<PriorReviewFinding, "title" | "criterionIds">[];
 }
 
 /** A PASS, or a FAIL with a report; NOT_RUN decides nothing. */
@@ -155,9 +157,11 @@ function isDecided(value: ReviewReportArtifact): boolean {
 
 function verdictsIn(value: ReviewReportArtifact | null): ReviewVerdict[] {
   const earlier = Array.isArray(value?.earlier) ? value.earlier as readonly (ReviewVerdict | null)[] : [];
-  return [...earlier.filter(row => (row?.status === "PASS" || row?.status === "FAIL") && Number.isFinite(Date.parse(row.createdAt))) as ReviewVerdict[],
-    ...(value !== null && isDecided(value) ? [value] : [])]
-    .map(({status, taskContractHash, createdAt}) => ({status: status as "PASS" | "FAIL", ...(taskContractHash === undefined ? {} : {taskContractHash}), createdAt}));
+  const kept = earlier.filter(row => (row?.status === "PASS" || row?.status === "FAIL") && Number.isFinite(Date.parse(row.createdAt))) as ReviewVerdict[];
+  if (value === null || !isDecided(value)) return kept;
+  const {status, taskContractHash, createdAt} = value;
+  return [...kept, {status: status as "PASS" | "FAIL", ...(taskContractHash === undefined ? {} : {taskContractHash}), createdAt,
+    ...(status === "PASS" ? {} : {blocking: blockingFindings(value).map(({title, criterionIds}) => ({title, criterionIds}))})}];
 }
 
 function isReviewTarget(value: unknown): value is ReviewTargetId {
@@ -772,14 +776,16 @@ async function taskReviewReports(
 }
 
 /** This task's decided reviews: PASS, or FAIL with a report. */
-export async function decidedTaskReviews(root: string, taskId: string): Promise<readonly ReviewReportArtifact[]> {
+async function decidedTaskReviews(root: string, taskId: string): Promise<readonly ReviewReportArtifact[]> {
   return (await taskReviewReports(root, taskId)).filter(isDecided);
 }
 
 /** Every recorded outcome of this task's reviews, oldest first, including those whose report a later review of the same source replaced. */
 export async function taskReviewVerdicts(root: string, taskId: string): Promise<readonly (ReviewVerdict & {readonly sourceFingerprint: string})[]> {
   return (await taskReviewReports(root, taskId))
-    .flatMap(report => verdictsIn(report).map(verdict => ({...verdict, sourceFingerprint: report.sourceFingerprint})))
+    .flatMap(report => {
+      try {return verdictsIn(report).map(verdict => ({...verdict, sourceFingerprint: report.sourceFingerprint}));} catch {return [];}
+    })
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
