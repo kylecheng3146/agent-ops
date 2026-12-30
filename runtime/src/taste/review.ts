@@ -36,7 +36,7 @@ export interface TasteSample {
 const directory = (commonDir: string) => join(commonDir, "agent-ops", "taste");
 const samplePath = (commonDir: string, seed: string) => join(directory(commonDir), `${seed}.json`);
 
-/** Code a reader can judge: no tests, prose, agent-ops data or package manifests. */
+/** Code a reader can judge: no tests, prose, agent-ops data or npm manifests. */
 export const codePath = (path: string) => productPath(path) && !/\.(?:md|txt)$/iu.test(path) && !/(?:^|\/)(?:package(?:-lock)?\.json$|__tests__\/)|_test\.\w+$/u.test(path);
 
 function validSample(value: TasteSample, seed: string): boolean {

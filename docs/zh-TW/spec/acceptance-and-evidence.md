@@ -131,7 +131,7 @@ English source version: 2026-11-04. Revalidate: when the English specification c
   `grownFunctions` 列指名時，`verify` 會在執行任何 verifier 指令之前以
   `DESIGN_UNDECLARED` 停止，並逐一列出與變更前後的長度。請重整結構，或補上該列與
   理由。這不是上限：寫了理由就會通過。
-- 測試、Markdown 或文字檔、agent-ops 資料、package manifest、二進位檔、刪除與
+- 測試、Markdown 或文字檔、agent-ops 資料、`package.json`、`package-lock.json`、二進位檔、刪除與
   單純改名的檔案不需要列出。改名的檔案會與舊路徑比對。Git 無法回答時，verify 以
   `DESIGN_CHECK_FAILED` 停止。
 - 不檢查：`newAbstractions`（只有 advisory 會質疑）與沒有名稱的函式：callback、

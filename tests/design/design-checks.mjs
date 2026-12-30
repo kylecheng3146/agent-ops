@@ -225,6 +225,14 @@ const raw = {
 
     // Every common form of a head is measured from its first line; `~` stands for a body of three lines, one of them at column 0.
     const heads = [
+      // Type arguments on both the return type and the name.
+      ['a.cs', 'public async Task<List<T>> Get<T>(int a)\n{\n~\n}', 'Get'], ['a.dart', 'Future<List<T>> get<T>(int a) async {\n~\n}', 'get'], ['a.cpp', 'std::vector<int> make<int>(int a) {\n~\n}', 'make'],
+      ['a.java', 'public <T extends Comparable<T>> Map<String, List<T>> group(List<T> a) {\n~\n}', 'group'], ['a.kt', 'fun <T : Comparable<T>> List<T>.pick(a: T): T {\n~\n}', 'pick'],
+      // Operators and names in any script.
+      ['a.cpp', 'bool operator==(const A& a) {\n~\n}', 'operator=='], ['a.cs', 'public static Foo operator +(Foo a, Foo b)\n{\n~\n}', 'operator +'], ['a.dart', 'bool operator ==(Object other) {\n~\n}', 'operator =='],
+      ['a.swift', 'static func == (lhs: A, rhs: A) -> Bool {\n~\n}', '=='], ['a.cs', 'public async Task 應正確計算()\n{\n~\n}', '應正確計算'], ['a.swift', 'func `catch`(a: Int) {\n~\n}', 'catch'],
+      ['a.rs', 'pub(in crate::a) async fn load(a: A) -> B {\n~\n}', 'load'], ['a.rs', 'async fn load<F>(a: [F; 6]) -> Vec<u16>\nwhere\n    F: Future<Output = Foo> + Send,\n{\n~\n}', 'load'],
+      ['a.php', 'public function load($a = 1)\n# Purpose: loads (a) thing\n#\n{\n~\n}', 'load'],
       ['a.cs', 'public void Handle(int x)\n{\n~\n}', 'Handle'], ['a.cs', '[HttpGet("a)")] public async Task<List<int>> Get(int x) where T : new()\n{\n~\n}', 'Get'],
       ['a.c', 'int main(int argc)\n{\n~\n}', 'main'], ['a.c', 'static char *name(const char *a,\n                  int b) {\n~\n}', 'name'], ['a.c', 'struct point make(int x) {\n~\n}', 'make'],
       ['a.cpp', 'void Foo::bar(int x) const {\n~\n}', 'bar'], ['a.cpp', 'Foo::Foo(int x) : a(x), b(x) {\n~\n}', 'Foo'], ['a.cpp', 'template <class T> T pick(T a) {\n~\n}', 'pick'],
@@ -260,6 +268,16 @@ const raw = {
     for (const short of ['const key = (a: string) => sha256(canonicalJson({a,\n  b: 1}));\n', 'const key = a => ({a, b: [\n  {c: 1}]});\n'])
       assert.deepEqual(single('a.ts', `${short}\n${fn('run', 200)}`), {key: 2, run: 200});
     assert.deepEqual(single('a.java', 'static final Maker<A> MAKER = new Maker<A>() {\n  a();\n};\n'), {}, 'an anonymous class is not a function');
+    // Two generic methods keep their own names, so one cannot hide the growth of the other.
+    assert.deepEqual(single('a.cs', 'public Task<List<T>> Big<T>(int a)\n{\n  b();\n  b();\n}\npublic Task<List<T>> Put<T>(int a)\n{\n  b();\n}\n'), {Big: 5, Put: 4});
+    // An access label is not part of the head after it, and a class is not its primary constructor.
+    assert.deepEqual(single('a.cpp', 'class A {\npublic:\n  A(): b(0) {\n    c();\n  }\n  void d();\n};\n'), {A: 3});
+    assert.deepEqual(single('a.kt', 'class A internal constructor(\n    val b: Int,\n) : C(b) {\n    fun d() {\n        e()\n    }\n}\nclass B private constructor() {\n    fun f() {\n        e()\n    }\n}\n'), {d: 3, f: 3});
+    // Prose in a comment is no function; a generator method is one.
+    assert.deepEqual(single('a.c', '/*\n * the name of the author(s) not be used in\n * advertising\n */\nint run(int a) {\n  b();\n}\n'), {run: 3});
+    assert.deepEqual(single('a.js', 'const a = {\n  *run() {\n    b();\n  }\n};\n'), {run: 3});
+    // The last line of a verbatim string does not end the body.
+    assert.deepEqual(single('a.cs', 'void Load()\n{\n    var a = @"{\n""b"": 1\n}";\n    c();\n}\n'), {Load: 7});
     assert.deepEqual([single('a.css', '@media screen and (max-width: 1px) {\n  a: b\n}\n'), single('a.json', '{"a": (1) {\n}\n')], [{}, {}], 'only code is measured');
 
     // The uncommitted worktree, untracked files included.

@@ -187,7 +187,7 @@ Every new delivery root MUST declare what it will add before any code is written
   over 150 lines and no `grownFunctions` row names it. It lists each one with
   its length before and after. Restructure, or add the row and its reason. This
   is not a cap: a stated reason always passes.
-- Tests, Markdown or text, agent-ops data, package manifests, binary, deleted
+- Tests, Markdown or text, agent-ops data, `package.json`, `package-lock.json`, binary, deleted
   and purely renamed files need no row. A renamed file is compared with its old
   path. When Git cannot answer, verify stops with `DESIGN_CHECK_FAILED`.
 - Not checked: `newAbstractions` (only the advisory challenges it) and functions
