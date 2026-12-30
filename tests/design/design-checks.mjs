@@ -215,9 +215,13 @@ const raw = {
 
     // Measuring: exact lengths, signatures over several lines, outermost only, longest of one name.
     const measured = functionLengths([fn('plain', 5), 'const arrow = async (a: string) => {', '  a();', '};', 'export async function wide(', '  a: string', '): Promise<void> {', '  a();', '', '  b();', '}',
-      'class Box {', '  #run<T>(a: T, b = 1): Promise<Map<string, T>> {', '    if (a) {', '      b();', '    }', '  }', '}', 'function outer() {', '  function inner() {', '    a();', '  }', '}'].join('\n'));
+      'class Box {', '  #run<T>(a: T, b = 1): Promise<Map<string, T>> {', '    if (a) {', '      b();', '    }', '  }', '}', 'function outer() {', '  function inner() {', '    a();', '  }', '}'].join('\n'), 'a.ts');
     assert.deepEqual(Object.fromEntries(measured), {plain: 5, arrow: 3, wide: 7, run: 5, outer: 5});
-    assert.deepEqual(Object.fromEntries(functionLengths('func (s *Server) Run(a int) error {\n\treturn nil\n}\n\nfun <T> load(x: T) {\n    x()\n}\n\ndef job(\n    a,\n) -> int:\n    return a\n\nx = 1\n')), {Run: 3, load: 3, job: 4});
+    const single = (path, source) => Object.fromEntries(functionLengths(source, path));
+    assert.deepEqual(single('a.go', 'func (s *Server) Run(a int) error {\n\treturn nil\n}\n'), {Run: 3});
+    assert.deepEqual(single('a.swift', '  public init?(a: Int) {\n    b()\n  }\n'), {init: 3});
+    assert.deepEqual(single('a.kt', 'fun <T> load(x: T) {\n    x()\n}\n'), {load: 3});
+    assert.deepEqual(single('a.py', 'def job(\n    a,\n) -> int:\n    return a\n\nx = 1\n'), {job: 4});
 
     // The uncommitted worktree, untracked files included.
     await f.write('src/big.ts', fn('big', 161) + fn('small', 20));
@@ -273,6 +277,20 @@ const raw = {
     assert.equal((await verify()).status, 'PASS');
     assert.equal(await ran(), 1, 'a declared change is verified');
     await qa().catch(e => assert.equal(e.code, 'QA_SURFACE_NOT_READY', 'only the surface gate may still stop QA'));
+  }),
+
+  // A callback has no name to declare, so the call around it must not be reported as a function.
+  'design-verify-anonymous': async () => withRepo({'src/keep.ts': 'export const keep = 1;\n'}, async f => {
+    const {undeclaredDesign} = await load('runtime/src/task/design.js');
+    const long = text => lines(170, `  ${text}`), changedFiles = [];
+    const put = async (path, content) => {changedFiles.push(path); await f.write(path, content);};
+    await put('src/keep.ts', `setTimeout(function () {\n${long('a();')}\n}, 10);\n$(function() {\n${long('a();')}\n});\nregister('x', async function (a) {\n${long('a();')}\n});\n` +
+      `items.forEach(item => {\n${long('a();')}\n});\nnew Job(function (a) {\n${long('a();')}\n});\n`);
+    await put('src/View.swift', `struct Home: View {\n  var body: some View {\n    VStack(spacing: 8) {\n${long('    a()')}\n    }\n  }\n}\n`);
+    await put('src/Home.kt', `val home = screen {\n  Column(modifier = Modifier) {\n${long('  a()')}\n  }\n}\n`);
+    const report = await undeclaredDesign({root: f.root, git: f.runner, scope: {mode: 'worktree', changedFiles},
+      task: {id: 'task-1', design: {...EMPTY, newFiles: [{path: 'src/**', why: 'w'}]}}});
+    assert.deepEqual(report, []);
   })
 };
 

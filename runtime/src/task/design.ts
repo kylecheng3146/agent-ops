@@ -56,11 +56,14 @@ const HEADS = [
   // function, def, func, fn and fun, with modifiers before and type parameters or a receiver after.
   /^\s*(?:[\w()]+\s+)*?(?:function|def|func|fn|fun)\b\s*\*?\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?(?:[\w$]+\.)*([\w$]+)/u,
   /^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)\b.*?=\s*(?:async\s*)?(?:function\b|[(<]|[\w$]+\s*=>)/u,
-  // A method: optional modifiers and types, a parameter list without an arrow, then the opening brace.
-  /^\s*(?:[\w$<>[\],.?*&:@]+\s+)*?#?([\w$]+)\s*(?:<[^>]*>)?\((?:[^=;]|=(?!>))*\)[^=;()]*\{\s*$/u,
+  // A method: optional modifiers and types, a parameter list without an arrow or a function (that is a call with a callback), then the opening brace.
+  /^\s*(?:[\w$<>[\],.?*&:@]+\s+)*?#?([\w$]+)\s*(?:<[^>]*>)?\((?:(?!\bfunction\b)[^=;]|=(?!>))*\)[^=;()]*\{\s*$/u,
   // A method whose parameters start on the next line.
   /^\s*(?:(?:public|private|protected|internal|static|async|override|final|abstract)\s+)+#?([\w$]+)\s*\(\s*$/u
 ];
+/** Here every function has a keyword or is an initializer, and `VStack(spacing: 8) {` is a call with a closure. */
+const KEYWORD_ONLY = /\.(?:swift|kts?|go|rs|py)$/u;
+const KEYWORD_HEADS = [HEADS[0]!, /^\s*(?:\w+\s+)*?(init|constructor)\b[?!]?\s*\(.*\{\s*$/u];
 const TYPE = /^\s*(?:[\w@()]+\s+)*?(?:class|interface|struct|enum|record|object|trait|impl|extension|namespace|module)\b/u;
 const CONTROL = /^(?:if|for|foreach|while|switch|catch|do|try|with|match|when|unless|using|lock|synchronized|return|function)$/u;
 const indentation = (line: string) => line.length - line.trimStart().length;
@@ -70,11 +73,12 @@ const indentation = (line: string) => line.length - line.trimStart().length;
  * ponytail: reads heads and indentation, no parser. Code whose braces do not follow its
  * indentation is measured wrong; use a parser per language if that matters.
  */
-export function functionLengths(source: string): Map<string, number> {
+export function functionLengths(source: string, path: string): Map<string, number> {
   const lines = source.split("\n"), lengths = new Map<string, number>();
+  const heads = KEYWORD_ONLY.test(path) ? KEYWORD_HEADS : HEADS;
   for (let start = 0; start < lines.length; start += 1) {
     const head = lines[start]!;
-    const name = head.length > 500 || TYPE.test(head) ? undefined : HEADS.map(pattern => pattern.exec(head)?.[1]).find(found => found !== undefined && !CONTROL.test(found));
+    const name = head.length > 500 || TYPE.test(head) ? undefined : heads.map(pattern => pattern.exec(head)?.[1]).find(found => found !== undefined && !CONTROL.test(found));
     if (name === undefined) continue;
     const end = functionEnd(lines, start);
     lengths.set(name, Math.max(lengths.get(name) ?? 0, end - start + 1));
@@ -128,11 +132,11 @@ export async function undeclaredDesign(input: {readonly root: string; readonly g
     const content = await readFile(absolute);
     if (content.includes(0)) continue;
     if (from === null && !files.some(match => match(path))) found.push(`new file ${path}`);
-    const long = [...functionLengths(content.toString("utf8"))].filter(([, length]) => length > LONG_FUNCTION_LINES);
+    const long = [...functionLengths(content.toString("utf8"), path)].filter(([, length]) => length > LONG_FUNCTION_LINES);
     if (long.length === 0) continue;
     const old = from === null ? null : await git.run(["show", `${base}:${from}`]);
     if (old !== null && old.exitCode !== 0) failed(`read ${from} at the base`);
-    const before = old === null ? new Map<string, number>() : functionLengths(decode(old.stdout));
+    const before = old === null ? new Map<string, number>() : functionLengths(decode(old.stdout), path);
     for (const [name, length] of long)
       if (length > (before.get(name) ?? 0) && !functions.some(row => row.name === name && row.match(path)))
         found.push(`function ${name} in ${path}: ${before.get(name) ?? 0} -> ${length} lines`);

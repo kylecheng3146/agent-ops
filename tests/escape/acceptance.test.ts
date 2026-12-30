@@ -14,8 +14,8 @@ test("escape acceptance runner reports every rule and lesson check as PASS", asy
   const report = JSON.parse(result.stdout.trim());
   assert.equal(report.protocolVersion, 1);
   assert.equal(report.completed, true);
-  assert.equal(report.results.length, 41);
-  assert.equal(new Set(report.results.map((r: {checkId: string}) => r.checkId)).size, 41, "every check id appears once");
+  assert.equal(report.results.length, 42);
+  assert.equal(new Set(report.results.map((r: {checkId: string}) => r.checkId)).size, 42, "every check id appears once");
   assert.ok(report.results.every((r: {executionId: string, phase: string}) => r.executionId === "escape-unit" && r.phase === "baseline"));
   for (const id of ["escape-lesson-store", "escape-lesson-gate", "escape-lesson-metrics",
     "escape-lesson-reflect", "escape-lesson-reflect-ineligible", "escape-lesson-finish", "escape-lesson-report",
