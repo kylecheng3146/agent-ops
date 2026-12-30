@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-30
+
 - `agent-ops prose check` lists the instruction files agents read and, with
   `--yes`, classifies each rule in read-only sessions as `restates`,
   `enforceable` or `judgment`. Without `--yes` it is free and prints the number
