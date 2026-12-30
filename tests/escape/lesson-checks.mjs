@@ -672,6 +672,49 @@ const raw = {
     assert.deepEqual(rows[ids.q], [fixQ], 'a path with a space and a non-ASCII character is blamed');
     assert.deepEqual([rate.deliveries, rate.escaped.length, rate.skippedFixes], [14, 14, 0]);
   })),
+  'escape-backfill-robust': async () => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    const {measureEscapeRate} = await load('runtime/src/escape/backfill.js', 'measureEscapeRate');
+    const {receiptRange} = await load('runtime/src/escape/link.js', 'receiptRange');
+    const {gitRunner} = await load('runtime/src/escape/rules.js', 'gitRunner');
+    const {sha256} = await load('runtime/src/fs/hash.js', 'sha256');
+    await withRepo(async f => withHome(async home => {
+      const base = await step(f, {'src/plain.ts': 'export const plain = 1;\n', 'src/late.ts': 'export const late = 1;\n'}, 'base files');
+      const one = await step(f, {'src/one.ts': 'export const one = 1;\n', 'src/link.ts': 'export const link = 1;\n'}, 'delivery one');
+      await backfillReceipt(f, {id: receiptId(1), target: base, candidate: one, tasks: ['task-one'], createdAt: '2020-01-01T00:00:00.000Z'});
+      // Written through the index, so the check needs no symlink permission.
+      const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {cwd: f.root, input: 'one.ts', encoding: 'utf8'}).trim();
+      f.git('update-index', '--cacheinfo', `120000,${blob},src/link.ts`);
+      const plain = execFileSync('git', ['hash-object', '-w', '--stdin'], {cwd: f.root, input: 'export const plain = 2;\n', encoding: 'utf8'}).trim();
+      f.git('update-index', '--cacheinfo', `100644,${plain},src/plain.ts`);
+      f.git('commit', '-qm', 'fix(link): point at one'); f.git('reset', '-q', '--hard');
+      const typed = f.git('rev-parse', 'HEAD');
+      const git = gitRunner(f.root);
+      const range = await receiptRange(git, `${typed}^`, typed);
+      assert.deepEqual(range.fileFingerprints.map(p => p.path), ['src/link.ts', 'src/plain.ts'], 'a type change is one path, and the path after it keeps its own blocks');
+      assert.equal(range.fileFingerprints[1].digest, sha256(['--- a/src/plain.ts', '+++ b/src/plain.ts', '@@', '-export const plain = 1;', '+export const plain = 2;', ''].join('\n')),
+        'an ordinary change keeps its digest');
+      const later = await step(f, {'src/one.ts': 'export const one = 2;\n', 'src/late.ts': 'export const late = 2;\n'}, 'fix(one): two');
+      const rate = (await runEscapesCommand({root: f.root, home, backfill: true})).data.escapeRate;
+      assert.deepEqual(rate?.escaped.map(e => [...e.fixes].sort()), [[typed, later].sort()], 'a type-change fix is linked and counted like any other');
+      assert.deepEqual([rate.skippedFixes, rate.unresolvedOrigins], [0, 0]);
+      const failing = commit => ({run: args => args.includes('--name-status') && args.at(-2) === commit
+        ? Promise.resolve({exitCode: 128, stdout: new Uint8Array()}) : git.run(args)});
+      const ownFails = await measureEscapeRate(f.root, failing(typed), []);
+      assert.deepEqual([ownFails.escaped.map(e => e.fixes), ownFails.skippedFixes], [[[later]], 1], 'a fix that cannot be linked is skipped alone');
+      const originFails = await measureEscapeRate(f.root, failing(base), []);
+      assert.deepEqual([originFails.escaped.map(e => e.fixes.length), originFails.unresolvedOrigins, originFails.skippedFixes], [[2], 1, 0],
+        'an origin that cannot be linked is unresolved; the others still count');
+    }));
+    await withRepo(async f => withHome(async home => {
+      // An unborn branch: git log HEAD fails.
+      f.git('checkout', '-q', '--orphan', 'unborn');
+      await backfillReceipt(f, {id: receiptId(1), target: f.base, candidate: f.base, tasks: ['task-one'], createdAt: '2020-01-01T00:00:00.000Z'});
+      const {data} = await runEscapesCommand({root: f.root, home, backfill: true});
+      assert.equal(Object.hasOwn(data, 'escapeRate'), false, 'a failed git log is not a zero rate');
+      assert.match(data.text, /Warning: Backfill unavailable: git log failed/u);
+    }));
+  },
   'escape-backfill-opt-in': async () => withRepo(async f => withHome(async home => {
     const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
     const {parseArgs} = await load('packages/cli/src/args.js', 'parseArgs');
@@ -770,6 +813,9 @@ async function backfillHistory(f) {
   await gatedRecord(f, 'task-a-escape', r.a); await gatedRecord(f, 'task-old-escape', r.old);
   return {r, fixes};
 }
+
+/** Shared with the taste checks, which sample the same receipts. */
+export {backfillReceipt, build, load, receiptId, step, withHome, withRepo};
 
 /** Missing behavior surfaces as a failed assertion, so the baseline is red, not broken. */
 export const lessonChecks = Object.fromEntries(Object.entries(raw).map(([id, check]) => [id, async () => {

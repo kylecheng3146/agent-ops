@@ -1,4 +1,5 @@
 import { blameHints, gitCommonDir, loadReceipts, productPath, resolveEscape, type EscapeLink, type EscapeRecord } from "./link.js";
+import { AgentOpsError } from "../fs/paths.js";
 import type { GitRunner } from "../verify/change-surface.js";
 
 /** fix:, fix(scope):, fix!: and fix(scope)!: only; the heuristic needs a subject that says it fixed something. */
@@ -17,7 +18,7 @@ export interface EscapeRate {
   /** (escaped ∪ confirmed) / deliveries; an estimate, not a guaranteed upper bound. */
   readonly rate: number | null;
   readonly fixesScanned: number;
-  /** Fix commits whose diff or blame failed: not evaluated, not clean. */
+  /** Fix commits whose diff, blame or receipt link failed: not evaluated, not clean. */
   readonly skippedFixes: number;
   /** Blamed commits whose receipt link is unresolved or ambiguous. */
   readonly unresolvedOrigins: number;
@@ -39,10 +40,13 @@ export async function measureEscapeRate(root: string, git: GitRunner, ledger: re
   if (window.length > 0) {
     const since = String(window.at(-1)!.receipt.createdAt);
     const log = await git.run(["log", "--no-merges", `--since=${since}`, "--format=%H%x00%s", "HEAD", "--"]);
-    const fixes = log.exitCode !== 0 ? [] : out(log).split("\n").filter(Boolean).map(line => line.split("\0"))
+    // No history is not a clean history: the caller reports it as unavailable.
+    if (log.exitCode !== 0) throw new AgentOpsError("ESCAPE_GIT_FAILED", "git log failed while measuring the escape rate.");
+    const fixes = out(log).split("\n").filter(Boolean).map(line => line.split("\0"))
       .filter(([, subject]) => FIX_SUBJECT.test(subject ?? "")).map(([sha]) => sha!);
     const links = new Map<string, EscapeLink>();
-    const link = async (commit: string) => links.get(commit) ?? links.set(commit, await resolveEscape(git, receipts, commit)).get(commit)!;
+    const link = async (commit: string) => links.get(commit) ?? links.set(commit, await resolveEscape(git, receipts, commit)
+      .catch((): EscapeLink => ({state: "unresolved", reason: "link-unavailable"}))).get(commit)!;
     for (const fix of fixes) {
       fixesScanned += 1;
       let origins: { commit: string }[];
@@ -52,6 +56,8 @@ export async function measureEscapeRate(root: string, git: GitRunner, ledger: re
         origins = await blameHints(git, out(parent).trim(), {to: fix, keep: productPath, strict: true, limit: Infinity});
       } catch { skippedFixes += 1; continue; }
       const own = await link(fix);
+      // Without its own receipt a gate catch would look like an escape.
+      if (own.state === "unresolved" && own.reason === "link-unavailable") { skippedFixes += 1; continue; }
       for (const {commit} of origins) {
         const origin = await link(commit);
         if (origin.state === "unresolved") unresolved.add(commit);

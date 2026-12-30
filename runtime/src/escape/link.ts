@@ -81,15 +81,22 @@ export async function resolveOrigin(git: GitRunner, value: unknown): Promise<Tas
 
 /** Per-file diff identity that survives squash: blob ids and hunk positions are dropped. */
 export async function fileFingerprints(git: GitRunner, from: string, to: string): Promise<FileFingerprint[]> {
-  const names = await git.run(["diff", "--name-only", "-z", "--no-renames", from, to, "--"]);
+  const names = await git.run(["diff", "--name-status", "-z", "--no-renames", from, to, "--"]);
   const diff = await git.run(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
     "--src-prefix=a/", "--dst-prefix=b/", from, to, "--"]);
   if (names.exitCode !== 0 || diff.exitCode !== 0) gitFailed("diff");
-  const paths = out(names).split("\0").filter(Boolean);
+  const fields = out(names).split("\0").filter(Boolean);
   const chunks = ("\n" + out(diff)).split("\ndiff --git ").slice(1);
-  if (chunks.length !== paths.length) gitFailed("diff");
-  return paths.map((path, i) => ({path, digest: sha256(chunks[i]!.split("\n").slice(1)
-    .filter(line => !line.startsWith("index ")).map(line => line.startsWith("@@") ? "@@" : line).join("\n"))}));
+  const prints: FileFingerprint[] = [];
+  let next = 0;
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    // A type change (file to symlink or back) is one path but two blocks: the old one deleted, the new one added.
+    const own = chunks.slice(next, next += fields[i] === "T" ? 2 : 1);
+    prints.push({path: fields[i + 1]!, digest: sha256(own.flatMap(chunk => chunk.split("\n").slice(1))
+      .filter(line => !line.startsWith("index ")).map(line => line.startsWith("@@") ? "@@" : line).join("\n"))});
+  }
+  if (next !== chunks.length) gitFailed("diff");
+  return prints;
 }
 
 /** Receipt schema v2 fields: every commit in target..candidate and per-file fingerprints. */
