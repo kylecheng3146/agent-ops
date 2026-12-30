@@ -814,9 +814,6 @@ async function backfillHistory(f) {
   return {r, fixes};
 }
 
-/** Shared with the taste checks, which sample the same receipts. */
-export {backfillReceipt, build, load, receiptId, step, withHome, withRepo};
-
 /** Missing behavior surfaces as a failed assertion, so the baseline is red, not broken. */
 export const lessonChecks = Object.fromEntries(Object.entries(raw).map(([id, check]) => [id, async () => {
   try {await check();}

@@ -1,8 +1,58 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
-import {backfillReceipt, build, load, receiptId, step, withHome, withRepo} from '../escape/lesson-checks.mjs';
+import {mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
+
+// Same helpers as tests/escape/lesson-checks.mjs, copied on purpose: a replay at the baseline gets only this file and the runner.
+const build = resolve(process.env.AGENT_OPS_DEBUG_TEST_BUILD ?? 'dist');
+const load = async (path, ...names) => {
+  let module;
+  try {module = await import(pathToFileURL(join(build, path)).href);}
+  catch (e) {assert.fail(`${path} is unavailable: ${e.code ?? e.message}`);}
+  for (const name of names) assert.equal(typeof module[name], 'function', `${name} is not implemented`);
+  return module;
+};
+
+async function withRepo(check) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'agent-ops-taste-')));
+  const git = (...args) => execFileSync('git', args, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+  const write = async (path, content) => {await mkdir(dirname(join(root, path)), {recursive: true}); await writeFile(join(root, path), content);};
+  try {
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Lesson fixture'); git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'core.autocrlf', 'false');
+    await write('.gitignore', '.agent-ops/\n');
+    await write('src/cart/Cart.ts', 'export function addItem() {\n  return 1;\n}\n');
+    await write('src/about/About.ts', 'export function aboutText() {\n  return "about";\n}\n');
+    git('add', '-A'); git('commit', '-qm', 'base');
+    return await check({root, git, write, base: git('rev-parse', 'HEAD')});
+  } finally {await rm(root, {recursive: true, force: true, maxRetries: 10});}
+}
+async function withHome(check) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'agent-ops-taste-home-')));
+  try {return await check(home);} finally {await rm(home, {recursive: true, force: true, maxRetries: 10});}
+}
+async function backfillReceipt(f, {id, target, candidate, tasks, createdAt}) {
+  const {writePrivateFile} = await load('runtime/src/security/permissions.js', 'writePrivateFile');
+  const {receiptRange} = await load('runtime/src/escape/link.js', 'receiptRange');
+  const runner = {run: async args => {
+    try {return {exitCode: 0, stdout: execFileSync('git', args, {cwd: f.root, stdio: ['ignore', 'pipe', 'pipe']})};}
+    catch (e) {return {exitCode: e.status ?? 1, stdout: e.stdout ?? Buffer.alloc(0)};}
+  }};
+  const range = target === candidate ? {commits: [], fileFingerprints: []} : await receiptRange(runner, target, candidate);
+  await writePrivateFile(join(f.root, '.git', 'agent-ops', 'receipts', `${id}.json`), JSON.stringify({schemaVersion: 2, sessionId: 'session-taste',
+    candidateHead: candidate, targetCommit: target, ...range, sourceFingerprint: 'f'.repeat(64), reviewMode: 'tree',
+    tasks: tasks.map(taskId => ({task: {schemaVersion: 2, id: taskId, title: taskId, criteria: []}})),
+    children: [], verification: {}, reviews: {}, residualRisks: [], createdAt}), join(f.root, '.git'));
+  return id;
+}
+const receiptId = n => `${'b'.repeat(64)}-${String(n).padStart(40, '0')}`;
+async function step(f, files, message) {
+  for (const [path, content] of Object.entries(files)) await f.write(path, content);
+  f.git('add', '-A'); f.git('commit', '-qm', message);
+  return f.git('rev-parse', 'HEAD');
+}
 
 const NOW = new Date('2026-06-30T12:00:00.000Z');
 const daysAgo = n => new Date(NOW.getTime() - n * 86_400_000).toISOString();
