@@ -34,6 +34,9 @@ export interface ExecuteConfiguredCommandOptions {
   readonly trusted: boolean;
   readonly runner?: VerificationProcessRunner;
   readonly env?: Readonly<Record<string, string>>;
+  /** Use env as the whole environment instead of adding it to this process's. */
+  readonly replaceEnv?: boolean;
+  readonly signal?: AbortSignal;
   readonly now?: () => number;
   readonly outputLimitBytes?: number;
   readonly terminationGraceMs?: number;
@@ -144,6 +147,8 @@ export async function executeConfiguredCommand(
         ? {}
         : { runner: options.runner }),
       ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.replaceEnv === true ? { replaceEnv: true } : {}),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.outputLimitBytes === undefined
         ? {}

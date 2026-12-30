@@ -1,0 +1,151 @@
+import {randomUUID} from "node:crypto";
+import {mkdir, mkdtemp, readFile, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {dirname, join, posix} from "node:path";
+import type {AgentOpsConfig, VerificationCommand} from "../contracts.js";
+import {sha256} from "../fs/hash.js";
+import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
+import {removeTemporary} from "../fs/temporary.js";
+import {cloneQaCheckout} from "../qa/session.js";
+import {replayEnvironment} from "../verify/acceptance-replay.js";
+import {collectChangeSurface, parseNulPaths, resolveGitCommit, type GitRunner} from "../verify/change-surface.js";
+import {executeConfiguredCommand} from "../verify/command-executor.js";
+import {runVerificationCommand, type VerificationProcessRunner} from "../verify/spawn.js";
+import {onlyIndex} from "./classify.js";
+import {regularFile} from "./inventory.js";
+import {readProseReport, updateProseReport, type ProseClaim, type ProseEntry, type ProseReport, type ProseSample} from "./store.js";
+
+/** Removes a quote with the list marker or space it leaves behind, and at most one of the blank lines around it. */
+export function withoutQuote(source: string, quote: string): string {
+  const at = onlyIndex(source, quote);
+  if (at === null) return source;
+  const lineStart = source.lastIndexOf("\n", at - 1) + 1;
+  const before = source.slice(lineStart, at), rest = source.slice(at + quote.length);
+  const lineEnd = rest.search(/\n|$/u);
+  if (/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?$/u.test(before) && rest.slice(0, lineEnd).trim() === "") {
+    const head = source.slice(0, lineStart), tail = rest.slice(lineEnd + 1);
+    const blankBefore = head === "" || /\n[ \t]*\n$/u.test(head), blankAfter = /^[ \t]*\n/u.test(tail);
+    if (blankBefore && blankAfter) return head + tail.replace(/^[ \t]*\n/u, "");
+    return blankBefore && tail === "" ? head.replace(/\n[ \t]*\n$/u, "\n") : head + tail;
+  }
+  // Inside a line: one of the two spaces around the quote goes too.
+  return / $/u.test(before) && /^(?: |\n|$)/u.test(rest) ? source.slice(0, at - 1) + rest
+    : before === "" && rest.startsWith(" ") ? source.slice(0, at) + rest.slice(1) : source.slice(0, at) + rest;
+}
+
+function findClaim(report: ProseReport, id: string): {path: string; entry: ProseEntry; claim: ProseClaim} {
+  for (const [path, entry] of Object.entries(report.files)) {
+    const claim = entry.claims.find(candidate => candidate.id === id);
+    if (claim !== undefined) return {path, entry, claim};
+  }
+  throw new AgentOpsError("PROSE_CLAIM_UNKNOWN", `No stored claim ${id}; run agent-ops prose show, or prose check --yes first.`);
+}
+
+/** A sample that rewrites what the verifier runs would decide its own verdict. */
+async function samplesTouchVerifier(root: string, verifier: VerificationCommand, claim: ProseClaim): Promise<boolean> {
+  const named = new Set([verifier.command, ...verifier.args].map(arg => posix.normalize(posix.join(verifier.cwd, arg.replaceAll("\\", "/")))));
+  const scripts = (text: string): string => {
+    try { return JSON.stringify((JSON.parse(text) as {scripts?: unknown}).scripts ?? null); } catch { return "unreadable"; }
+  };
+  for (const file of [...claim.compliant ?? [], ...claim.violating ?? []]) {
+    if (named.has(file.path)) return true;
+    if (posix.basename(file.path) === "package.json" &&
+      scripts(file.content) !== scripts(await readFile(join(root, ...file.path.split("/")), "utf8").catch(() => "{}"))) return true;
+  }
+  return false;
+}
+
+export interface EnforceOptions {
+  readonly root: string;
+  readonly commonDir: string;
+  readonly claimId: string;
+  readonly verifierId: string;
+  readonly config: AgentOpsConfig;
+  readonly trusted: boolean;
+  readonly git: GitRunner;
+  readonly runner?: VerificationProcessRunner;
+  readonly signal?: AbortSignal;
+  readonly now?: () => string;
+}
+export interface EnforceResult {
+  readonly path: string;
+  readonly quote: string;
+  /** deleted: written to the working tree. advice: proven, but this file must be changed by hand or at its source. */
+  readonly outcome: "deleted" | "advice";
+  readonly why?: "generated" | "changed";
+}
+
+type SampleKind = "compliant" | "violating";
+
+async function runSample(options: EnforceOptions, commit: string, verifier: VerificationCommand, sample: readonly ProseSample[]): Promise<{status: string; failureClass: string}> {
+  const directory = await mkdtemp(join(tmpdir(), "agent-ops-prose-"));
+  try {
+    const checkout = join(directory, "repository");
+    await cloneQaCheckout(options.root, checkout, commit);
+    const env = replayEnvironment(checkout, "candidate", randomUUID());
+    const shared = {cwd: checkout, env, replaceEnv: true, outputLimitBytes: 1024 * 1024,
+      ...(options.runner === undefined ? {} : {runner: options.runner}), ...(options.signal === undefined ? {} : {signal: options.signal})};
+    for (const step of options.config.worktree?.setup ?? []) {
+      const result = await runVerificationCommand({id: "worktree-setup", command: step.command, args: [...step.args], cwd: ".", required: true, evidence: {kind: "exit-code"},
+        ...(step.timeoutMs === undefined ? {} : {timeoutMs: step.timeoutMs})}, shared);
+      if (result.status !== "PASS") return {status: "UNKNOWN", failureClass: "setup-failed"};
+    }
+    for (const file of sample) {
+      const path = await resolveContainedPath(checkout, file.path);
+      await mkdir(dirname(path), {recursive: true});
+      await writeFile(path, file.content);
+    }
+    const {status, failureClass} = await executeConfiguredCommand(verifier, {...shared, trusted: options.trusted});
+    // Only the verifier's own verdict counts: a timeout or a kill says nothing about the rule.
+    return status === "FAIL" && !["nonzero-exit", "test-failures"].includes(failureClass) ? {status: "UNKNOWN", failureClass} : {status, failureClass};
+  } finally { await removeTemporary(directory); }
+}
+
+/** Proves that a configured verifier separates the two hidden samples, then deletes the rule's text from the working tree. */
+export async function enforceProse(options: EnforceOptions): Promise<EnforceResult> {
+  const {path, entry, claim} = findClaim(await readProseReport(options.commonDir), options.claimId);
+  if (claim.class !== "enforceable" || claim.compliant === undefined || claim.violating === undefined)
+    throw new AgentOpsError("PROSE_NOT_ENFORCEABLE", `${options.claimId} is classified as ${claim.class}; only an enforceable claim can be proven.`);
+  if (claim.proof !== undefined) throw new AgentOpsError("PROSE_ALREADY_ENFORCED", `${options.claimId} was already proven by ${claim.proof.verifier}; nothing was changed.`);
+  const verifier = options.config.verification.commands.find(command => command.id === options.verifierId);
+  if (verifier === undefined) throw new AgentOpsError("PROSE_VERIFIER_UNKNOWN", `No verification command ${options.verifierId}; configured: ${options.config.verification.commands.map(command => command.id).join(", ") || "none"}.`);
+  if (!options.trusted) throw new AgentOpsError("PROSE_UNTRUSTED", "The repository's trust record is not current; the user runs agent-ops trust grant. Nothing was changed.");
+  const file = join(options.root, ...path.split("/"));
+  const before = await regularFile(options.root, path) === true ? await readFile(file, "utf8") : "";
+  if (onlyIndex(before, claim.quote) === null) throw new AgentOpsError("PROSE_STALE", `${path} no longer has this text exactly once; run prose check on it again.`);
+  // The samples run on HEAD, so the check must be committed; the only edits allowed are this command's own.
+  const report = await readProseReport(options.commonDir);
+  for (const changed of (await collectChangeSurface(options.git)).paths) {
+    const current = await readFile(join(options.root, ...changed.split("/")), "utf8").catch(() => undefined);
+    const known = report.files[changed];
+    if (known === undefined || current === undefined || known.sha256 !== sha256(current) || !known.claims.some(other => other.proof !== undefined))
+      throw new AgentOpsError("PROSE_UNCOMMITTED", `Commit or remove the uncommitted changes first (${changed}); the proof runs on HEAD.`);
+  }
+  const commit = await resolveGitCommit(options.git, "HEAD");
+  const moved = await options.git.run(["diff", "--name-only", "-z", "--no-renames", entry.commit, commit, "--", ...claim.compliant.map(sample => sample.path)]);
+  if (moved.exitCode !== 0 || parseNulPaths(moved.stdout).length > 0)
+    throw new AgentOpsError("PROSE_STALE", `The repository changed where a hidden sample writes; run prose check ${path} --yes again.`);
+  if (await samplesTouchVerifier(options.root, verifier, claim))
+    throw new AgentOpsError("PROSE_SAMPLE_UNUSABLE", `The hidden sample would change what ${verifier.id} itself runs, so it proves nothing. Run prose check ${path} --yes for a new one. The text stays.`);
+  const run = async (kind: SampleKind) => await runSample(options, commit, verifier, claim[kind]!);
+  const [compliant, violating] = await Promise.all([run("compliant"), run("violating")]);
+  const keep = "The text stays.";
+  if (compliant.status === "UNKNOWN" || violating.status === "UNKNOWN")
+    throw new AgentOpsError("PROSE_PROOF_UNAVAILABLE", `${verifier.id} gave no result in a clean clone (${compliant.status === "UNKNOWN" ? compliant.failureClass : violating.failureClass}). ${keep}`);
+  if (compliant.status !== "PASS")
+    throw new AgentOpsError("PROSE_NOT_PROVEN", `${verifier.id} fails where the rule is followed. Run it on HEAD; if it passes there, the check is too strict or the hidden sample is wrong (prose check ${path} --yes makes a new one). ${keep}`);
+  if (violating.status !== "FAIL")
+    throw new AgentOpsError("PROSE_NOT_PROVEN", `${verifier.id} passes where the rule is broken, so the check does not cover the rule. ${keep}`);
+  const proof = {verifier: verifier.id, commit, at: (options.now ?? (() => new Date().toISOString()))()};
+  const now = await readFile(file, "utf8").catch(() => "");
+  const why = path.startsWith(".agent-ops/") ? "generated" as const : now !== before ? "changed" as const : undefined;
+  const after = withoutQuote(before, claim.quote);
+  if (why === undefined) await writeFile(file, after);
+  await updateProseReport(options.commonDir, files => {
+    const current = files[path];
+    if (current === undefined) return;
+    files[path] = {...current, ...(why === undefined && current.sha256 === sha256(before) ? {sha256: sha256(after)} : {}),
+      claims: current.claims.map(other => other.id === claim.id && why === undefined ? {...other, proof} : other)};
+  });
+  return {path, quote: claim.quote, outcome: why === undefined ? "deleted" : "advice", ...(why === undefined ? {} : {why})};
+}

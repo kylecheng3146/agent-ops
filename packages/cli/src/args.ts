@@ -28,6 +28,7 @@ export const COMMAND_NAMES = [
   "run",
   "office",
   "escapes",
+  "prose",
   "followup",
   "learn",
   "qa"
@@ -60,9 +61,10 @@ export const WORKTREE_ACTIONS: readonly WorktreeAction[] = ["add", "commit", "fi
 export type RunAction = "start" | "status" | "logs" | "resume" | "stop" | "respond" | "land";
 export type FollowupAction = "list" | "show" | "import" | "sync" | "clarify" | "accept" | "defer" | "reopen" | "process";
 export type EscapesAction = "reflect";
+export type ProseAction = "check" | "show" | "enforce";
 export type QaAction = "plan" | "run" | "show" | "respond" | "stop";
 export const QA_ACTIONS: readonly QaAction[] = ["plan", "run", "show", "respond", "stop"];
-export type CliAction = QaAction | EscapesAction | FollowupAction | RunAction | ConfigAction | TaskAction | TrustAction | ReviewAction | WorktreeAction;
+export type CliAction = ProseAction | QaAction | EscapesAction | FollowupAction | RunAction | ConfigAction | TaskAction | TrustAction | ReviewAction | WorktreeAction;
 
 export interface ParsedArgs {
   learningAction?: "list" | "run" | "show" | "replay" | "rollback" | "retire" | "retry" | "questions" | "history";
@@ -132,6 +134,10 @@ export interface ParsedArgs {
   /** Escape Loop R2: backfill from a past fix commit; promote a red-to-green check for a criteria/verify escape. */
   escapeFix?: string;
   escapePromote?: string;
+  /** prose: files to classify; the claim and the verification command enforce proves it with. */
+  prosePaths?: string[];
+  proseClaim?: string;
+  proseVerifier?: string;
   planFile?: string;
   expectedContract?: string;
   expectedTreeContract?: string;
@@ -247,6 +253,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (argv[0] === "followup") return parseFollowupArgs(argv.slice(1));
   if (argv[0] === "run") return parseRunArgs(argv.slice(1));
   if (argv[0] === "escapes") return parseEscapesArgs(argv.slice(1));
+  if (argv[0] === "prose") return parseProseArgs(argv.slice(1));
   if (argv[0] === "qa") return parseQaArgs(argv.slice(1));
   if (argv[0] === "task" && argv[1] === "debug")
     throw new CliArgumentError("TASK_DEBUG_REMOVED", "task debug was removed in 0.11.0. A DEBUG task is task create --debug with a behavioral " +
@@ -1393,6 +1400,34 @@ function parseEscapesArgs(argv: readonly string[]): ParsedArgs {
     }
   }
   if (reflect && args.taskId === undefined) throw new CliArgumentError("CLI_MISSING_VALUE", "escapes reflect requires --task <id>.");
+  return args;
+}
+
+/** prose check [path...] [--yes]; prose show; prose enforce --claim <id> --verifier <id>. */
+function parseProseArgs(argv: readonly string[]): ParsedArgs {
+  const args: ParsedArgs = {command: "prose", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
+  if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "prose", json: argv.includes("--json")};
+  const action = argv[0];
+  if (action !== "check" && action !== "show" && action !== "enforce")
+    throw new CliArgumentError("CLI_MISSING_VALUE", "prose requires check, show or enforce.");
+  args.action = action;
+  const paths: string[] = [], seen = new Set<string>();
+  for (let i = 1; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (action === "check" && !token.startsWith("-")) {paths.push(token); continue;}
+    if (seen.has(token)) duplicate(token);
+    seen.add(token);
+    if (token === "--json") args.json = true;
+    else if (token === "--yes" && action === "check") args.yes = true;
+    else if ((token === "--claim" || token === "--verifier") && action === "enforce") {
+      const value = readOptionValue(argv, i++, token);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value)) invalidValue(token, value);
+      if (token === "--claim") args.proseClaim = value; else args.proseVerifier = value;
+    } else throw new CliArgumentError(token.startsWith("-") ? "CLI_UNKNOWN_OPTION" : "CLI_UNEXPECTED_ARGUMENT", `Unknown prose ${action} argument: ${token}`, token);
+  }
+  if (paths.length > 0) args.prosePaths = paths;
+  if (action === "enforce" && (args.proseClaim === undefined || args.proseVerifier === undefined))
+    throw new CliArgumentError("CLI_MISSING_VALUE", "prose enforce requires --claim <id> and --verifier <verification command id>.");
   return args;
 }
 

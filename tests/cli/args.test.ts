@@ -51,6 +51,7 @@ test("recognizes every top-level command", () => {
     "run",
     "office",
     "escapes",
+    "prose",
     "followup",
     "learn",
     "qa"
@@ -72,6 +73,8 @@ test("recognizes every top-level command", () => {
             ? [command, "--parent", "task-one", "--yes"]
           : command === "worktree"
             ? [command, "add", "alpha"]
+          : command === "prose"
+            ? [command, "check"]
           : command === "qa"
             ? [command, "show", "--task", "task-one"]
           : [command];

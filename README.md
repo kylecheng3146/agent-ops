@@ -221,6 +221,14 @@ See [REVIEW-ROUNDS-001](docs/en/spec/review.md#review-rounds-001). Use
 CI use. Codex, Claude Code, and OpenCode retain their existing non-blocking Stop
 behavior in this release.
 
+Rules that a program could enforce do not need to stay in `CLAUDE.md` or
+`AGENTS.md`. `agent-ops prose check` lists the instruction files for free and,
+with `--yes`, classifies each rule as repeated from code, enforceable or
+judgment. `agent-ops prose enforce` deletes an enforceable rule from the working
+tree once your check passes on a hidden sample that follows it and fails on one
+that breaks it. `verify` reminds you about instruction changes that were never
+classified. See [Replace rules with checks](docs/en/guides/prose.md).
+
 On native Windows, select `--harness claude` unless Codex is running in a
 POSIX environment; the Codex loop still invokes `bash`.
 

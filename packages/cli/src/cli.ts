@@ -57,6 +57,8 @@ Commands:
   learn      Probe, adopt and recover local criteria-advisory experience
   followup   Collect and process retained review findings and risk observations
   escapes    Report escaped bugs, gate catches, rules and lessons; reflect writes a lesson
+  prose <check|show|enforce>
+             Classify agent-facing rules and replace proven ones with checks
   qa <plan|run|show|respond|stop>
              Independent QA for an opted-in delivery task (macOS)
   batch      Verify and review a parent task's subtasks together
@@ -185,6 +187,37 @@ twice); each lets finish pass. Commit it with the fix.
   --fix <sha>   the fix commit, replacing base..HEAD (backfill of past escapes)
   --rerun       add the latest review findings after review rejected a lesson
   --json        print the record as JSON
+`,
+  prose: `Usage: agent-ops prose check [<path>...] [--yes] [--json]
+       agent-ops prose show [--json]
+       agent-ops prose enforce --claim <id> --verifier <verification command id> [--json]
+
+prose check lists the files agents read as instructions: CLAUDE.md, AGENTS.md,
+GEMINI.md, what they import, .claude/rules, .cursor/rules and project skills.
+Without --yes it is free and says how many sessions --yes would start. With
+--yes the independent-review role's first target classifies each rule in
+read-only sessions (about 64 KiB of text each, one retry), and the report is
+kept in the Git common directory:
+  restates     code or configuration already says it
+  enforceable  a program could check it
+  judgment     everything else, and whatever had no usable answer
+Files that agent-ops generates are classified only when named. A path may be
+one of the listed files, a directory with some, or another tracked .md, .mdc or
+.txt file.
+
+prose show prints the stored report without a model call.
+
+prose enforce replaces one enforceable rule. Write the check first, make it
+part of a command in verification.commands, and commit it. Two disposable
+clones of HEAD then run that command, one with a hidden sample that follows the
+rule and one with a sample that breaks it. Only when the first passes and the
+second fails is the rule's text deleted from the working tree; nothing is
+committed. The samples were written by a model and run like any test, without a
+sandbox. Neither they nor the output of these runs are printed.
+  --claim <id>     claim id from prose show
+  --verifier <id>  id in verification.commands
+
+This release deletes only proven rules; restates and judgment text stays.
 `,
   qa: `Usage: agent-ops qa plan --task <id> --yes [--json]
        agent-ops qa run --task <id> --yes [--base <git-ref>] [--json]

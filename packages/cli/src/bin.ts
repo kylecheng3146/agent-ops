@@ -128,6 +128,8 @@ import { qaDeliveryRoot, qaStatus } from "../../../runtime/src/qa/status.js";
 import { FileQaStore } from "../../../runtime/src/qa/store.js";
 import { runReviewShowCommand } from "./commands/review-show.js";
 import { runEscapesCommand, runEscapesReflectCommand } from "./commands/escapes.js";
+import { proseReminder, runProseCommand } from "./commands/prose.js";
+import { targetProseCall } from "../../../runtime/src/prose/classify.js";
 import { targetReflector } from "../../../runtime/src/escape/reflect.js";
 import { runAllowReviewCommand } from "./commands/allow-review.js";
 import { runAllowStopCommand } from "./commands/allow-stop.js";
@@ -395,7 +397,7 @@ process.exitCode = await runCli(
             ? process.env.AGENT_OPS_HOME ?? homedir()
             : process.cwd();
           // qa show, learn history and learn questions only read saved state: they start and import nothing, background learning included.
-          if (args.scope !== "user" && !["init", "update", "uninstall", "followup", "escapes", "office"].includes(args.command) &&
+          if (args.scope !== "user" && !["init", "update", "uninstall", "followup", "escapes", "prose", "office"].includes(args.command) &&
             !(args.command === "qa" && args.action === "show") && !(args.command === "learn" && ["history", "questions"].includes(args.learningAction ?? ""))) {
             const collected = await reconcileRepositoryFollowups(root);
             for (const warning of [...collected.warnings, ...await reconcileRepositoryLearning(root, args.command !== "learn")]) process.stderr.write(`Warning: ${warning}\n`);
@@ -440,6 +442,33 @@ process.exitCode = await runCli(
               task: task?.task ?? null, base: task?.createdSourceCommit ?? null});
           }
           if (args.command === "escapes") return await runEscapesCommand({root});
+          if (args.command === "prose") {
+            const checkouts = await resolveCheckouts(worktreeDependencies(), root);
+            const loaded = await loadEffectiveConfig(root, "project").catch(() => undefined);
+            const role = loaded?.config.reviewRoles?.find(r => r.role === "independent-review");
+            const target = role?.targets[0] ?? null;
+            const controller = new AbortController();
+            let interruptedBy: "SIGINT" | "SIGTERM" | undefined;
+            // Aborting lets the running session or verifier end and its clone be removed.
+            const onSigint = (): void => {interruptedBy = "SIGINT"; controller.abort();};
+            const onSigterm = (): void => {interruptedBy = "SIGTERM"; controller.abort();};
+            process.once("SIGINT", onSigint);
+            process.once("SIGTERM", onSigterm);
+            try {
+              return await runProseCommand({args, root, commonDir: checkouts.commonDir, git: gitRunner(root), target, signal: controller.signal,
+                loadConfig: async () => {
+                  const {config} = await loadEffectiveConfig(root, "project");
+                  return {config, trusted: await repositoryTrust(root, config, CLI_VERSION) === "TRUSTED"};
+                },
+                call: target === null ? null : commit => targetProseCall({root, commit, target, signal: controller.signal,
+                  ...(role?.model === undefined ? {} : {model: role.model}), ...(role?.effort === undefined ? {} : {effort: role.effort})}),
+                write: line => {process.stderr.write(line);}});
+            } finally {
+              process.removeListener("SIGINT", onSigint);
+              process.removeListener("SIGTERM", onSigterm);
+              if (interruptedBy !== undefined) process.exit(interruptedBy === "SIGINT" ? 130 : 143);
+            }
+          }
           if (args.command === "office") {
             return await runOfficeCommand({ensure: async () => await ensureBackgroundOffice(root, undefined, openOfficeBrowser),
               foreground: async (onUrl) => await serveOffice(root, onUrl), writeStdout: (text) => {process.stdout.write(text);}});
@@ -1038,12 +1067,13 @@ process.exitCode = await runCli(
               taskService,
               surface: async taskId => {
                 const record = await taskService.status({taskId});
-                // A subtask's surface is its parent's; review checks the tree, so verify stays quiet here.
-                if (record.task.parentTaskId !== undefined) return [];
                 const scope = await resolveReviewScope({root, runner: gitRunner(root), ...(args.base === undefined ? {} : {base: args.base})});
+                const reminder = await proseReminder(root, (await resolveCheckouts(worktreeDependencies(), root)).commonDir, gitRunner(root), scope.changedFiles).catch(() => []);
+                // A subtask's surface is its parent's; review checks the tree, so verify stays quiet about it here.
+                if (record.task.parentTaskId !== undefined) return reminder;
                 const gate = await runSurfaceGate({root, taskId, surface: record.task.surface, required: record.task.surfaceRequired === true,
                   ...(scope.mode === "base" ? {base: scope.resolvedBase} : {}), changedFiles: scope.changedFiles, configHash: calculateConfigHash(config)});
-                return surfaceAdvisory(gate);
+                return [...surfaceAdvisory(gate), ...reminder];
               },
               activity: {commonDir: await officeCommonDir(root), root, ...(verifySessionId === undefined ? {} : {sessionId: verifySessionId})},
               service: {verify: async taskId => {

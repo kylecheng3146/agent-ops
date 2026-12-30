@@ -11,6 +11,7 @@ import {officeRetentionChecks} from '../office/retention-checks.mjs';
 import {authorizationChecks} from './authorization-checks.mjs';
 import {surfaceChecks} from '../surface/surface-checks.mjs';
 import {escapeChecks} from '../escape/escape-checks.mjs';
+import {proseChecks} from '../prose/prose-checks.mjs';
 import {ruleChecks} from '../escape/rule-checks.mjs';
 import {timeoutChecks} from '../verify/timeout-checks.mjs';
 import {syncChecks} from '../worktree/sync-checks.mjs';
@@ -195,7 +196,8 @@ const checks = {
   ...batchPrecheckChecks,
   ...helperMaterialChecks,
   ...severityBlockingChecks,
-  ...roundCapChecks
+  ...roundCapChecks,
+  ...proseChecks
 };
 
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-startup';
