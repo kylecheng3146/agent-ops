@@ -187,17 +187,22 @@ Every new delivery root MUST declare what it will add before any code is written
   over 150 lines and no `grownFunctions` row names it. It lists each one with
   its length before and after. Restructure, or add the row and its reason. This
   is not a cap: a stated reason always passes.
-- Tests, Markdown or text, agent-ops data, `package.json`, `package-lock.json`, binary, deleted
-  and purely renamed files need no row. A renamed file is compared with its old
+- Tests, Markdown or text, agent-ops data, `package.json`, `package-lock.json`,
+  binary, deleted and purely renamed files need no row. Tests are recognized by
+  path: a `test`, `tests`, `fixtures` or `__tests__` directory, one whose name ends
+  in `Test` or `Tests`, or a file such as `a.test.ts`, `a_test.go` or `ATests.swift`. A renamed file is compared with its old
   path. When Git cannot answer, verify stops with `DESIGN_CHECK_FAILED`.
 - Not checked: `newAbstractions` (only the advisory challenges it) and functions
   without a name: callbacks, closures and Java or C++ lambdas. A function inside
   another named function counts as part of the outer one. Lengths are
-  measured in JavaScript, TypeScript, Vue, Svelte, Java, C#, PHP, Dart, C, C++,
+  estimated in JavaScript, TypeScript, Vue, Svelte, Java, C#, PHP, Dart, C, C++,
   Swift, Kotlin, Go, Rust, Scala and Python, by file extension. They come from the
-  brackets of the function head and the indentation of the body, not from a parser,
-  so code that is not indented by its blocks is measured wrong, and so is a function
-  with a template or here-document whose text starts further left than its code.
+  brackets of the function head and the indentation of the body, not from a parser.
+  The estimate can miss: a head it does not recognize, such as one that starts with
+  a macro call, is not measured, and verify does not say so. Code that is not
+  indented by its blocks is measured wrong, and so is a function with a template or
+  here-document whose text starts further left than its code. The reviewer still
+  reads every function; this stop only catches the common case early.
   Of several functions with one name in a file the longest counts.
 - Revising the declaration needs a fresh review and, like a criteria change,
   reruns the advisory once. A sealed QA stays valid. Verification evidence

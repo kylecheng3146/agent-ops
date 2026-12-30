@@ -228,6 +228,12 @@ const raw = {
       // Type arguments on both the return type and the name.
       ['a.cs', 'public async Task<List<T>> Get<T>(int a)\n{\n~\n}', 'Get'], ['a.dart', 'Future<List<T>> get<T>(int a) async {\n~\n}', 'get'], ['a.cpp', 'std::vector<int> make<int>(int a) {\n~\n}', 'make'],
       ['a.java', 'public <T extends Comparable<T>> Map<String, List<T>> group(List<T> a) {\n~\n}', 'group'], ['a.kt', 'fun <T : Comparable<T>> List<T>.pick(a: T): T {\n~\n}', 'pick'],
+      // A brace after a member's name initializes it; the body comes later.
+      ['a.cc', 'Server::Server(int port)\n    : port_{port},\n      name_{"x"} {\n~\n}', 'Server'], ['a.cpp', 'explicit Server(int port)\n    : port_{port}\n    , names_<int>{"x"}\n{\n~\n}', 'Server'],
+      ['a.cpp', 'Foo::Foo(int a) noexcept\n: a_(a)\n, b_{}\n{\n~\n}', 'Foo'], ['a.h', 'auto load(int a) -> std::vector<a::b> {\n~\n}', 'load'],
+      ['a.cs', 'public static Foo Add(this Foo s) => s.Configure<O>(o =>\n{\n~\n});', 'Add'], ['a.cs', 'public static Foo Add(this Foo s) => s.Configure<O>(o =>\n    {\n~\n    });', 'Add'],
+      ['a.cs', '(int a, string b) Pair(int a)\n{\n~\n}', 'Pair'], ['a.cs', 'public (int a, string b)? Pair(int a)\n{\n~\n}', 'Pair'],
+      ['a.c', '__attribute__((noinline)) int load(int a) {\n~\n}', 'load'], ['a.scala', 'private[foo] def load(a: Int): Unit = {\n~\n}', 'load'],
       // Operators and names in any script.
       ['a.cpp', 'bool operator==(const A& a) {\n~\n}', 'operator=='], ['a.cs', 'public static Foo operator +(Foo a, Foo b)\n{\n~\n}', 'operator +'], ['a.dart', 'bool operator ==(Object other) {\n~\n}', 'operator =='],
       ['a.swift', 'static func == (lhs: A, rhs: A) -> Bool {\n~\n}', '=='], ['a.cs', 'public async Task 應正確計算()\n{\n~\n}', '應正確計算'], ['a.swift', 'func `catch`(a: Int) {\n~\n}', 'catch'],
@@ -273,6 +279,15 @@ const raw = {
     // An access label is not part of the head after it, and a class is not its primary constructor.
     assert.deepEqual(single('a.cpp', 'class A {\npublic:\n  A(): b(0) {\n    c();\n  }\n  void d();\n};\n'), {A: 3});
     assert.deepEqual(single('a.kt', 'class A internal constructor(\n    val b: Int,\n) : C(b) {\n    fun d() {\n        e()\n    }\n}\nclass B private constructor() {\n    fun f() {\n        e()\n    }\n}\n'), {d: 3, f: 3});
+    assert.deepEqual([single('a.js', 'for await (const a of b) {\n  c();\n}\n'), single('a.php', 'elseif ($b) {\n  c();\n}\n'), single('a.cs', 'public readonly struct Foo(int a)\n{\n  int b;\n}\n')], [{}, {}, {}]);
+    // A crafted line cannot make the patterns backtrack for long.
+    const began = performance.now();
+    for (const [path, part] of [['a.rs', 'pub(a) '], ['a.rs', 'pub(in a) '], ['a.go', '(a) '], ['a.cs', 'a<b> '], ['a.cs', '[a] '], ['a.java', '@a(b) '], ['a.ts', 'a.'], ['a.ts', 'a: '], ['a.cpp', 'a::'], ['a.kt', 'fun `a']])
+      functionLengths(`${part.repeat(480 / part.length)}!\n`, path);
+    assert.ok(performance.now() - began < 2000, 'heads are matched in bounded time');
+    const {codePath} = await load('runtime/src/taste/review.js');
+    assert.deepEqual(['AppTests/Foo.swift', 'Foo.Tests/Bar.cs', 'app/src/androidTest/A.kt', 'src/BarTests.cs', 'src/FooTest.java', 'a_test.go', 'src/__tests__/a.ts'].filter(codePath), [], 'tests need no row');
+    assert.deepEqual(['src/Latest.ts', 'src/Contest.cs', 'src/ABTest.tsx'].filter(path => !codePath(path)), [], 'product code does');
     // Prose in a comment is no function; a generator method is one.
     assert.deepEqual(single('a.c', '/*\n * the name of the author(s) not be used in\n * advertising\n */\nint run(int a) {\n  b();\n}\n'), {run: 3});
     assert.deepEqual(single('a.js', 'const a = {\n  *run() {\n    b();\n  }\n};\n'), {run: 3});
