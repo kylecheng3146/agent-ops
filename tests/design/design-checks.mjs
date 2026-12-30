@@ -240,17 +240,26 @@ const raw = {
       ['a.dart', 'Widget build(BuildContext context) {\n~\n}', 'build'], ['a.dart', 'Widget build(BuildContext context) => Column(\n~\n);', 'build'], ['a.dart', 'Foo.named(this.a) {\n~\n}', 'named'],
       ['a.ts', 'export async function run(a: string):\n  Promise<void> {\n~\n}', 'run'], ['a.ts', 'export function pick(a: string):\n  {b: string} | {c: string} {\n~\n}', 'pick'],
       ['a.ts', 'const use = (a?: {\n  b: string\n}): { send: Send } => {\n~\n};', 'use'], ['a.ts', "'user-created': async (e) => {\n~\n},", 'user-created'], ['a.js', "async 'user-gone'() {\n~\n},", 'user-gone'],
+      // Wrapped the way formatters do it, wherever the closing brace then stands.
+      ['a.ts', 'export async function load(\n  a: string,\n): Promise<\n  Map<string, Foo>\n> {\n~\n}', 'load'], ['a.ts', 'async load(a: string): Promise<\n  { b: string } | undefined\n> {\n~\n}', 'load'],
+      ['a.ts', 'const load = async (a: string): Promise<\n  Foo\n> => {\n~\n};', 'load'], ['a.ts', 'export const load =\n  (a: string): Foo | null => {\n  ~\n  };', 'load'],
+      ['a.ts', 'load:\n  (a: any) => (b: Foo, c: () => Bar) => {\n  ~\n  },', 'load'], ['a.rs', 'fn load(a: A) -> Result<\n    A,\n    B,\n> {\n~\n}', 'load'],
+      ['a.swift', 'func load(a: Int) -> Result<\n  A, B\n> {\n~\n}', 'load'], ['a.swift', 'func\n  loadEverything()\n{\n~\n}', 'loadEverything'], ['a.kt', 'fun load(a: Int): Map<\n    A,\n    B\n> {\n~\n}', 'load'],
+      ['a.kt', 'fun `loads two words`() {\n~\n}', 'loads two words'], ['a.scala', 'def bar: Int = {\n~\n}', 'bar'], ['a.java', 'public Foo load(int a)\n        throws IOException,\n            FooException {\n~\n}', 'load'],
       ['a.js', 'async function sealed(f) {\n~\n}', 'sealed'], ['a.kt', 'fun run(a: Int):\n    Int {\n~\n}', 'run'],
-      ['a.cs', 'public (int, string) Pair(int a)\n{\n~\n}', 'Pair'], ['a.cs', 'void IFoo.Bar(int a)\n{\n~\n}', 'Bar'], ['a.cs', 'public int Sum(int a) => a switch {\n~\n};', 'Sum']
+      ['a.cs', 'public (int, string) Pair(int a)\n{\n~\n}', 'Pair'], ['a.cs', 'public new void Close()\n{\n~\n}', 'Close'], ['a.cs', 'void IFoo.Bar(int a)\n{\n~\n}', 'Bar'], ['a.cs', 'public int Sum(int a) => a switch {\n~\n};', 'Sum']
     ];
     for (const [path, source, name] of heads) for (const indent of ['', '    ']) {
-      const text = source.replace('~', '  a();\n\n  b(); // ) }').split('\n').map(line => line === '' ? line : indent + line).join('\n').replace('\n\n', '\n#if X\n');
+      const text = source.replace(/( *)~/u, '$1  a();\n\n$1  b(); // ) }').split('\n').map(line => line === '' ? line : indent + line).join('\n').replace('\n\n', '\n#if X\n');
       assert.deepEqual(single(path, `${text}\nother = 1;\n`), {[name]: text.split('\n').length}, `${path}: ${source}`);
     }
     assert.deepEqual(single('a.ts', `const {length} = a;\nfunction one() { return {a: 1}; }\nfunction two(): void;\nfoo(a);\n{\n}\nclass A extends mixin(B) {\n  go() {\n    a();\n  }\n}\n`), {one: 1, go: 3});
+    assert.deepEqual(single('a.py', `def job():\n    a = \"\"\"\nselect 1\n\"\"\"\n    return a\n\nx = 1\n`), {job: 5}, 'text of a string may start anywhere');
+    assert.deepEqual(single('a.ts', `store.patch({a: 1})\nconst {b} = use()\n\ndescribe('x', () => {\n  new Map([\n    [10, [{a: []}]],\n  ])\n  const {c} = use(\n    1)\n})\n`), {}, 'calls are not functions');
     // A wrapped expression ends with its indentation and does not swallow the function after it.
     for (const short of ['const key = (a: string) => sha256(canonicalJson({a,\n  b: 1}));\n', 'const key = a => ({a, b: [\n  {c: 1}]});\n'])
       assert.deepEqual(single('a.ts', `${short}\n${fn('run', 200)}`), {key: 2, run: 200});
+    assert.deepEqual(single('a.java', 'static final Maker<A> MAKER = new Maker<A>() {\n  a();\n};\n'), {}, 'an anonymous class is not a function');
     assert.deepEqual([single('a.css', '@media screen and (max-width: 1px) {\n  a: b\n}\n'), single('a.json', '{"a": (1) {\n}\n')], [{}, {}], 'only code is measured');
 
     // The uncommitted worktree, untracked files included.

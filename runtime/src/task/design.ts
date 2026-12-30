@@ -56,7 +56,7 @@ export function keepsDesignRows(before: TaskDesign | undefined, after: TaskDesig
 const KEYWORD_ONLY = /\.(?:swift|kts?|go|rs|scala|py)$/u;
 const BRACES = /\.(?:[cm]?[jt]sx?|vue|svelte|java|cs|php|dart|c|cc|cpp|cxx|h|hh|hpp)$/u;
 // Modifiers, the keyword, type parameters or a receiver, then the name before its parameters.
-const KEYWORD = /^\s*(?:[\w()"]+\s+)*?(?:(?:function|def|func|fn|fun)\b\s*\*?\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?(?:[\w$]+(?:<[^>]*>)?\??\.)*([\w$]+)|(init|constructor)[?!]?)\s*(?=[(<[])/u;
+const KEYWORD = /^\s*(?:[\w()"]+\s+)*?(?:(?:function|def|func|fn|fun)\b\s*\*?\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?(?:[\w$]+(?:<[^>]*>)?\??\.)*([\w$]+)|(init|constructor)[?!]?)\s*(?=[(<[:]|$)/u;
 // `const run = (a) => {`, `exports.run = function () {`, a class field or `run: async a => {`.
 const BOUND = /^\s*(?:(?:[\w@]+\s+)*?(?:[\w$]+\.)*#?([\w$]+)\s*[?!]?(?::.*?)?(?<![=!<>])=(?![=>])|([\w$]+)\s*:)\s*(?:async\s*)?(?:function\b.*|(?:<.*|\(.*|[\w$]+\s*)=>)$/u;
 // What stands before the parameters of a method or a C function: types and modifiers, then the name.
@@ -64,35 +64,37 @@ const METHOD = /^\s*(?:(?=[\w$@<[(*&])[\w$<>[\],.?*&:@|]+\s+)*?[*&#]*(?:[\w$]+(?
 /** C# `public (int, string) Pair(int a)`: brackets after a modifier are a type, not the parameters. */
 const TUPLE_NEXT = /(?:^|\s)(?:public|private|protected|internal|static|async|override|virtual|abstract|sealed|unsafe|partial)\s+$/u;
 const AFTER_PARAMETERS = /^(?:\s*(?::|->).*|[^=;(),]*|\s*(?:const\s+)?(?:noexcept|throws?|where|requires)\b.*)$/u;
-const NOT_A_METHOD = /^\s*(?:\w+\s+)*?(?:(?:class|interface|record)\s+[\w$]|(?:new|return|throw|await|else|case|yield|typeof|delete)\s)/u;
+const NOT_A_METHOD = /^\s*(?:(?:\w+\s+)*?(?:class|interface|record)\s+[\w$]|(?:new|return|throw|await|else|case|yield|typeof|delete)\s)|=\s*new\b/u;
 const CONTROL = /^(?:if|for|foreach|while|switch|catch|do|try|with|match|when|unless|using|lock|synchronized|return|function)$/u;
-const CLAUSE = /^\s*(?::|->|=>|(?:throws|where|const|noexcept|override|final|requires|async)\b)/u;
+/** After the parameters, a line that is not deeper than the head still belongs to it when it starts like this. */
+const CONTINUES = /^\s*(?:[{)\]}>:]|->|=>|(?:throws|where|noexcept|requires)\b)/u;
 const HEAD_LINES = 100;
-const indentation = (line: string) => line.length - line.trimStart().length;
+const indentation = (line: string) => /^\s*/u.exec(line)![0].replace(/\t/gu, "    ").length;
 
-/** The line without strings, line comments and leading attributes, whose brackets would be miscounted. */
+/** The line without strings and line comments, whose brackets would be miscounted. */
 function bare(line: string, path: string): string {
   // In Rust a single quote also starts a lifetime.
   return line.replace(path.endsWith(".rs") ? /"(?:\\.|[^"\\])*"/gu : /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gu, '""')
-    .replace(path.endsWith(".py") ? /#.*$/u : /\/\*.*?\*\/|\/\/.*$/gu, "")
-    .replace(/^(\s*)(?:(?:@[\w.:]+(?:\((?:[^()]|\([^()]*\))*\))?|#?\[[^\]]*\])\s+)+/u, "$1");
+    .replace(path.endsWith(".py") ? /#.*$/u : /\/\*.*?\*\/|\/\/.*$/gu, "");
 }
+/** Annotations before a function on its first line, as in `@IBAction func tap(` or `[HttpGet("a")] public Foo Get(`. */
+const ATTRIBUTES = /^(\s*)(?:(?:@[\w.:]+(?:\((?:[^()]|\([^()]*\))*\))?|#?\[[^\]]*\])\s+)+/u;
 
 /** The function that starts on this line: its name, and the line and text where its body opens. */
 function functionHead(lines: readonly string[], start: number, path: string): {name: string; at: number; body: string} | undefined {
   const keywords = KEYWORD_ONLY.test(path), python = path.endsWith(".py");
-  // `'user-created': async (e) => {` keeps its name, which `bare` would drop.
-  const key = keywords ? null : /^\s*(?:async\s+)?\*?(["'])((?:(?!\1).)+)\1(?=\s*[:(])/u.exec(lines[start]!);
+  // `'user-created': async (e) => {` and Kotlin's fun `two words`() keep their name, which `bare` would drop.
+  const key = (keywords ? /^[^`]*\bfun\b[^`(]*(`)([^`]+)`(?=\s*\()/u : /^\s*(?:async\s+)?\*?(["'])((?:(?!\1).)+)\1(?=\s*[:(])/u).exec(lines[start]!);
+  const indent = indentation(lines[start]!);
   // `depth` counts open brackets; before the parameters a type parameter list counts as one.
-  let text = "", depth = 0, parameters = -1, closed = -1, clause = false;
+  let text = "", depth = 0, parameters = -1, closed = -1;
   for (let at = start; at < lines.length && at < start + HEAD_LINES; at += 1) {
-    const line = bare(at === start && key !== null ? `key${lines[at]!.slice(key[0].length)}` : lines[at]!, path);
+    const line = at > start ? bare(lines[at]!, path)
+      : bare(key === null ? lines[at]! : `${keywords ? "fun " : ""}key${lines[at]!.slice(key[0].length)}`, path).replace(ATTRIBUTES, "$1");
     if (line.length > 500) return undefined;
     if (at > start && depth === 0) {
       if (line.trim() === "") continue;
-      clause ||= closed >= 0 && /(?::|->|=>)\s*$/u.test(text);
-      if (closed < 0 ? !/=\s*$/u.test(text) : !clause && !/^\s*\{/u.test(line) && !CLAUSE.test(line)) return undefined;
-      clause ||= CLAUSE.test(line);
+      if (closed < 0 ? !(keywords ? /\b(?:func|fun|fn|def)\s*$/u : /[=:]\s*$/u).test(text) : indentation(line) <= indent && !CONTINUES.test(line)) return undefined;
     }
     for (let i = 0; i < line.length; i += 1) {
       const char = line[i]!, arrow = (char === "=" || char === "-") && line[i + 1] === ">";
@@ -101,8 +103,10 @@ function functionHead(lines: readonly string[], start: number, path: string): {n
         const before = text.slice(0, parameters).replace(/\([^()]*\)/gu, "");
         return NOT_A_METHOD.test(before) || !AFTER_PARAMETERS.test(text.slice(closed + 1)) ? undefined : found(METHOD.exec(before)?.[1], skip);
       };
+      // A Scala method may have no parameters.
+      if (depth === 0 && closed < 0 && (char === ":" || char === "=") && path.endsWith(".scala") && /\bdef\s+[\w$]+\s*$/u.test(text)) closed = text.length;
       // `(): {a: string} => {`: these braces are the return type.
-      const type = char === "{" && !keywords && closed >= 0 && /[:|&]\s*$/u.test(text.slice(closed + 1));
+      const type = char === "{" && !keywords && closed >= 0 && /[:|&<,]\s*$/u.test(text.slice(closed + 1));
       if (depth === 0 && closed >= 0 && !type && (char === "{" || (python && char === ":") || (keywords && !python && char === "=" && !arrow))) {
         const named = KEYWORD.exec(text), bound = keywords ? null : BOUND.exec(text);
         if (named !== null || keywords) return found(named?.[1] ?? named?.[2]);
@@ -134,17 +138,23 @@ function functionHead(lines: readonly string[], start: number, path: string): {n
 }
 
 /** The body ends at the bracket that closes it, at the indentation of the function, or where the indentation returns. */
-function functionEnd(lines: readonly string[], start: number, open: {readonly at: number; readonly body: string}): number {
+function functionEnd(lines: readonly string[], start: number, path: string, open: {readonly at: number; readonly body: string}): number {
   const block = /^\s*\{\s*$/u.test(open.body);
-  const indent = indentation(lines[/^\s*\{\s*(?:\/[/*].*)?$/u.test(lines[open.at]!) ? open.at : start]!);
-  let last = open.at;
+  // The end aligns with the line that opens the body, unless that line only continues the head: then the body is no deeper.
+  const opened = indentation(lines[open.at]!), first = lines.slice(open.at + 1).find(line => line.trim() !== "");
+  const indent = first !== undefined && indentation(first) > opened ? opened : Math.min(opened, indentation(lines[start]!));
+  const triple = /\.(?:py|swift|kts?|scala|java|cs)$/u.test(path) ? /"""|'''/gu : undefined; // Opens and closes a string over several lines.
+  let last = open.at, quoted = false;
   for (let at = open.at + 1; at < lines.length; at += 1) {
     const line = lines[at]!;
     if (line.trim() === "") continue;
+    const inside = quoted;
+    if (triple !== undefined && (line.replace(/'"""'|"'''"/gu, "").match(triple)?.length ?? 0) % 2 === 1) quoted = !quoted;
+    if (inside) { last = at; continue; } // Text of a string may start anywhere.
     const depth = indentation(line), closes = /^\s*[)\]}]/u.test(line);
     // A return type may close first: `}> {`.
     if (depth <= indent && closes && !/[([{]\s*$/u.test(line)) return depth === indent ? at : last;
-    // In a block, an unindented line is a label, a preprocessor line or text of a string.
+    // In a block, an unindented line is a label or a preprocessor line.
     if (depth <= indent && !closes && !block) {
       if (/^\s*(?:#|\/\/)/u.test(line)) continue; // A comment or preprocessor line does not end it.
       return last;
@@ -166,7 +176,7 @@ export function functionLengths(source: string, path: string): Map<string, numbe
   for (let start = 0; start < lines.length; start += 1) {
     const head = functionHead(lines, start, path);
     if (head === undefined) continue;
-    const end = functionEnd(lines, start, head);
+    const end = functionEnd(lines, start, path, head);
     lengths.set(head.name, Math.max(lengths.get(head.name) ?? 0, end - start + 1));
     start = end;
   }

@@ -138,7 +138,7 @@ English source version: 2026-11-04. Revalidate: when the English specification c
   closure，以及 Java 或 C++ 的 lambda。具名函式裡的函式算在外層函式內。依副檔名量測 JavaScript、TypeScript、Vue、
   Svelte、Java、C#、PHP、Dart、C、C++、Swift、Kotlin、Go、Rust、Scala 與 Python。
   長度依函式開頭的括號與本體的縮排判斷，不使用 parser，因此沒有依區塊縮排的程式會
-  量錯。同一檔案有多個同名函式時，以最長的為準。
+  量錯；函式內的 template 或 here-document 文字比程式更靠左時也會量錯。同一檔案有多個同名函式時，以最長的為準。
 - 修訂宣告需要重新審查，並與修改 criteria 一樣自動重跑一次 advisory。已封存的 QA
   仍有效。只新增列時驗證證據保留；第一次宣告、移除或改寫列則會作廢。
 - 子 task 沒有宣告：整棵樹的宣告由交付根 task 持有。1.9 之前建立的 task、API

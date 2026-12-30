@@ -196,7 +196,8 @@ Every new delivery root MUST declare what it will add before any code is written
   measured in JavaScript, TypeScript, Vue, Svelte, Java, C#, PHP, Dart, C, C++,
   Swift, Kotlin, Go, Rust, Scala and Python, by file extension. They come from the
   brackets of the function head and the indentation of the body, not from a parser,
-  so code that is not indented by its blocks is measured wrong.
+  so code that is not indented by its blocks is measured wrong, and so is a function
+  with a template or here-document whose text starts further left than its code.
   Of several functions with one name in a file the longest counts.
 - Revising the declaration needs a fresh review and, like a criteria change,
   reruns the advisory once. A sealed QA stays valid. Verification evidence
