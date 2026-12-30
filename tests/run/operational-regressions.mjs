@@ -63,7 +63,7 @@ async function narrowChild(f, check) {
 
 const surface = {axes: Object.fromEntries(['dependents', 'duplicates', 'otherPaths', 'sharedState'].map(k => [k, {na: 'Fixture scope'}])),
   included: [{id: 'source', path: 'source.txt', behavior: 'Fixture behavior'}], excluded: [], unknown: [], contracts: [], valueChanges: [],
-  scenarios: Object.fromEntries(['initialState', 'redo', 'timeBoundary', 'identitySwitch', 'concurrency'].map(k => [k, {na: 'Fixture scenario'}]))};
+  scenarios: Object.fromEntries(['initialState', 'redo', 'timeBoundary', 'identitySwitch', 'concurrency', 'stateSpace'].map(k => [k, {na: 'Fixture scenario'}]))};
 async function parentFixture(f, check) {
   const base = await checkedGit(f.root, ['rev-parse', 'HEAD']);
   const debugConfig = {...config, verification: {...config.verification, acceptanceRunners: [

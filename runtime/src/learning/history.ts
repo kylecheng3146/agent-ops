@@ -1,6 +1,6 @@
 import {join} from "node:path";
 import {globsOverlap} from "../escape/lessons.js";
-import {SCENARIO_DIMENSIONS} from "../surface/schema.js";
+import {LEARNING_DIMENSIONS as SCENARIO_DIMENSIONS} from "../surface/schema.js";
 import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../security/permissions.js";
 import {digest, exact, hash, invalid, object, parseProposal, redactData, text, type Proposal} from "./data.js";
 import type {HistoricalCaseContext} from "./intake.js";

@@ -2,7 +2,7 @@ import {canonicalJson} from "../config/hash.js";
 import {sha256} from "../fs/hash.js";
 import {AgentOpsError} from "../fs/paths.js";
 import {redactSecrets} from "../security/redact.js";
-import {SCENARIO_DIMENSIONS} from "../surface/schema.js";
+import {LEARNING_DIMENSIONS as SCENARIO_DIMENSIONS} from "../surface/schema.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {validateCriteriaAdvice, type CriteriaAdvice} from "../review/criteria.js";
 

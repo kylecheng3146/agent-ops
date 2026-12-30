@@ -67,9 +67,12 @@ English source version: 2026-11-04. Revalidate: when the English specification c
 - 值的語意改變（clear、redact、default、normalize、unit/format）時，
   `valueChanges` `[{producer, kind, change, consumers, indirectConsumers}]` 列出兩層
   consumer。
-- `scenarios` 涵蓋五個通用維度：`initialState`（空 vs 既有）、`redo`（重新載入、
+- `scenarios` 涵蓋六個通用維度：`initialState`（空 vs 既有）、`redo`（重新載入、
   重試、重送、冪等）、`timeBoundary`（日界、TTL、時區）、`identitySwitch`（門市、
-  角色、租戶）與 `concurrency`，每項為 `{applies: true, behavior}` 或 `{na: 理由}`。
+  角色、租戶）、`concurrency` 與 `stateSpace`（變更有分支的每個 status、kind、
+  error 或 enum，逐一列出所有值與其行為），每項為 `{applies: true, behavior}` 或
+  `{na: 理由}`。Gate 只看得出每項是否已回答；第二輪審查會找出 `stateSpace` 漏列的
+  值。learning 的 suite 與 strategy 維持前五個。
 - 父 task 持有 surface；子 task 宣告 `{"covers": [surface-id]}`，聯集必須等於父
   task 的 included 清單。
 - 任何 reviewer 執行前，discovery 以 argv 執行 `git grep -F`（絕不經過 shell，也
@@ -109,6 +112,35 @@ English source version: 2026-11-04. Revalidate: when the English specification c
   fail-open，絕不作為證據。
 - 一般 `worktree finish` 也會寫入與 advance 相同的本機 receipt，包含兩輪的 residual
   risks 與 non-blocking findings，在 git note 引用它並印出 residual risks。
+
+## EVIDENCE-DESIGN-001
+
+每個新的交付根 task 都 MUST 在寫任何程式之前宣告將新增什麼；程式超出宣告時，verify MUST 停止。
+
+- Trigger: 以 `task create` 建立交付根 task，或改變它要新增的內容。
+- Action: 把 `--design-file <json>` 傳給 `task create`；以 `task revise --design-file <json>` 取代宣告。每一列都先問：可以不存在嗎？標準函式庫、平台、已安裝的相依套件、既有檔案或函式，或就地幾行程式能不能做到？
+- Evidence: 宣告存在 task 上並綁進契約 hash，由 criteria advisory 提出質疑，並由 verify 以及 QA 花費之前與變更比對。
+- Positive: `grownFunctions 列出 runReviewCommand：新的停止條件屬於它依序排列的停止清單，抽出其中一項會看不出順序。`
+- Negative: `用「為了這個功能」宣告 src/**，或先加檔案再回頭找理由。`
+
+- 檔案是一個 object，恰好含 `newFiles` `[{path, why}]`、`newAbstractions`
+  `[{name, why}]` 與 `grownFunctions` `[{path, name, why}]`；`[]` 表示沒有。path
+  可以是確切路徑，或與 surface audit 相同語法、且第一段為字面值的 glob。缺少、
+  讀不到或無效的檔案回 `DESIGN_MISSING`。
+- 變更新增了沒有任何 `newFiles` 列符合的檔案，或有函式變長後超過 150 行而沒有
+  `grownFunctions` 列指名時，`verify` 會在執行任何 verifier 指令之前以
+  `DESIGN_UNDECLARED` 停止，並逐一列出與變更前後的長度。請重整結構，或補上該列與
+  理由。這不是上限：寫了理由就會通過。
+- 測試、Markdown 或文字檔、agent-ops 資料、package manifest、二進位檔、刪除與
+  單純改名的檔案不需要列出。改名的檔案會與舊路徑比對。Git 無法回答時，verify 以
+  `DESIGN_CHECK_FAILED` 停止。
+- 不檢查：`newAbstractions`（只有 advisory 會質疑）與沒有名稱的函式。長度依函式
+  開頭與縮排判斷，不使用 parser，因此大括號與縮排不一致的程式會量錯。同一檔案有
+  多個同名函式時，以最長的為準。
+- 修訂宣告需要重新審查，並與修改 criteria 一樣自動重跑一次 advisory。已封存的 QA
+  仍有效。只新增列時驗證證據保留；第一次宣告、移除或改寫列則會作廢。
+- 子 task 沒有宣告：整棵樹的宣告由交付根 task 持有。1.9 之前建立的 task、API
+  呼叫者與 native run（`agent-ops run`）沒有宣告，也不檢查。
 
 ## EVIDENCE-ESCAPE-001
 

@@ -81,7 +81,8 @@ export interface QaPlan {
   readonly timing: "early" | "late";
   readonly advisoryReferences: readonly QaFileReference[];
   readonly cases: readonly QaCase[];
-  readonly scenarios: Readonly<Record<ScenarioId, SurfaceScenario>>;
+  /** Plans stored before 1.9 have no stateSpace. */
+  readonly scenarios: Readonly<Partial<Record<ScenarioId, SurfaceScenario>>>;
   readonly environment: readonly QaEnvironment[];
   readonly questions: readonly QaQuestion[];
 }

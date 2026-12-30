@@ -46,7 +46,8 @@ const surface = (paths, lessons) => ({
   included: paths.map(path => ({id: path.replace(/\W+/gu, '-').toLowerCase().replace(/^-|-$/gu, ''), path, behavior: `${path} changes.`})),
   excluded: [], unknown: [], contracts: [], valueChanges: [],
   scenarios: {initialState: NA('Fixture has no persisted state.'), redo: NA('Fixture operations are never retried.'),
-    timeBoundary: NA('Fixture has no dates or TTLs.'), identitySwitch: NA('Fixture has no tenants.'), concurrency: NA('Fixture has one writer.')},
+    timeBoundary: NA('Fixture has no dates or TTLs.'), identitySwitch: NA('Fixture has no tenants.'), concurrency: NA('Fixture has one writer.'),
+    stateSpace: NA('Fixture branches on no status or enum.')},
   ...(lessons === undefined ? {} : {lessons})});
 const lesson = (extra = {}) => ({id: 'cart-retry', escape: 'a'.repeat(40), taskId: 'task-fix-cart', label: 'scenario', status: 'lesson',
   cue: 'Cart writes can be retried by the client.', check: 'Does a repeated add keep one line item?', evidence: 'Escape fixed a double add on retry.',
@@ -286,8 +287,11 @@ const raw = {
     const create = async (audit, ...extra) => {
       const path = join(f.root, `.agent-ops/surface-${next}.json`);
       await mkdir(dirname(path), {recursive: true}); await writeFile(path, JSON.stringify(audit));
+      const design = join(f.root, '.agent-ops/design.json');
+      await writeFile(design, JSON.stringify({newFiles: [], newAbstractions: [], grownFunctions: []}));
       return runTaskCommand({root: f.root, service, args: parseArgs(['task', 'create', '--title', 'Lesson notice',
-        ...CRITERIA.flatMap(c => ['--criterion', JSON.stringify(c)]), '--surface-file', path, ...extra])});
+        ...CRITERIA.flatMap(c => ['--criterion', JSON.stringify(c)]), '--surface-file', path,
+        ...(extra.includes('--parent') ? [] : ['--design-file', design]), ...extra])});
     };
     const cart = surface(['src/cart/Cart.ts']);
     const none = await create(cart);

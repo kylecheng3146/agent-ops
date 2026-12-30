@@ -137,8 +137,8 @@ successful refutation MUST make the run FAIL.
 - Note: With one configured target the same target is invoked again in a fresh
   session. A FAIL is already terminal and is never re-checked.
 - Note: For a surfaced task the second round also hunts unlisted surfaces and
-  scenarios under `surface-coverage`: it checks the five fixed scenario
-  dimensions and may run at most 3 new `git grep -F` queries per axis, plus at
+  scenarios under `surface-coverage`: it checks the six fixed scenario
+  dimensions, looks for branched-on values that `stateSpace` omits, and may run at most 3 new `git grep -F` queries per axis, plus at
   most 3 in total over the derived queries discovery skipped as too generic,
   which the prompt names with their hit counts. The prompt also states how
   many derived queries over the 400-per-kind cap were never searched, by

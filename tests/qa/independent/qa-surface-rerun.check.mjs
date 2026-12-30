@@ -24,7 +24,7 @@ const config = () => ({schemaVersion: 3, profiles: ['core', 'loop'], verificatio
   {id: 'tests', command: 'node', args: ['test.mjs'], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
   features: {completionGate: {enabled: true}, stopVerification: {enabled: false}}, pathMappings: [], securityExceptions: [], qa: {enabled: true}});
 const scenarios = {initialState: {applies: true, behavior: 'First delivery'}, redo: {na: 'No replay'}, timeBoundary: {na: 'No dates'},
-  identitySwitch: {na: 'One store'}, concurrency: {na: 'One writer'}};
+  identitySwitch: {na: 'One store'}, concurrency: {na: 'One writer'}, stateSpace: {na: 'No status or enum'}};
 const audit = (extra = {}) => ({axes: {dependents: {na: 'Fixture has no importers'}, duplicates: {na: 'Fixture has no copies'},
   otherPaths: {na: 'Fixture has one entry point'}, sharedState: {na: 'Fixture stores nothing'}},
   included: [{id: 'app', path: 'src/app.mjs', behavior: 'Returns the answer'}], excluded: [], unknown: [], contracts: [], valueChanges: [],

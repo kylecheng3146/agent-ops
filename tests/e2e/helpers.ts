@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** A valid EVIDENCE-SURFACE-001 audit that includes every fixture file. */
-export const SURFACE_FILE_ARGS = ["--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json")] as const;
+/** A valid surface audit that includes every fixture file, and a design that adds only fake reviewers. */
+export const SURFACE_FILE_ARGS = ["--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"),
+  "--design-file", join(process.cwd(), "tests/fixtures/surface/design.json")] as const;
 
 export interface CliResult {
   readonly status: number;

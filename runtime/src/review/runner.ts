@@ -383,8 +383,8 @@ function surfaceBlock(invocation: ReviewInvocation, round: "primary" | "adversar
     round === "primary"
       ? "Round 1: replay every recorded axis query with `git grep -F -l -e <query>` and read every valueChanges consumer " +
         "and indirect consumer. Do not run other searches beyond callers a specific question needs."
-      : "Round 2: check the five fixed scenarios (initialState, redo, timeBoundary, identitySwitch, concurrency) against " +
-        "the code, and hunt unlisted surfaces with at most 3 new `git grep -F` queries per axis (dependents, duplicates, " +
+      : "Round 2: check the six fixed scenarios (initialState, redo, timeBoundary, identitySwitch, concurrency, stateSpace) against " +
+        "the code; for stateSpace look for values of a status, kind, error or enum the change branches on that the audit omits. Hunt unlisted surfaces with at most 3 new `git grep -F` queries per axis (dependents, duplicates, " +
         "otherPaths, sharedState); cite each query you ran in evidence.",
     ...(lessons.length === 0 ? [] : ["Fired escape lessons: task data surface.lessons carries each escape lesson this change " +
       "fired (id, cue, check, trigger) with the task's answer (applies with the behavior, or na with a reason). Judge each " +

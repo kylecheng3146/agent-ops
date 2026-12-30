@@ -291,6 +291,10 @@
     "surfaceRequired": {
       "const": true
     },
+    "design": {
+      "description": "What a delivery root plans to add: newFiles [{path, why}], newAbstractions [{name, why}], grownFunctions [{path, name, why}]; validated strictly by the runtime.",
+      "type": "object"
+    },
     "origin": {
       "description": "Escape Loop origin: {kind: escape-of, commit, label, receipt?, fix?, promote?} or {kind: pre-existing|external, reason}; validated strictly by the runtime.",
       "type": "object"

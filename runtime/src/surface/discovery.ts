@@ -243,7 +243,8 @@ export async function runSurfaceGate(input: SurfaceGateInput): Promise<SurfaceGa
     return notRun("SURFACE_MISSING", error instanceof Error ? error.message : "Unparseable surface.", []);
   }
   const scenarios = missingScenarios(surface);
-  if (scenarios.length > 0) return notRun("SCENARIO_MISSING", "Every scenario dimension needs applies+behavior or n/a: reason.", scenarios);
+  if (scenarios.length > 0) return notRun("SCENARIO_MISSING", "Every scenario dimension needs applies+behavior or n/a: reason." +
+    (scenarios.includes("stateSpace") ? " stateSpace lists, for each status, kind, error or enum the change branches on, every value and its behavior." : ""), scenarios);
   if (input.children !== undefined && input.children.length > 0) {
     const included = new Set(surface.included.map(row => row.id));
     const covered = new Set(input.children.flatMap(child => child.covers));

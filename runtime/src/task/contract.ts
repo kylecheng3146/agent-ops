@@ -14,6 +14,7 @@ export function taskContractHash(task: AgentTask): string {
     criteria: task.criteria.map(criterionContractHash), ...(task.debug === undefined ? {} : {debug:task.debug}),
     ...(task.surface === undefined ? {} : {surface: sha256(canonicalJson(task.surface))}),
     ...(task.surfaceRequired === undefined ? {} : {surfaceRequired: true}),
+    ...(task.design === undefined ? {} : {design: sha256(canonicalJson(task.design))}),
     ...(task.origin === undefined ? {} : {origin: task.origin}),
     ...(task.originRequired === undefined ? {} : {originRequired: true}),
     ...(task.qa === undefined ? {} : {qa: task.qa}) }));
@@ -28,7 +29,7 @@ export function contractTextHash(task: AgentTask): string {
     criteria: task.criteria.filter(c => c.finding === undefined).map(({id, description}) => ({id, description})).sort((a, b) => a.id < b.id ? -1 : 1)}));
 }
 /**
- * What verification actually ran: the criteria. Surface, origin, goal and revision
+ * What verification actually ran: the criteria. Surface, design, origin, goal and revision
  * changes leave it alone, so they need a fresh review but not a fresh verify.
  */
 export function executionContractHash(task: AgentTask): string {
@@ -44,7 +45,7 @@ export function treeContractHash(tasks: readonly AgentTask[]): string {
 }
 /**
  * What independent QA tested: the task contract minus surface classification. Excluded, dismissed and
- * UNKNOWN rows, scenarios, behavior text, origin and the revision counter change review, not the tests,
+ * UNKNOWN rows, scenarios, behavior text, the design, origin and the revision counter change review, not the tests,
  * so reclassifying the surface keeps a sealed QA. The included {id, path} set (or a child's covers) still
  * binds: a new product surface needs a new plan.
  */

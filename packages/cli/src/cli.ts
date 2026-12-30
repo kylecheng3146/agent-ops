@@ -423,6 +423,8 @@ Options:
   --criteria-file <path>                revise: replacement criterion array
   --surface-file <path>                 create (required), revise: EVIDENCE-SURFACE-001
                                         audit JSON, or {"covers":[surface-id]} under a surfaced parent
+  --design-file <path>                  create (required, delivery root only), revise: JSON with newFiles [{path,why}],
+                                        newAbstractions [{name,why}], grownFunctions [{path,name,why}]; [] for none
   --approach-file <path>                revise: {"premise","test","approach"} JSON after three failed reviews
   --escape-of <commit>                  create, revise: the commit this bug escaped from (Escape Loop)
   --escape-label <label>                with --escape-of: requirement|surface|scenario|criteria|verify|review|flagged|out-of-model

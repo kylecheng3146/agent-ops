@@ -6,12 +6,14 @@ DEBUG task 就是一般 task，只是驗收條件要證明原始回歸：一條 
 ```sh
 agent-ops task create --debug --title "修購物車無法捲動" \
   --goal '<原始問題，逐字>' \
-  --surface-file surface.json \
+  --surface-file surface.json --design-file design.json \
   --criterion-file regression.json --criterion-file related.json
 ```
 
 - `--debug` 需要 `--goal`，且至少一條帶 `redCheckIds` 的 behavioral criterion；
-  否則建立失敗並回 `TASK_DEBUG_RED_CHECK_REQUIRED`。surface audit 與一般 task 一樣必填。
+  否則建立失敗並回 `TASK_DEBUG_RED_CHECK_REQUIRED`。surface audit 與 design
+  宣告與一般 task 一樣必填；沒有新增任何東西的修復傳入
+  `{"newFiles": [], "newAbstractions": [], "grownFunctions": []}`。
 - baseline 是建立 task 時的 commit；`task revise --baseline <ref>` 可移動它
   （例如開錯分支時），並使先前證據失效。
 - 之後修復、commit、`verify`、兩輪 `review`、`worktree finish`，與一般 task 完全相同。

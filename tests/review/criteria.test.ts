@@ -142,7 +142,8 @@ test("production task callback runs after persistence and before create returns;
   try {
     let calls = 0;
     const created = await runTaskCommand({service, args: parseArgs(["task", "create", "--title", "Goal", "--goal", "Original goal",
-      "--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"), ...task.criteria.flatMap(c => ["--criterion", JSON.stringify(c)])]),
+      "--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"),
+      "--design-file", join(process.cwd(), "tests/fixtures/surface/design.json"), ...task.criteria.flatMap(c => ["--criterion", JSON.stringify(c)])]),
       onTaskCreated: async record => {assert.equal((await service.status({taskId: record.task.id})).status, "active"); calls++;
         return await runCriteriaReview({root, task: record.task});}});
     assert.equal(created.status, "ok"); assert.equal(calls, 1); assert.equal(created.data!.criteriaReview!.report.status, "NOT_RUN");
@@ -172,7 +173,8 @@ test("a substantive revise is due once; surface-only changes stay current; an ex
     for (const changed of [
       {...task, criteria: task.criteria.map(c => ({...c, description: c.description + " changed"}))},
       {...task, intent: "Different assigned behavior"},
-      {...task, goal: "A different goal"}
+      {...task, goal: "A different goal"},
+      {...task, design: {newFiles: [], newAbstractions: [], grownFunctions: []}}
     ]) assert.equal(revisionReviewDue(await readCriteriaReview(root, changed)), true);
 
     const revised = {...task, intent: "Different assigned behavior"};
@@ -215,7 +217,8 @@ test("task revise runs the due advisory after saving; NOT_RUN keeps TASK_REVISED
       return await runCriteriaReview({root, task: record.task, target: "codex", runner: runner(requests, result, exitCode), rerun: true, trigger: "revise"});
     };
     const created = await runTaskCommand({service, args: parseArgs(["task", "create", "--title", "Goal", "--goal", "Original goal",
-      "--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"), ...task.criteria.flatMap(c => ["--criterion", JSON.stringify(c)])]),
+      "--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"),
+      "--design-file", join(process.cwd(), "tests/fixtures/surface/design.json"), ...task.criteria.flatMap(c => ["--criterion", JSON.stringify(c)])]),
       onTaskCreated: async record => await runCriteriaReview({root, task: record.task, target: "codex", runner: runner(requests)})});
     assert.equal(requests.length, 1);
     const revise = async (suffix: string) => {

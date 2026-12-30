@@ -12,7 +12,8 @@ still change them, and the changelog marks each breaking change.
 - Error codes named in the README, the guides or the specification.
 - Exit codes: `0` for success, `2` when review or batch did not run
   (`REVIEW_NOT_RUN`, `BATCH_NOT_RUN`), `1` for any other error.
-- `.agent-ops/config.json`, the `--surface-file` audit format, and the JSON
+- `.agent-ops/config.json`, the `--surface-file` audit and
+  `--design-file` declaration formats, and the JSON
   schemas shipped in `schemas/`.
 - Data committed to the repository: the escape ledger in `.agent-ops-escapes/`
   and finish notes in `refs/notes/agent-ops`.

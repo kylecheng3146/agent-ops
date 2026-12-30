@@ -239,6 +239,30 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
       for (const token of ['agent-ops taste review', ...tokens]) assert.ok(spec.includes(token), `${lang} spec lacks ${token}`);
     }
   })),
+  'taste-session-fixes': async () => withRepo(async f => {
+    await deliveries(f);
+    const {gitRunner} = await load('runtime/src/escape/rules.js', 'gitRunner');
+    const top = await review(f, [], {seed: 'top'}), below = await review(f, [], {seed: 'below', git: gitRunner(join(f.root, 'src'))});
+    const sizes = result => result.sample.items.map(i => [i.receipt, i.added, i.removed]).sort();
+    assert.ok(top.sample.items.length === 10 && below.sample.items.every(i => i.added > 0), JSON.stringify(sizes(below)));
+    assert.match(below.printed, /Delivery 1 of 10: 1 file, \+1 -0/u);
+    const {tasteDiffArgs} = await load('runtime/src/taste/review.js', 'tasteDiffArgs');
+    const [item] = below.sample.items, show = cwd => execFileSync('git', tasteDiffArgs(item), {cwd, encoding: 'utf8'});
+    assert.ok(show(f.root).includes('diff --git'));
+    assert.equal(show(join(f.root, 'src')), show(f.root), 'the shown diff is the same from below the top');
+
+    // Input that ends at the note prompt stops the session there.
+    const ended = await review(f, ['k', 'r'], {seed: 'ended'});
+    assert.equal(ended.shown.length, 2, 'no further diff opens after the input ended');
+    assert.match(ended.text, /^Stopped with 8 of 10 left\. Continue with: agent-ops taste review --seed ended\n$/u);
+    assert.deepEqual((await stored(f, 'ended')).items.slice(0, 3).map(i => [i.verdict, i.note]), [['keep', undefined], ['restructure', undefined], [undefined, undefined]]);
+    const noNote = await review(f, ['r', '', 'q'], {seed: 'no-note'});
+    assert.equal(noNote.shown.length, 2, 'an empty note goes on');
+    const last = await review(f, ['k', 'r'], {seed: 'last', n: 2});
+    assert.match(last.text, /1\/2 keep/u, 'after the last verdict there is nothing to continue');
+    const hint = top.printed.search(/press q/iu);
+    assert.ok(hint >= 0 && hint < top.printed.indexOf('Delivery 1 of'), 'how to leave the pager is said before the first diff');
+  }),
   'escape-taste-report': async () => withRepo(async f => withHome(async home => {
     const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
     const report = async () => (await runEscapesCommand({root: f.root, home})).data;

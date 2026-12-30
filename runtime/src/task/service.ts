@@ -34,6 +34,7 @@ import type {
 import { evidenceMatchesContract, executionContractHash, taskContractHash, treeContractHash } from "./contract.js";
 import { commitIdentity } from "../schema/acceptance.js";
 import {isCovers, parseSurface} from "../surface/schema.js";
+import {keepsDesignRows, parseDesign} from "./design.js";
 import type {TaskOrigin} from "../escape/origin.js";
 import {declareEscape, resolveOrigin} from "../escape/link.js";
 import {configProposal} from "../escape/rules.js";
@@ -52,6 +53,8 @@ export interface ReviseTaskInput {
   readonly criteria?: readonly AcceptanceCriterion[];
   /** EVIDENCE-SURFACE-001 audit; revised like criteria, with fresh proof and reviews. */
   readonly surface?: unknown;
+  /** A replacement design declaration, for a delivery root. */
+  readonly design?: unknown;
   /** Escape Loop origin; advisory, also for DEBUG tasks. */
   readonly origin?: TaskOrigin;
   readonly reason: string;
@@ -88,6 +91,10 @@ export interface CreateTaskInput {
    * surface before review; API callers that omit it keep the grandfathered behavior.
    */
   readonly requireSurface?: boolean;
+  /** What the delivery root plans to add, each with a reason. */
+  readonly design?: unknown;
+  /** CLI create sets this: a delivery root then needs a design and a subtask may not have one. */
+  readonly requireDesign?: boolean;
   /** Optional escape-of declaration (Escape Loop, advisory). */
   readonly origin?: TaskOrigin;
   /** A landing root inherits its run root's exact QA enrollment (null: not enrolled); omitted follows the project opt-in. */
@@ -119,6 +126,7 @@ export type CriterionEvidenceInput = Readonly<
   Record<string, readonly string[]>
 >;
 
+const SUBTASK_DESIGN = "A subtask has no design of its own; declare it on the delivery root (task revise --design-file).";
 const SESSION_ID_PATTERN = /^[^\0\r\n]{1,256}$/u;
 
 function defaultTaskId(): string {
@@ -274,11 +282,13 @@ export class TaskService {
           "A DEBUG task needs a behavioral criterion whose redCheckIds fail at the baseline and pass on the candidate.");
     }
     const surface = input.surface === undefined ? undefined : parseSurface(input.surface);
+    const design = input.design === undefined ? undefined : parseDesign(input.design);
     const task: AgentTask = {
       schemaVersion: TASK_SCHEMA_VERSION,
       id: this.#generateId(),
       ...(surface === undefined ? {} : {surface}),
       ...(input.requireSurface === true ? {surfaceRequired: true as const} : {}),
+      ...(design === undefined ? {} : {design}),
       ...(input.origin === undefined ? {} : {origin: structuredClone(input.origin)}),
       title: input.title,
       ...(input.intent === undefined ? {} : { intent: input.intent }),
@@ -372,6 +382,9 @@ export class TaskService {
             ? "A subtask of a surfaced parent declares --surface-file {\"covers\": [surface-id]}."
             : "A new task needs --surface-file with the four-axis surface audit (EVIDENCE-SURFACE-001).");
       }
+      if (design !== undefined && parentId !== undefined) throw taskError("DESIGN_MISSING", SUBTASK_DESIGN);
+      if (input.requireDesign === true && design === undefined && parentId === undefined)
+        throw taskError("DESIGN_MISSING", "A new task needs --design-file: newFiles, newAbstractions and grownFunctions, each row with a reason; use [] for none.");
       const record: StoredTaskRecord = {
         task: validation.value,
         ...(createdSourceCommit === undefined ? {} : {createdSourceCommit}),
@@ -436,16 +449,18 @@ export class TaskService {
     if (previous.status !== "active") throw taskError("TASK_NOT_ACTIVE", "Only active tasks can revise acceptance.");
     if (taskContractHash(previous.task) !== input.expectedContractHash) throw taskError("TASK_CONTRACT_CHANGED", "Task contract changed.");
     if (this.#completion !== undefined && (await reviewRounds(this.#completion.root, previous)).capped) diagnostics.push(REVIEW_CAP_DIAGNOSTIC);
-    if (input.adoptQa === true && previous.task.qa !== undefined && input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined) return previous;
+    if (input.adoptQa === true && previous.task.qa !== undefined && input.criteria === undefined && input.surface === undefined && input.design === undefined && input.origin === undefined && input.baseline === undefined) return previous;
     // With none of them, a revision only rebinds the task to the current configuration (checked below).
-    const rebindOnly = input.criteria === undefined && input.surface === undefined && input.origin === undefined && input.baseline === undefined && input.adoptQa === undefined &&
+    const rebindOnly = input.criteria === undefined && input.surface === undefined && input.design === undefined && input.origin === undefined && input.baseline === undefined && input.adoptQa === undefined &&
       input.approach === undefined && input.reviewsApproved === undefined;
     if (rebindOnly && this.#completion === undefined)
-      throw taskError("TASK_REVISION_INVALID", "Revision requires criteria, a surface, an origin, or a combination.");
+      throw taskError("TASK_REVISION_INVALID", "Revision requires criteria, a surface, a design, an origin, or a combination.");
     // Re-declaring the same origin only refreshes its ledger record; the contract and its proof stand.
-    if (input.adoptQa === undefined && input.approach === undefined && input.criteria === undefined && input.surface === undefined && input.origin !== undefined &&
+    if (input.adoptQa === undefined && input.approach === undefined && input.criteria === undefined && input.surface === undefined && input.design === undefined && input.origin !== undefined &&
         canonicalJson(input.origin) === canonicalJson(previous.task.origin ?? null)) return previous;
     const surface = input.surface === undefined ? previous.task.surface : parseSurface(input.surface);
+    const design = input.design === undefined ? previous.task.design : parseDesign(input.design);
+    if (input.design !== undefined && previous.task.parentTaskId !== undefined) throw taskError("DESIGN_MISSING", SUBTASK_DESIGN);
     // An explicit --baseline moves every typed criterion (e.g. a task opened on the wrong branch); its evidence is then void.
     const moved = input.baseline === undefined ? undefined : await this.#resolveCommit(input.baseline);
     const baseline = moved ?? previous.createdSourceCommit;
@@ -459,7 +474,7 @@ export class TaskService {
       return {...criterion, acceptance: {...criterion.acceptance, bindings: canonicalBindings(criterion.acceptance.bindings), baselineCommit: sha}};
     });
     const next: AgentTask = {...previous.task, schemaVersion: TASK_SCHEMA_VERSION,
-      contractRevision: (previous.task.contractRevision ?? 0) + 1, criteria, ...(surface === undefined ? {} : {surface}),
+      contractRevision: (previous.task.contractRevision ?? 0) + 1, criteria, ...(surface === undefined ? {} : {surface}), ...(design === undefined ? {} : {design}),
       ...(input.origin === undefined ? {} : {origin: structuredClone(input.origin)})};
     if (input.adoptQa === true && previous.task.qa === undefined) {
       if (this.#deliveryRole === "child" || previous.task.parentTaskId !== undefined || (previous.task.surface !== undefined && isCovers(previous.task.surface)))
@@ -487,15 +502,16 @@ export class TaskService {
       policyConfigHash = calculateConfigHash(config);
     }
     if (rebindOnly && policyConfigHash === previous.policyConfigHash)
-      throw taskError("TASK_REVISION_INVALID", "Nothing to revise: criteria, surface, origin and configuration are unchanged.");
+      throw taskError("TASK_REVISION_INVALID", "Nothing to revise: criteria, surface, design, origin and configuration are unchanged.");
     if (criteria.some(c => c.acceptance !== undefined)) await this.#retainBaselines(next);
     const now = assertTimestamp(this.#now());
     return await this.#store.mutate(state => {
       const current = findTask(state, taskId);
       if (current.status !== "active" || JSON.stringify(current) !== JSON.stringify(previous))
         throw taskError("TASK_CONTRACT_CHANGED", "Concurrent revision preserved; retry from current task.");
-      // Surface, origin or goal-only revisions keep what verification ran; review is still voided by the new contract hash.
-      const sameExecution = executionContractHash(next) === executionContractHash(current.task) && policyConfigHash === current.policyConfigHash;
+      // Surface, origin or goal-only revisions keep what verification ran, and so do added design rows; review is still voided by the new contract hash.
+      const sameExecution = executionContractHash(next) === executionContractHash(current.task) && policyConfigHash === current.policyConfigHash &&
+        keepsDesignRows(current.task.design, next.design);
       // Review references never carry over: the new contract needs fresh review.
       const verified = Object.fromEntries(Object.entries(current.evidence)
         .map(([id, refs]) => [id, refs.filter(ref => !ref.startsWith("review:"))] as const).filter(([, refs]) => refs.length > 0));

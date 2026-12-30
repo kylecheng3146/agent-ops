@@ -11,7 +11,7 @@ Run from a trusted, clean checkout. Commit an independently labelled JSON suite
 before authoring candidates. It needs at least two probe tasks and two different
 held-out tasks. See `tests/learning/scenarios.json` for the shape, not evidence of
 real-world improvement. Each snapshot needs originalGoal, 2–5 criteria and an
-included surface. Expected labels use the fixed five scenario dimensions.
+included surface. Expected labels use the fixed first five scenario dimensions (not `stateSpace`).
 Do not put holdout tasks or answers in the source task's diff, goal or evidence.
 The controller rejects visible holdout IDs/goals in authoring prompts.
 

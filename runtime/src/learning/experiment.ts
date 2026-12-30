@@ -8,7 +8,7 @@ import {extractReviewObject} from "../review/extract.js";
 import {extractUsage, type ReviewUsage} from "../review/usage.js";
 import {CRITERIA_REVIEW_SCHEMA, criteriaReviewPrompt} from "../review/criteria.js";
 import {runVerificationCommand, type VerificationProcessRunner} from "../verify/spawn.js";
-import {SCENARIO_DIMENSIONS} from "../surface/schema.js";
+import {LEARNING_DIMENSIONS as SCENARIO_DIMENSIONS} from "../surface/schema.js";
 import {globsOverlap} from "../escape/lessons.js";
 import {FileLearningStore, type LearningState} from "./store.js";
 import type {HistoricalCaseContext} from "./intake.js";

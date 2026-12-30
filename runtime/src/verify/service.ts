@@ -12,6 +12,7 @@ import { redactSecrets } from "../security/redact.js";
 import {replayAcceptance, type AcceptanceReplayResult} from "./acceptance-replay.js";
 import { AgentOpsError, resolveContainedPath } from "../fs/paths.js";
 import { validateTaskAgainstConfig } from "../schema/validate.js";
+import { assertDesign } from "../task/design.js";
 import type { TaskService } from "../task/service.js";
 import {
   collectChangeSurface,
@@ -354,6 +355,7 @@ export class VerificationService {
       ...(this.#options.noChangePaths === undefined && stored.noChangePaths === undefined ? {} : {noChangePaths: this.#options.noChangePaths ?? stored.noChangePaths}),
       ...(this.#options.base === undefined ? {} : { base: this.#options.base })
     });
+    await assertDesign({root: this.#options.root, git: this.#options.gitRunner, task: stored.task, scope: reviewScope});
     const sourceFingerprint = await calculateSourceFingerprint(
       this.#options.root,
       reviewScope,

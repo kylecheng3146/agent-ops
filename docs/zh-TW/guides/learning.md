@@ -9,7 +9,7 @@ token／成本；美元估算不當成訂閱帳單，未知用量不補零。
 從已信任、乾淨的 checkout 執行。先提交獨立標註的 suite JSON，至少包含
 兩個 probe、兩個不同的 holdout 任務。格式見 `tests/learning/scenarios.json`；
 這份合成案例本身不代表真實任務已改善。每個 snapshot 必須有 originalGoal、
-2–5 個 criteria 與 included surface；expected 使用既有五個 scenario 維度。
+2–5 個 criteria 與 included surface；expected 使用既有前五個 scenario 維度（不含 `stateSpace`）。
 來源任務的目標、diff 或其他證據不可包含保留案例或答案；提案／組合 prompt
 若出現 holdout ID 或目標，會被拒絕。
 

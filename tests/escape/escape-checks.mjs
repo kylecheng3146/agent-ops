@@ -60,7 +60,7 @@ async function receipt(f, {target, candidate, schemaVersion = 2, surface, residu
 const NA = reason => ({na: reason});
 const SCENARIOS = {initialState: NA('Fixture has no persisted state to start from.'), redo: NA('Fixture operations are never retried.'),
   timeBoundary: NA('Fixture has no dates, TTLs or timezones.'), identitySwitch: NA('Fixture has no stores, roles or tenants.'),
-  concurrency: NA('Fixture runs one writer at a time.')};
+  concurrency: NA('Fixture runs one writer at a time.'), stateSpace: NA('Fixture branches on no status or enum.')};
 const audit = ({included, excluded = [], duplicates}) => ({
   axes: {dependents: NA('Fixture pages import nothing.'), duplicates: {queries: duplicates}, otherPaths: NA('Fixture has one route per page.'),
     sharedState: NA('Fixture pages keep no shared state.')},
@@ -361,8 +361,9 @@ const raw = {
       assert.throws(() => parseArgs(['task', 'create', '--title', 'Fix', '--escape-of', escaped]), {code: 'CLI_MISSING_VALUE'});
       assert.throws(() => parseArgs(['task', 'status', '--escape-of', escaped, '--escape-label', 'surface']), {code: 'CLI_OPTION_NOT_ALLOWED'});
       const surface = await file('surface.json', audit({included: [['product', 'src/pages/ProductPage.tsx']], duplicates: ['product-image-size']}));
+      const design = await file('design.json', {newFiles: [], newAbstractions: [], grownFunctions: []});
       const create = (...extra) => run(['task', 'create', '--title', 'Fix combo size', ...CRITERIA.flatMap(c => ['--criterion', JSON.stringify(c)]),
-        '--surface-file', surface, ...extra]);
+        '--surface-file', surface, '--design-file', design, ...extra]);
       const wrong = await create('--escape-of', escaped, '--escape-label', 'luck');
       assert.equal(wrong.code, 'ESCAPE_ORIGIN_INVALID');
       const created = await create('--escape-of', escaped.slice(0, 10), '--escape-label', 'surface');

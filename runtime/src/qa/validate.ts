@@ -1,6 +1,6 @@
 import { acceptanceError, acceptanceSourcePath, commitIdentity, materialPath } from "../schema/acceptance.js";
 import { AgentOpsError } from "../fs/paths.js";
-import { SCENARIO_DIMENSIONS } from "../surface/schema.js";
+import { LEARNING_DIMENSIONS } from "../surface/schema.js";
 import { makeAcceptanceCheck, makeAcceptanceRun, type AcceptanceRun } from "../verify/acceptance-protocol.js";
 import { QA_DISPOSITIONS, type QaAdjudication } from "./types.js";
 import type { QaArtifactKind, QaArtifacts, QaAuthorResponse, QaConfig, QaControl, QaPolicyBinding, QaReference, QaVersion } from "./types.js";
@@ -147,7 +147,7 @@ function artifact(kind: QaArtifactKind, v: unknown): boolean {
         qaId(v.id) && text(v.originalGoal, 65536) && strings(v.taskIds, qaId, 1) && v.taskIds.includes(v.version.taskId) &&
         strings(v.dependencyTaskIds, qaId) && oneOf(v.scope, ["full", "partial"]) && session(v.session) && (v.session as RecordValue).writable === false && date(v.createdAt) &&
         oneOf(v.timing, ["early", "late"]) && list(v.advisoryReferences, fileReference) && uniqueIds(v.cases, c => qaCase(c, version.candidateCommit), 1) &&
-        shape(v.scenarios, SCENARIO_DIMENSIONS) && Object.values(v.scenarios).every(s =>
+        shape(v.scenarios, LEARNING_DIMENSIONS, ["stateSpace"]) && Object.values(v.scenarios).every(s =>
           (shape(s, ["applies", "behavior"]) && s.applies === true && text(s.behavior)) || (shape(s, ["na"]) && text(s.na))) &&
         list(v.environment, e => shape(e, ["name", "required", "status", "evidence"]) && text(e.name) && typeof e.required === "boolean" &&
           oneOf(e.status, ["available", "missing", "unknown"]) && strings(e.evidence, text, 1)) && uniqueIds(v.questions, question);

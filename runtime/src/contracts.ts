@@ -234,6 +234,8 @@ export interface AgentTask {
   surface?: import("./surface/schema.js").TaskSurface;
   /** Set on tasks created after the surface audit shipped; older tasks are grandfathered. */
   surfaceRequired?: true;
+  /** What a delivery root plans to add; tasks from before 1.9, subtasks, native runs and API callers have none. */
+  design?: import("./task/design.js").TaskDesign;
   /** Escape Loop: where the fixed bug came from (escape-of a commit, pre-existing, external). */
   origin?: import("./escape/origin.js").TaskOrigin;
   /** Pre-0.11 DEBUG roots; ignored, origin is advisory. */

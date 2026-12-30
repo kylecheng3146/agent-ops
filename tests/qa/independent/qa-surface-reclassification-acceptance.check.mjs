@@ -23,7 +23,7 @@ const config = (extra = {}) => ({schemaVersion: 3, profiles: ['core', 'loop'], v
   features: {completionGate: {enabled: true}, stopVerification: {enabled: false}}, pathMappings: [], securityExceptions: [], qa: {enabled: true}, ...extra});
 const scenarios = {initialState: {applies: true, behavior: 'First delivery of the answer'}, redo: {na: 'The fixture never replays a delivery'},
   timeBoundary: {na: 'Nothing in the fixture depends on dates'}, identitySwitch: {na: 'The fixture has a single task store'},
-  concurrency: {na: 'The fixture has a single writer'}};
+  concurrency: {na: 'The fixture has a single writer'}, stateSpace: {na: 'No status or enum'}};
 const axes = {dependents: {na: 'Nothing in the fixture imports the answer'}, duplicates: {na: 'The fixture has no copied answer logic'},
   otherPaths: {na: 'The fixture has one entry point'}, sharedState: {na: 'The fixture stores no shared state'}};
 const audit = (extra = {}) => ({axes, included: [{id: 'app', path: 'src/app.mjs', behavior: 'Returns the answer'}], excluded: [], unknown: [],

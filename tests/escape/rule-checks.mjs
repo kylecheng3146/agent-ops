@@ -61,7 +61,7 @@ const events = async home => {
 const NA = reason => ({na: reason});
 const SCENARIOS = {initialState: NA('Fixture has no persisted state to start from.'), redo: NA('Fixture operations are never retried.'),
   timeBoundary: NA('Fixture has no dates, TTLs or timezones.'), identitySwitch: NA('Fixture has no stores, roles or tenants.'),
-  concurrency: NA('Fixture runs one writer at a time.')};
+  concurrency: NA('Fixture runs one writer at a time.'), stateSpace: NA('Fixture branches on no status or enum.')};
 const audit = ({included, excluded = [], unknown = []}) => ({
   axes: {dependents: NA('Fixture pages import nothing.'), duplicates: {queries: ['ProductPage']}, otherPaths: NA('Fixture has one route per page.'),
     sharedState: NA('Fixture pages keep no shared state.')},

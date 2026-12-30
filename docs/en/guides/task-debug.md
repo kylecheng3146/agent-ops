@@ -7,13 +7,14 @@ the baseline commit and pass on the candidate. Nothing else is special about it.
 ```sh
 agent-ops task create --debug --title "Fix cart scroll" \
   --goal '<the issue, verbatim>' \
-  --surface-file surface.json \
+  --surface-file surface.json --design-file design.json \
   --criterion-file regression.json --criterion-file related.json
 ```
 
 - `--debug` needs `--goal` and at least one behavioral criterion with
   `redCheckIds`; otherwise creation fails with `TASK_DEBUG_RED_CHECK_REQUIRED`.
-  The surface audit is required as for any task.
+  The surface audit and the design declaration are required as for any task; a fix
+  that adds nothing passes `{"newFiles": [], "newAbstractions": [], "grownFunctions": []}`.
 - The baseline is the commit the task was created on; `task revise --baseline
   <ref>` moves it (for example off the wrong branch) and voids earlier evidence.
 - Then fix, commit, `verify`, two-round `review` and `worktree finish` exactly

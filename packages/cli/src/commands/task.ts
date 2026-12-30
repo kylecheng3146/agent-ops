@@ -148,11 +148,11 @@ async function lessonNotice(root: string | undefined, record: StoredTaskRecord, 
   }
 }
 
-/** An unreadable surface file is a missing surface, not a generic payload error. */
-async function surfaceFile(path: string): Promise<unknown> {
+/** An unreadable audit or declaration is a missing one, not a generic payload error. */
+async function declarationFile(path: string, name: "Surface" | "Design"): Promise<unknown> {
   try { return await jsonFile(path); }
   catch (error) {
-    throw new AgentOpsError("SURFACE_MISSING", `Surface file is unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    throw new AgentOpsError(`${name.toUpperCase()}_MISSING`, `${name} file is unreadable: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -270,9 +270,10 @@ export async function runTaskCommand(
           ? {}
           : { parentTaskId: options.args.parentTaskId }),
         ...(sessionId === undefined ? {} : { sessionId }),
-        ...(options.args.surfaceFile === undefined ? {} : {surface: await surfaceFile(options.args.surfaceFile)}),
+        ...(options.args.surfaceFile === undefined ? {} : {surface: await declarationFile(options.args.surfaceFile, "Surface")}),
+        ...(options.args.designFile === undefined ? {} : {design: await declarationFile(options.args.designFile, "Design")}),
         ...(origin === undefined ? {} : {origin}),
-        requireSurface: true
+        requireSurface: true, requireDesign: true
       });
       const escape = origin === undefined ? undefined : await (worktree?.service ?? options.service).declareEscape(record.task.id);
       const initialAdvice = await options.onTaskCreated?.(record, worktree?.path);
@@ -317,7 +318,8 @@ export async function runTaskCommand(
       const record = await options.service.revise(requireTaskId(options.args), {
         expectedContractHash: options.args.expectedContract!,
         ...(payload === undefined ? {} : {criteria: payload as AcceptanceCriterion[]}),
-        ...(options.args.surfaceFile === undefined ? {} : {surface: await surfaceFile(options.args.surfaceFile)}),
+        ...(options.args.surfaceFile === undefined ? {} : {surface: await declarationFile(options.args.surfaceFile, "Surface")}),
+        ...(options.args.designFile === undefined ? {} : {design: await declarationFile(options.args.designFile, "Design")}),
         ...(origin === undefined ? {} : {origin}),
         reason: options.args.reason!, ...(options.args.baseline === undefined ? {} : {baseline: options.args.baseline}),
         ...(options.args.approachFile === undefined ? {} : {approach: await jsonFile(options.args.approachFile)})

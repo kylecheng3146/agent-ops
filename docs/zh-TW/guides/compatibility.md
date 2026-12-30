@@ -11,7 +11,7 @@
 - README、指南或規範中列出的錯誤碼。
 - 結束碼：成功為 `0`；review 或 batch 未執行（`REVIEW_NOT_RUN`、`BATCH_NOT_RUN`）
   為 `2`；其他錯誤為 `1`。
-- `.agent-ops/config.json`、`--surface-file` 稽核格式，以及 `schemas/` 隨附的
+- `.agent-ops/config.json`、`--surface-file` 稽核與 `--design-file` 宣告格式，以及 `schemas/` 隨附的
   JSON schema。
 - 提交進 repository 的資料：`.agent-ops-escapes/` 的 escape ledger，以及
   `refs/notes/agent-ops` 的 finish notes。

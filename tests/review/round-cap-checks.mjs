@@ -76,7 +76,7 @@ async function fixture(run) {
 
 const surface = reason => ({axes: Object.fromEntries(['dependents', 'duplicates', 'otherPaths', 'sharedState'].map(axis => [axis, {na: 'Nothing here.'}])),
   included: [{id: 'main', path: 'src/main.ts', behavior: reason}], excluded: [], unknown: [], contracts: [], valueChanges: [],
-  scenarios: Object.fromEntries(['initialState', 'redo', 'timeBoundary', 'identitySwitch', 'concurrency'].map(name => [name, {na: 'Not involved.'}]))});
+  scenarios: Object.fromEntries(['initialState', 'redo', 'timeBoundary', 'identitySwitch', 'concurrency', 'stateSpace'].map(name => [name, {na: 'Not involved.'}]))});
 const typed = (task, checkIds) => task.criteria.map(c => c.id !== 'tests' ? c : {...c, verifierIds: [], acceptance: {mode: 'invariant',
   baselineCommit: 'a'.repeat(40), bindings: [{runnerId: 'runner', materials: [{path: 'tests/a.mjs', role: 'test'}], checkIds}]}});
 const pin = {id: 'pinned', description: 'The defect stays fixed.', verifierIds: ['unit'],

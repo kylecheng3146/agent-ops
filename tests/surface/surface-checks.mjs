@@ -25,7 +25,8 @@ const SCENARIOS = {
   redo: NA('Fixture operations are never retried or redelivered.'),
   timeBoundary: NA('Fixture has no dates, TTLs or timezones.'),
   identitySwitch: NA('Fixture has no stores, roles or tenants.'),
-  concurrency: NA('Fixture runs one writer at a time.')
+  concurrency: NA('Fixture runs one writer at a time.'),
+  stateSpace: NA('Fixture branches on no status or enum.')
 };
 function audit({included, excluded = [], unknown = [], queries = {}, scenarios = SCENARIOS}) {
   const axes = Object.fromEntries(['dependents', 'duplicates', 'otherPaths', 'sharedState'].map(axis =>
@@ -97,7 +98,8 @@ async function cli(root) {
   const service = new TaskService(new FileTaskStore(join(root, '.agent-ops/tasks/state.json'), root), {generateId: () => `task-${++next}`});
   const file = async (name, value) => {const path = join(root, name); await writeFile(path, JSON.stringify(value)); return path;};
   const run = async argv => runTaskCommand({args: parseArgs(argv), service});
-  const create = async (...extra) => run(['task', 'create', '--title', 'Surfaced', ...CRITERIA.flatMap(c => ['--criterion', JSON.stringify(c)]), ...extra]);
+  const create = async (...extra) => run(['task', 'create', '--title', 'Surfaced', ...CRITERIA.flatMap(c => ['--criterion', JSON.stringify(c)]),
+    ...(extra.includes('--parent') ? [] : ['--design-file', await file('design.json', {newFiles: [], newAbstractions: [], grownFunctions: []})]), ...extra]);
   return {service, file, run, create};
 }
 
@@ -181,7 +183,7 @@ const raw = {
       const doc = async name => readFile(join('docs', lang, 'spec', name), 'utf8');
       const rule = section(await doc('acceptance-and-evidence.md'), 'EVIDENCE-SURFACE-001');
       for (const token of ['dependents', 'duplicates', 'otherPaths', 'sharedState', 'valueChanges', 'covers', 'initialState', 'redo',
-        'timeBoundary', 'identitySwitch', 'concurrency', 'git grep -F', '--surface-file', 'surface-coverage', 'SURFACE_MISSING',
+        'timeBoundary', 'identitySwitch', 'concurrency', 'stateSpace', 'git grep -F', '--surface-file', 'surface-coverage', 'SURFACE_MISSING',
         'SURFACE_UNCLASSIFIED', 'SURFACE_QUERY_TOO_BROAD', 'SURFACE_EXCLUSION_TOO_BROAD', 'SURFACE_INCLUSION_TOO_BROAD', 'SCENARIO_MISSING', 'SURFACE_BUDGET_EXCEEDED',
         'SURFACE_UNASSIGNED', 'out of scope', 'worktree finish'])
         assert.ok(rule.includes(token), `${lang} EVIDENCE-SURFACE-001 lacks ${token}`);
@@ -670,7 +672,7 @@ const raw = {
     assert.match(primary, /Round 1: replay every recorded axis query with `git grep -F/u);
     assert.match(primary, /valueChanges consumer/u);
     const challenge = buildAdversarialPrompt(seen.invocation, report(packet.criteria));
-    assert.match(challenge, /Round 2: check the five fixed scenarios/u);
+    assert.match(challenge, /Round 2: check the six fixed scenarios/u);
     assert.match(challenge, /at most 3 new `git grep -F` queries per axis/u);
     // Skipped derived queries reach round 2 only, with their own 3-query budget.
     assert.ok(!challenge.includes('Skipped derived queries'), 'no skipped sentence without skipped queries');

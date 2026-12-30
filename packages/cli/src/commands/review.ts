@@ -585,8 +585,8 @@ async function logCatch(options: ReviewCommandOptions, code: string, taskId: str
 export const SURFACE_COVERAGE: ReviewCriterion = {
   id: "surface-coverage",
   description: "Every place and scenario the change affects is listed in the surface audit and its listed behavior is " +
-    "implemented: recorded queries replayed, valueChanges consumers (both hops) read, the five scenario dimensions " +
-    "checked, and every exclusion shows why the surface is unaffected (post-block exclusions especially)."
+    "implemented: recorded queries replayed, valueChanges consumers (both hops) read, the six scenario dimensions " +
+    "checked (stateSpace against every value the change branches on), and every exclusion shows why the surface is unaffected (post-block exclusions especially)."
 };
 
 /**

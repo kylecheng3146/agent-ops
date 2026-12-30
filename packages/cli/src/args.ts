@@ -128,6 +128,7 @@ export interface ParsedArgs {
   criterionFiles?: string[];
   criteriaFile?: string;
   surfaceFile?: string;
+  designFile?: string;
   approachFile?: string;
   /** Escape Loop: the commit this task's bug escaped from, with its agent label and optional receipt override. */
   escapeOf?: string;
@@ -290,6 +291,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const criterionFiles: string[] = [];
   let criteriaFile: string | undefined;
   let surfaceFile: string | undefined;
+  let designFile: string | undefined;
   let approachFile: string | undefined;
   let escapeOf: string | undefined;
   let escapeLabel: string | undefined;
@@ -435,6 +437,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case "--criterion-file": criterionFiles.push(readOptionValue(argv, index++, token)); break;
       case "--criteria-file": if (criteriaFile !== undefined) duplicate(token); criteriaFile = readOptionValue(argv, index++, token); break;
       case "--surface-file": if (surfaceFile !== undefined) duplicate(token); surfaceFile = readOptionValue(argv, index++, token); break;
+      case "--design-file": if (designFile !== undefined) duplicate(token); designFile = readOptionValue(argv, index++, token); break;
       case "--approach-file": if (approachFile !== undefined) duplicate(token); approachFile = readOptionValue(argv, index++, token); break;
       case "--escape-of": if (escapeOf !== undefined) duplicate(token); escapeOf = readOptionValue(argv, index++, token); break;
       case "--escape-label": if (escapeLabel !== undefined) duplicate(token); escapeLabel = readOptionValue(argv, index++, token); break;
@@ -949,7 +952,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if ((criterionFiles.length > 0 && !(command === "task" && (action === "create" || action === "pin-finding"))) ||
     (criteriaFile !== undefined && !(command === "task" && action === "revise")) ||
     (approachFile !== undefined && !(command === "task" && action === "revise")) ||
-    (surfaceFile !== undefined && !(command === "task" && (action === "create" || action === "revise"))) ||
+    ((surfaceFile !== undefined || designFile !== undefined) && !(command === "task" && (action === "create" || action === "revise"))) ||
     (planFile !== undefined && !(command === "task" && action === "replan")) ||
     (expectedContract !== undefined && !(command === "task" && (action === "revise" || action === "pin-finding"))) ||
     (expectedTreeContract !== undefined && !(command === "task" && action === "replan")) ||
@@ -963,7 +966,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     ((escapeReceipt !== undefined || escapeFix !== undefined || escapePromote !== undefined) && escapeOf === undefined))
     throw new CliArgumentError("CLI_MISSING_VALUE", "--escape-of needs --escape-label; --escape-label, --escape-receipt, --escape-fix and --escape-promote need --escape-of.");
   if (revisionAction && (taskId === undefined || evidence.length > 0 || title !== undefined || intent !== undefined || parentTaskId !== undefined || sessionId !== undefined || criteria.length > 0 || base !== undefined ||
-    (action === "revise" && (expectedContract === undefined || (criteriaFile === undefined && surfaceFile === undefined && escapeOf === undefined && baseline === undefined && approachFile === undefined) || reason === undefined)) ||
+    (action === "revise" && (expectedContract === undefined || (criteriaFile === undefined && surfaceFile === undefined && designFile === undefined && escapeOf === undefined && baseline === undefined && approachFile === undefined) || reason === undefined)) ||
     (action === "replan" && (expectedTreeContract === undefined || planFile === undefined || reason === undefined)) ||
     (action === "pin-finding" && (expectedContract === undefined || findingReference === undefined || criterionFiles.length !== 1))))
     throw new CliArgumentError("CLI_MISSING_VALUE", "Acceptance revision requires task, expected contract, payload and reason.");
@@ -1226,6 +1229,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     ...(criterionFiles.length === 0 ? {} : {criterionFiles}),
     ...(criteriaFile === undefined ? {} : {criteriaFile}),
     ...(surfaceFile === undefined ? {} : {surfaceFile}),
+    ...(designFile === undefined ? {} : {designFile}),
     ...(approachFile === undefined ? {} : {approachFile}),
     ...(escapeOf === undefined ? {} : {escapeOf}),
     ...(escapeLabel === undefined ? {} : {escapeLabel}),

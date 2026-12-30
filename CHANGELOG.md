@@ -4,6 +4,20 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- Gate: `task create` for a delivery root needs `--design-file`: the new files,
+  new abstractions and long functions the change will add or lengthen, each
+  with a reason, before any code is written (`DESIGN_MISSING`). `verify` stops
+  with `DESIGN_UNDECLARED`, before QA or any verifier runs, on an undeclared new
+  file or on an undeclared function that grew past 150 lines. What to change:
+  scripts that call `task create` pass the file, `{"newFiles": [],
+  "newAbstractions": [], "grownFunctions": []}` when there is nothing to
+  declare. Subtasks, existing tasks and native runs are not affected.
+- Gate: the surface audit has a sixth scenario, `stateSpace`: every value, with
+  its behavior, of each status, kind, error or enum the change branches on.
+  Review and QA stop with `SCENARIO_MISSING` without it, also for tasks created
+  earlier. What to change: add it to the audit with one
+  `task revise --surface-file`, which keeps verification. Stored QA plans and
+  learning data keep the first five dimensions.
 - `agent-ops escapes --backfill` adds an escape rate over the newest 50 local
   finish receipts. A delivery counts as a heuristic escape when a later
   `fix:`/`fix(scope):` commit outside its receipt changes product lines that
@@ -15,7 +29,9 @@ All notable changes to the project are documented here.
   bare code diffs, without task, goal or commit message, and records whether you
   would keep the structure. It needs a terminal, because a person must answer.
   `agent-ops escapes` gains a Taste section with the keep rate and your notes;
-  the target is 80% keep over at least 10 verdicts.
+  the target is 80% keep over at least 10 verdicts. The size of a delivery is
+  the same from a subdirectory, input that ends at the note stops the session,
+  and the command says first how to leave the pager.
 - Fixed: a delivery that turned a file into a symlink, or back, could not write
   its finish receipt (`ESCAPE_GIT_FAILED`).
 - Fixed: the commits suggested after `--escape-of` no longer miss lines that

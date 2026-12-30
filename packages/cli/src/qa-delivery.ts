@@ -14,6 +14,7 @@ import { readCriteriaReview, type CriteriaReviewView } from "../../../runtime/sr
 import { resolveReviewScope } from "../../../runtime/src/review/scope.js";
 import { runSurfaceGate, surfaceAdvisory } from "../../../runtime/src/surface/discovery.js";
 import { isCovers } from "../../../runtime/src/surface/schema.js";
+import { assertDesign } from "../../../runtime/src/task/design.js";
 import { FileTaskStore, type StoredTaskRecord } from "../../../runtime/src/task/store.js";
 import { resolveGitCommit } from "../../../runtime/src/verify/change-surface.js";
 import { FileEvidenceStore } from "../../../runtime/src/verify/evidence.js";
@@ -58,7 +59,7 @@ export async function qaSourceFingerprint(root: string, base: string | undefined
 }
 
 /**
- * The review-time surface gate, run before QA spends: the delivery root holds the audit and its
+ * The design check and the review-time surface gate, run before QA spends: the delivery root holds the audit and its
  * direct children must cover it. Anything but PASS throws QA_SURFACE_NOT_READY with the paths to classify.
  */
 export async function qaSurfaceCheck(input: {readonly root: string; readonly taskId: string; readonly records: readonly StoredTaskRecord[];
@@ -70,11 +71,12 @@ export async function qaSurfaceCheck(input: {readonly root: string; readonly tas
       (r.task.surface === undefined || isCovers(r.task.surface)))
     .map(r => ({taskId: r.task.id, covers: r.task.surface !== undefined && isCovers(r.task.surface) ? r.task.surface.covers : []}));
   const scope = await resolveReviewScope({root: input.root, runner: gitRunner(input.root), ...(input.base === undefined ? {} : {base: input.base})});
+  await assertDesign({root: input.root, git: gitRunner(input.root), task: holder.task, scope});
   const gate = await runSurfaceGate({root: input.root, taskId: input.taskId, surface: holder.task.surface,
     required: holder.task.surfaceRequired === true, children, ...(scope.mode === "base" ? {base: scope.resolvedBase} : {}),
     changedFiles: scope.changedFiles, configHash: calculateConfigHash(input.config)});
   if (gate.status === "PASS") return;
-  throw new AgentOpsError("QA_SURFACE_NOT_READY", [`Independent QA for ${input.taskId} was not started: review would stop with ${gate.code}. ` +
+  throw new AgentOpsError("QA_SURFACE_NOT_READY", [`Independent QA for ${input.taskId} was not started: review would stop with ${gate.code}. ${gate.message} ` +
     "Classify the surface first (task revise --surface-file), then run QA; a surface-only revise does not void a sealed QA.",
     ...surfaceAdvisory(gate).slice(1)].join("\n"));
 }

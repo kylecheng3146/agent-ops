@@ -105,10 +105,14 @@ Every new task MUST record a surface audit of where else its change lands before
 - `valueChanges` `[{producer, kind, change, consumers, indirectConsumers}]`
   list two hops whenever a value's semantics change (clear, redact, default,
   normalize, unit/format).
-- `scenarios` cover five generic dimensions — `initialState` (empty vs
+- `scenarios` cover six generic dimensions — `initialState` (empty vs
   existing), `redo` (reload, retry, redelivery, idempotency), `timeBoundary`
-  (day, TTL, timezone), `identitySwitch` (store, role, tenant) and
-  `concurrency` — each `{applies: true, behavior}` or `{na: reason}`.
+  (day, TTL, timezone), `identitySwitch` (store, role, tenant),
+  `concurrency` and `stateSpace` (every value, with its behavior, of each status,
+  kind, error or enum the change branches on) — each `{applies: true, behavior}`
+  or `{na: reason}`. The gate sees only that each is answered; the second review
+  round looks for values `stateSpace` omits. Learning suites and strategies keep
+  the first five.
 - A parent holds the surface; its children declare `{"covers": [surface-id]}`
   and their union must equal the parent's included list.
 - Before any reviewer runs, discovery replays with `git grep -F` through argv
@@ -162,6 +166,41 @@ Every new task MUST record a surface audit of where else its change lands before
 - Plain `worktree finish` writes the same local receipt as advance, including
   both rounds' residual risks and non-blocking findings, references it in the
   git note and prints the residual risks.
+
+## EVIDENCE-DESIGN-001
+
+Every new delivery root MUST declare what it will add before any code is written, and verify MUST stop when the code goes beyond the declaration.
+
+- Trigger: Creating a delivery root with `task create`, or changing what it adds.
+- Action: Pass `--design-file <json>` to `task create`; replace the declaration with `task revise --design-file <json>`. For each row first ask whether it need not exist, or whether the standard library, the platform, an installed dependency, an existing file or function, or a few inline lines can do it.
+- Evidence: The declaration is stored on the task, bound into its contract hash, challenged by the criteria advisory, and compared with the change by verify and before QA spends.
+- Positive: `grownFunctions names runReviewCommand: the new stop belongs to its ordered list of stops, and extracting one would hide the order.`
+- Negative: `Declare src/** "for the feature", or add the file first and look for a reason afterwards.`
+
+- The file is one object with exactly `newFiles` `[{path, why}]`,
+  `newAbstractions` `[{name, why}]` and `grownFunctions` `[{path, name, why}]`;
+  `[]` says none. A path is exact or a glob as in the surface audit, with a
+  literal first segment. A missing, unreadable or invalid file is
+  `DESIGN_MISSING`.
+- `verify` stops with `DESIGN_UNDECLARED` before any verifier command when the
+  change adds a file no `newFiles` row matches, or a function that grew is now
+  over 150 lines and no `grownFunctions` row names it. It lists each one with
+  its length before and after. Restructure, or add the row and its reason. This
+  is not a cap: a stated reason always passes.
+- Tests, Markdown or text, agent-ops data, package manifests, binary, deleted
+  and purely renamed files need no row. A renamed file is compared with its old
+  path. When Git cannot answer, verify stops with `DESIGN_CHECK_FAILED`.
+- Not checked: `newAbstractions` (only the advisory challenges it) and functions
+  without a name. Lengths come from function heads and indentation, not from a
+  parser, so code whose braces do not follow its indentation is measured wrong.
+  Of several functions with one name in a file the longest counts.
+- Revising the declaration needs a fresh review and, like a criteria change,
+  reruns the advisory once. A sealed QA stays valid. Verification evidence
+  survives added rows; a first declaration, or a removed or rewritten row,
+  voids it.
+- A subtask has none: its delivery root holds the declaration for the whole
+  tree. Tasks created before 1.9, API callers and native runs
+  (`agent-ops run`) have none and are not checked.
 
 ## EVIDENCE-ESCAPE-001
 

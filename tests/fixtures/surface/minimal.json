@@ -15,6 +15,7 @@
     "redo": {"na": "Fixture operations are not retried or redelivered."},
     "timeBoundary": {"na": "Fixture has no dates, TTLs or timezones."},
     "identitySwitch": {"na": "Fixture has no stores, roles or tenants."},
-    "concurrency": {"na": "Fixture runs one writer at a time."}
+    "concurrency": {"na": "Fixture runs one writer at a time."},
+    "stateSpace": {"na": "Fixture branches on no status, kind, error or enum."}
   }
 }

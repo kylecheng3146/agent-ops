@@ -37,7 +37,7 @@ const directory = (commonDir: string) => join(commonDir, "agent-ops", "taste");
 const samplePath = (commonDir: string, seed: string) => join(directory(commonDir), `${seed}.json`);
 
 /** Code a reader can judge: no tests, prose, agent-ops data or package manifests. */
-export const codePath = (path: string) => productPath(path) && !/\.(?:md|txt)$/iu.test(path) && !/(?:^|\/)package(?:-lock)?\.json$/u.test(path);
+export const codePath = (path: string) => productPath(path) && !/\.(?:md|txt)$/iu.test(path) && !/(?:^|\/)(?:package(?:-lock)?\.json$|__tests__\/)|_test\.\w+$/u.test(path);
 
 function validSample(value: TasteSample, seed: string): boolean {
   return value?.schemaVersion === 1 && value.seed === seed && typeof value.createdAt === "string" && Array.isArray(value.items) &&
@@ -76,7 +76,7 @@ export async function readTasteSamples(commonDir: string, warnings: string[]): P
 
 /** One set of arguments for the shown diff and its size, so the two agree, renames included. */
 export const tasteDiffArgs = (item: Pick<TasteItem, "target" | "candidate" | "files">, ...flags: readonly string[]): string[] =>
-  ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "-M", ...flags, item.target, item.candidate, "--", ...item.files];
+  ["-c", "core.quotePath=false", "diff", "-M", ...flags, item.target, item.candidate, "--", ...item.files.map(path => `:(top,literal)${path}`)];
 
 /** The product code a delivery changed, or null when Git cannot diff it. */
 async function codeChange(git: GitRunner, target: string, candidate: string): Promise<Pick<TasteItem, "files" | "added" | "removed"> | null> {
@@ -163,6 +163,8 @@ export async function reviewTaste(options: TasteOptions): Promise<{sample: Taste
   if (stored) print(`Resuming the stored sample ${seed}: ${left()} of ${total} left. --n and --since only apply to a new sample.`);
   else if (total < options.n) print(`Only ${total} deliveries qualify, not ${options.n}.`);
   print("Would you merge this structure as your own? Judge structure, not names or correctness.");
+  print("Each diff opens in your Git pager. Press q there to leave it; the question comes after.");
+  const stopped = () => ({sample, text: left() === 0 ? summary(sample) : `Stopped with ${left()} of ${total} left. Continue with: agent-ops taste review --seed ${seed}\n`});
   const unshown = new Set<string>();
   for (;;) {
     const index = sample.items.findIndex(i => i.verdict === undefined && !unshown.has(i.receipt));
@@ -180,7 +182,7 @@ export async function reviewTaste(options: TasteOptions): Promise<{sample: Taste
         shown = true;
       }
       const answer = (await ask("k keep, r would restructure, s show again, q quit: "))?.trim().toLowerCase();
-      if (answer === undefined || answer === "q") return {sample, text: `Stopped with ${left()} of ${total} left. Continue with: agent-ops taste review --seed ${seed}\n`};
+      if (answer === undefined || answer === "q") return stopped();
       if (answer === "s") shown = false;
       else if (answer === "k") verdict = "keep";
       else if (answer === "r") verdict = "restructure";
@@ -189,7 +191,8 @@ export async function reviewTaste(options: TasteOptions): Promise<{sample: Taste
     // The verdict is stored before the note is asked for, so leaving at the note keeps it.
     sample = await saveVerdict(options.commonDir, sample, item.receipt, verdict, "");
     if (verdict === "restructure") {
-      const note = (await ask("What would you change? (one line, optional): "))?.replace(/[\p{Cc}\s]+/gu, " ").trim().slice(0, 500) ?? "";
+      const note = (await ask("What would you change? (one line, optional): "))?.replace(/[\p{Cc}\s]+/gu, " ").trim().slice(0, 500);
+      if (note === undefined) return stopped();
       if (note !== "") sample = await saveVerdict(options.commonDir, sample, item.receipt, verdict, note);
     }
   }

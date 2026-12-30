@@ -26,6 +26,7 @@ import {
 
 import { acceptanceError, runnerError, commitIdentity } from "./acceptance.js";
 import { parseSurface } from "../surface/schema.js";
+import { parseDesign } from "../task/design.js";
 import { validOrigin } from "../escape/origin.js";
 import { validQaConfig, validQaPolicyBinding, validReadOnlyHostSettings } from "../qa/validate.js";
 
@@ -974,7 +975,7 @@ function validDebugTag(value: unknown): boolean {
 export function validateTask(value: unknown): ValidationResult<AgentTask> {
   const root = validateRoot(
     value,
-    ["criteria", "id", "intent", "goal", "contractRevision", "parentTaskId", "schemaVersion", "title", "debug", "surface", "surfaceRequired", "origin", "originRequired", "qa"],
+    ["criteria", "id", "intent", "goal", "contractRevision", "parentTaskId", "schemaVersion", "title", "debug", "surface", "surfaceRequired", "design", "origin", "originRequired", "qa"],
     isRecord(value) && value.schemaVersion === 1 ? 1 : TASK_SCHEMA_VERSION
   );
   if (isFailure(root)) {
@@ -988,6 +989,9 @@ export function validateTask(value: unknown): ValidationResult<AgentTask> {
     return failure("INVALID_SURFACE", "$.surfaceRequired", "surfaceRequired is either absent or true.");
   if (root.surface !== undefined) {
     try { parseSurface(root.surface); } catch { return failure("INVALID_SURFACE", "$.surface", "Task surface is invalid."); }
+  }
+  if (root.design !== undefined) {
+    try { parseDesign(root.design); } catch { return failure("INVALID_DESIGN", "$.design", "Task design declaration is invalid."); }
   }
   if (root.origin !== undefined && !validOrigin(root.origin))
     return failure("INVALID_ORIGIN", "$.origin", "origin is escape-of {commit, label, receipt?} or pre-existing/external {reason}.");

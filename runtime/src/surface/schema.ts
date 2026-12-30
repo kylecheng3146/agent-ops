@@ -3,7 +3,9 @@ import { canonicalJson } from "../config/hash.js";
 
 /** EVIDENCE-SURFACE-001: where else the change lands, recorded before criteria. */
 export const SURFACE_AXES = ["dependents", "duplicates", "otherPaths", "sharedState"] as const;
-export const SCENARIO_DIMENSIONS = ["initialState", "redo", "timeBoundary", "identitySwitch", "concurrency"] as const;
+/** Learning suites are labelled with these five; a new dimension would score every old case as a miss. */
+export const LEARNING_DIMENSIONS = ["initialState", "redo", "timeBoundary", "identitySwitch", "concurrency"] as const;
+export const SCENARIO_DIMENSIONS = [...LEARNING_DIMENSIONS, "stateSpace"] as const;
 export const VALUE_CHANGE_KINDS = ["clear", "redact", "default", "normalize", "unit-format"] as const;
 
 export type SurfaceAxisId = typeof SURFACE_AXES[number];
@@ -34,18 +36,18 @@ export type TaskSurface = SurfaceAudit | SurfaceCovers;
 
 export const isCovers = (surface: TaskSurface): surface is SurfaceCovers => "covers" in surface;
 
-const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown, max = 2048): v is string =>
+export const record = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const text = (v: unknown, max = 2048): v is string =>
   typeof v === "string" && v.trim().length > 0 && v.length <= max && !v.includes("\0");
 const id = (v: unknown): v is string => typeof v === "string" && /^[a-z][a-z0-9-]{0,63}$/u.test(v);
-const exact = (v: Record<string, unknown>, required: string[], optional: string[] = []) =>
+export const exact = (v: Record<string, unknown>, required: string[], optional: string[] = []) =>
   required.every(k => Object.hasOwn(v, k)) && Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 // "out of scope" names where the work stops, not why the surface is unaffected.
-const reason = (v: unknown): v is string =>
+export const reason = (v: unknown): v is string =>
   text(v) && !/^\s*(?:n\/?a|none|out[ -]of[ -]scope|unrelated|not relevant|irrelevant)\s*[.!]?\s*$/iu.test(v);
-const glob = (v: unknown): v is string => text(v, 256) && !v.startsWith("/") && !v.includes("\\") &&
+export const glob = (v: unknown): v is string => text(v, 256) && !v.startsWith("/") && !v.includes("\\") &&
   !/[\n\r]/u.test(v) && v.split("/").every(part => part !== "" && part !== "." && part !== "..");
-const list = (v: unknown, max: number): v is unknown[] => Array.isArray(v) && v.length <= max;
+export const list = (v: unknown, max: number): v is unknown[] => Array.isArray(v) && v.length <= max;
 
 function invalid(message: string): never {
   throw new AgentOpsError("SURFACE_MISSING", message);

@@ -24,7 +24,8 @@ import { FileTaskStore } from "../../runtime/src/task/store.js";
 import { calculateConfigHash } from "../../runtime/src/config/hash.js";
 import { COMPLETION_CONFIG, completionContext, passingCompletionEvidence } from "./completion-fixture.js";
 
-const SURFACE = ["--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json")];
+const SURFACE = ["--surface-file", join(process.cwd(), "tests/fixtures/surface/minimal.json"),
+  "--design-file", join(process.cwd(), "tests/fixtures/surface/design.json")];
 const COVERS = ["--surface-file", join(process.cwd(), "tests/fixtures/surface/covers.json")];
 
 function input(title = "Ship the task state"): CreateTaskInput {
@@ -594,7 +595,7 @@ test("a subtask keeps the session attached to the top of its tree", async () => 
     const message = await runTaskCommand({
       args: parseArgs(["task", "create", "--title", "Via CLI", "--parent", "task-1",
         "--criterion", JSON.stringify({ id: "one", description: "One.", verifierIds: ["unit"] }),
-        "--criterion", JSON.stringify({ id: "two", description: "Two.", verifierIds: ["unit"] }), ...SURFACE]),
+        "--criterion", JSON.stringify({ id: "two", description: "Two.", verifierIds: ["unit"] }), ...SURFACE.slice(0, 2)]),
       service: tasks,
       sessionId: "session-one"
     });
@@ -604,7 +605,7 @@ test("a subtask keeps the session attached to the top of its tree", async () => 
     const autoSubtask = await runTaskCommand({
       args: parseArgs(["task", "create", "--title", "Auto subtask",
         "--criterion", JSON.stringify({ id: "one", description: "One.", verifierIds: ["unit"] }),
-        "--criterion", JSON.stringify({ id: "two", description: "Two.", verifierIds: ["unit"] }), ...SURFACE]),
+        "--criterion", JSON.stringify({ id: "two", description: "Two.", verifierIds: ["unit"] }), ...SURFACE.slice(0, 2)]),
       service: tasks,
       sessionId: "session-one"
     });
