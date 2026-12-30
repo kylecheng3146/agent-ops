@@ -22,10 +22,11 @@ test("escape acceptance runner reports every rule and lesson check as PASS", asy
     "escape-lesson-review", "escape-lesson-notice", "escape-lesson-advisory", "escape-reflect-ref-safe", "escape-lesson-docs",
     "escape-budget-deterministic", "escape-history-report", "escape-history-noise",
     "escape-backfill-rate", "escape-backfill-opt-in", "escape-backfill-docs", "escape-backfill-diff-parsing",
-    "escape-backfill-robust", "escape-taste-review", "escape-taste-cli", "escape-taste-report"]) {
+    "escape-backfill-robust", "escape-taste-review", "escape-taste-cli", "escape-taste-report",
+    "taste-session-fixes", "design-state-space", "design-declaration", "design-verify", "design-verify-anonymous"]) {
     assert.ok(report.results.some((r: {checkId: string}) => r.checkId === id), id);
   }
-  assert.ok(report.results.every((r: {checkId: string}) => r.checkId.startsWith("escape-")), "escape runner runs only escape checks");
+  assert.ok(report.results.every((r: {checkId: string}) => /^(?:escape|taste|design)-/u.test(r.checkId)), "escape runner runs only escape, taste and design checks");
   const failed = report.results.filter((r: {status: string}) => r.status !== "PASS");
   assert.deepEqual(failed, []);
 });
