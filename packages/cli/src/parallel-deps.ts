@@ -33,6 +33,7 @@ export function gitRunner(root: string) {
             cwd: root,
             encoding: "buffer",
             stdio: ["ignore", "pipe", "ignore"],
+            maxBuffer: 256 * 1024 * 1024, // Callers read whole files; Node's default is 1 MiB.
             windowsHide: true
           })
         };

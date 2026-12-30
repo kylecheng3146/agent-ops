@@ -210,7 +210,9 @@ Every new delivery root MUST declare what it will add before any code is written
   voids it.
 - A subtask has none: its delivery root holds the declaration for the whole
   tree. Tasks created before 1.9, API callers and native runs
-  (`agent-ops run`) have none and are not checked.
+  (`agent-ops run`) have none and are not checked. A task created in a child
+  worktree declares its own design there; after integration only the root's
+  declaration counts, so it must cover the child's files and functions too.
 
 ## EVIDENCE-ESCAPE-001
 

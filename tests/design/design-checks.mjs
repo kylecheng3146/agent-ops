@@ -31,14 +31,12 @@ async function withRepo(files, check) {
     git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Design fixture'); git('config', 'user.email', 'fixture@example.invalid');
     git('config', 'core.autocrlf', 'false');
     const base = await commit({'.gitignore': '.agent-ops/\nfiles/\n', ...files});
-    const runner = {run: async args => {
-      try {return {exitCode: 0, stdout: execFileSync('git', args, {cwd: root, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1e8})};}
-      catch (e) {return {exitCode: e.status ?? 1, stdout: e.stdout ?? Buffer.alloc(0)};}
-    }};
+    const runner = (await load('packages/cli/src/parallel-deps.js')).gitRunner(root); // What the commands use.
     return await check({root, git, write, commit, base, runner});
   } finally {await rm(root, {recursive: true, force: true, maxRetries: 10});}
 }
 
+const PADDING = '// padding\n'.repeat(120_000); // Over the 1 MiB Node reads from a command by default.
 const CRITERIA = ['behavior', 'regression'].map(id => ({id, description: `${id} holds.`, verifierIds: ['unit']}));
 const CONFIG = {schemaVersion: 3, profiles: ['core'], verification: {commands: [
   {id: 'unit', command: 'node', args: ['-e', "require('fs').appendFileSync('files/ran', 'x')"], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
@@ -202,7 +200,7 @@ const raw = {
   }),
 
   'design-verify': async () => withRepo({
-    'src/big.ts': fn('big', 160) + fn('small', 20), 'src/edge.ts': fn('edge', 140), 'src/shrink.ts': fn('shrink', 200),
+    'src/big.ts': fn('big', 160) + fn('small', 20), 'src/edge.ts': fn('edge', 140), 'src/shrink.ts': fn('shrink', 200) + PADDING,
     'src/move.ts': fn('moved', 180), 'src/gone.ts': 'export const gone = 1;\n',
     'src/Service.java': `class Service {\n  public void handle(int x) {\n${lines(170, '    x++;')}\n  }\n  void handle() {\n    x();\n  }\n}\n`,
     'src/job.py': `def job(x):\n${lines(149, '    x += 1')}\n\nother = 1\n`
@@ -234,6 +232,7 @@ const raw = {
       ['a.cs', 'public static Foo Add(this Foo s) => s.Configure<O>(o =>\n{\n~\n});', 'Add'], ['a.cs', 'public static Foo Add(this Foo s) => s.Configure<O>(o =>\n    {\n~\n    });', 'Add'],
       ['a.cs', '(int a, string b) Pair(int a)\n{\n~\n}', 'Pair'], ['a.cs', 'public (int a, string b)? Pair(int a)\n{\n~\n}', 'Pair'],
       ['a.c', '__attribute__((noinline)) int load(int a) {\n~\n}', 'load'], ['a.scala', 'private[foo] def load(a: Int): Unit = {\n~\n}', 'load'],
+      ['a.cpp', 'extern "C" int run(int a) {\n~\n}', 'run'], ['a.cpp', 'void run(int a) &&\n{\n~\n}', 'run'], ['a.ts', 'const run = (a: A): B =>\n{\n~\n};', 'run'],
       // Operators and names in any script.
       ['a.cpp', 'bool operator==(const A& a) {\n~\n}', 'operator=='], ['a.cs', 'public static Foo operator +(Foo a, Foo b)\n{\n~\n}', 'operator +'], ['a.dart', 'bool operator ==(Object other) {\n~\n}', 'operator =='],
       ['a.swift', 'static func == (lhs: A, rhs: A) -> Bool {\n~\n}', '=='], ['a.cs', 'public async Task 應正確計算()\n{\n~\n}', '應正確計算'], ['a.swift', 'func `catch`(a: Int) {\n~\n}', 'catch'],
@@ -304,7 +303,7 @@ const raw = {
     // The same as a Git range, with everything that needs no row beside it.
     await rename(join(f.root, 'src/move.ts'), join(f.root, 'src/moved.ts'));
     await rm(join(f.root, 'src/gone.ts'));
-    await f.commit({'src/edge.ts': fn('edge', 150), 'src/shrink.ts': fn('shrink', 190), 'src/moved.ts': fn('moved', 180) + 'export const y = 1;\n',
+    await f.commit({'src/edge.ts': fn('edge', 150), 'src/shrink.ts': fn('shrink', 190) + PADDING, 'src/moved.ts': fn('moved', 180) + 'export const y = 1;\n',
       'tests/a.test.ts': 'x\n', 'src/__tests__/b.ts': 'x\n', 'src/c_test.go': 'x\n', 'README.md': 'x\n', 'package.json': '{}\n', '.agent-ops-escapes/lessons/x.json': '{}\n',
       'src/logo.png': '\0PNG', 'src/Service.java': `class Service {\n  public void handle(int x) {\n${lines(170, '    x++;')}\n  }\n  void handle() {\n    x();\n    x();\n  }\n}\n`});
     assert.deepEqual(await found(EMPTY, f.base), ['function big in src/big.ts: 160 -> 161 lines', 'new file src/fresh.ts'], 'nothing else needs a row');

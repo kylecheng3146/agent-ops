@@ -90,7 +90,7 @@ function bare(line: string, path: string): string {
     .replace(path.endsWith(".py") ? /#.*$/u : /\/\*.*?\*\/|\/\/.*$/gu, "");
 }
 /** Annotations before a function on its first line, as in `@IBAction func tap(` or `[HttpGet("a")] public Foo Get(`. */
-const ATTRIBUTES = /^(\s*)(?:(?:(?:@[\w.:]+|__\w+(?=\())(?:\((?:[^()]|\([^()]*\))*\))?|#?\[[^\]]*\])\s+)+/u;
+const ATTRIBUTES = /^(\s*)(?:(?:(?:@[\w.:]+|__\w+(?=\())(?:\((?:[^()]|\([^()]*\))*\))?|#?\[[^\]]*\]|extern\s+"")\s+)+/u;
 
 /** The function that starts on this line: its name, and the line and text where its body opens. */
 function functionHead(lines: readonly string[], start: number, path: string): {name: string; at: number; body: string} | undefined {
@@ -121,9 +121,9 @@ function functionHead(lines: readonly string[], start: number, path: string): {n
       // A Scala method may have no parameters.
       if (depth === 0 && closed < 0 && (char === ":" || char === "=") && path.endsWith(".scala") && /\bdef\s+[\w$]+\s*$/u.test(text)) closed = text.length;
       // `(): {a: string} => {`: these braces are the return type.
-      const type = char === "{" && !keywords && closed >= 0 && (/[:|&<,]\s*$/u.test(text.slice(closed + 1)) ||
-        // `Foo::Foo(int a) : a_{a} {`: a brace after a member's name initializes it.
-        (/\.(?:cc|cpp|cxx|h|hh|hpp)$/u.test(path) && /(?<!:):(?!:).*[\w>]\s*$/u.test(text.slice(closed + 1))));
+      // In C++ `Foo::Foo(int a) : a_{a} {` a brace after a member's name initializes it.
+      const type = char === "{" && !keywords && closed >= 0 &&
+        (/\.(?:cc|cpp|cxx|h|hh|hpp)$/u.test(path) ? /(?<!:):(?!:).*[\w>]\s*$/u : /[:|&<,]\s*$/u).test(text.slice(closed + 1));
       if (depth === 0 && closed >= 0 && !type && (char === "{" || (python && char === ":") || (expression && char === "=" && !arrow))) {
         const named = KEYWORD.exec(erased(text)), bound = keywords ? null : BOUND.exec(text);
         if (named !== null || keywords) return named === null ? undefined : {name: key?.groups?.name ?? named[1] ?? named[2]!, at, body: line.slice(i)};
@@ -167,8 +167,8 @@ function functionEnd(lines: readonly string[], start: number, path: string, open
     if (line.trim() === "") continue;
     const inside = quoted;
     if (triple !== undefined && (line.replace(/'"""'|"'''"/gu, "").match(triple)?.length ?? 0) % 2 === 1) quoted = !quoted;
-    // Text of a string may start anywhere, and a C# lambda opens its block on the next line.
-    if (inside || (path.endsWith(".cs") && /^\s*\{/u.test(line))) { last = at; continue; }
+    // Text of a string may start anywhere, and a lambda may open its block on the next line.
+    if (inside || (/^\s*\{/u.test(line) && (path.endsWith(".cs") || /=>\s*$/u.test(lines[at - 1]!)))) { last = at; continue; }
     const depth = indentation(line), closes = /^\s*[)\]}](?!["'`])/u.test(line); // `}"` ends a string.
     // A return type may close first: `}> {`.
     if (depth <= indent && closes && !/[([{]\s*$/u.test(line)) return depth === indent ? at : last;

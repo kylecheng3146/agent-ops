@@ -146,7 +146,9 @@ English source version: 2026-11-04. Revalidate: when the English specification c
 - 修訂宣告需要重新審查，並與修改 criteria 一樣自動重跑一次 advisory。已封存的 QA
   仍有效。只新增列時驗證證據保留；第一次宣告、移除或改寫列則會作廢。
 - 子 task 沒有宣告：整棵樹的宣告由交付根 task 持有。1.9 之前建立的 task、API
-  呼叫者與 native run（`agent-ops run`）沒有宣告，也不檢查。
+  呼叫者與 native run（`agent-ops run`）沒有宣告，也不檢查。在子 worktree 建立的
+  task 在該處宣告自己的設計；整合後只看根 task 的宣告，因此它也必須涵蓋子 task 的
+  檔案與函式。
 
 ## EVIDENCE-ESCAPE-001
 
