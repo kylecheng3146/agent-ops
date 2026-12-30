@@ -1,9 +1,10 @@
 import {ruleChecks} from './rule-checks.mjs';
 import {lessonChecks} from './lesson-checks.mjs';
 import {budgetDeterminismChecks} from './budget-determinism-check.mjs';
+import {tasteChecks} from '../taste/taste-checks.mjs';
 
 // Escape-only acceptance runner: same generic protocol as tests/run/startup.acceptance.mjs, fewer checks.
-const checks = {...ruleChecks, ...lessonChecks, ...budgetDeterminismChecks};
+const checks = {...ruleChecks, ...lessonChecks, ...budgetDeterminismChecks, ...tasteChecks};
 const executionId = process.env.AGENT_OPS_ACCEPTANCE_EXECUTION_ID ?? 'local-escape';
 const phase = process.env.AGENT_OPS_ACCEPTANCE_PHASE ?? 'candidate';
 const requestedChecks = (process.env.AGENT_OPS_ACCEPTANCE_CHECKS ?? '').split(',').map(s => s.trim()).filter(Boolean);

@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {backfillReceipt, build, load, receiptId, step, withHome, withRepo} from '../escape/lesson-checks.mjs';
+
+const NOW = new Date('2026-06-30T12:00:00.000Z');
+const daysAgo = n => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+const tasteDir = f => join(f.root, '.git', 'agent-ops', 'taste');
+const stored = async (f, seed) => JSON.parse(await readFile(join(tasteDir(f), `${seed}.json`), 'utf8'));
+const samples = async f => (await readdir(tasteDir(f)).catch(() => [])).filter(n => n.endsWith('.json')).sort();
+
+/** Twelve code deliveries; one of them also changes metadata that names its task. */
+async function deliveries(f, createdAt = daysAgo(1)) {
+  let target = f.base;
+  const add = async (n, files, at = createdAt) => {
+    const candidate = await step(f, files, `SECRET-MESSAGE ${n}`);
+    const id = await backfillReceipt(f, {id: receiptId(n), target, candidate, tasks: [`task-secret-${n}`], createdAt: at});
+    target = candidate;
+    return id;
+  };
+  const ids = [];
+  for (let n = 1; n <= 11; n++) ids.push(await add(n, {[`src/part ${n}.ts`]: `export const part = ${n};\n`}));
+  ids.push(await add(12, {'src/mixed.ts': 'export const mixed = 1;\n', 'CHANGELOG.md': 'task-secret-12\n', 'package.json': '{}\n',
+    '.agent-ops-escapes/lessons/task-secret-12.json': '{}\n', 'tests/mixed.test.ts': 'task-secret-12\n'}));
+  return {ids, add};
+}
+/** Runs a review with scripted answers; answers left over are returned. */
+async function review(f, answers, extra = {}) {
+  const {reviewTaste} = await load('runtime/src/taste/review.js', 'reviewTaste');
+  const {gitRunner} = await load('runtime/src/escape/rules.js', 'gitRunner');
+  const printed = [], shown = [], left = [...answers];
+  const result = await reviewTaste({commonDir: join(f.root, '.git'), git: gitRunner(f.root), seed: 'one', n: 10, sinceDays: 30, now: NOW,
+    show: async item => {shown.push(item); return true;}, print: line => {printed.push(line);},
+    ask: async question => {printed.push(question); return left.length === 0 ? null : left.shift();}, ...extra});
+  return {...result, printed: printed.join('\n'), shown, left};
+}
+const blind = text => assert.doesNotMatch(text, /task-secret|SECRET-MESSAGE|Task title/u, 'nothing names the delivery before the last verdict');
+
+const raw = {
+  'escape-taste-review': async () => {
+    await withRepo(async f => {
+      const none = await review(f, ['k']);
+      assert.match(none.text, /No finished delivery/u);
+      assert.deepEqual([none.left.length, await samples(f)], [1, []], 'nothing to judge: nothing asked, nothing stored');
+
+      const {ids, add} = await deliveries(f);
+      const tests = await add(20, {'tests/only.test.ts': 'x\n', 'docs/only.md': 'x\n', 'notes.txt': 'x\n'});
+      const old = await add(21, {'src/old.ts': 'export const old = 1;\n'}, daysAgo(31));
+      await backfillReceipt(f, {id: receiptId(22), target: f.base, candidate: f.base, tasks: ['task-secret-22'], createdAt: daysAgo(1)});
+      const gone = join(f.root, '.git', 'agent-ops', 'receipts', `${receiptId(22)}.json`);
+      await writeFile(gone, (await readFile(gone, 'utf8')).replaceAll(f.base, 'd'.repeat(40)));
+
+      const all = await review(f, [], {seed: 'all', n: 50});
+      const drawn = (await stored(f, 'all')).items;
+      assert.deepEqual(drawn.map(i => i.receipt).sort(), [...ids].sort(), 'tests-only, too old and missing-commit deliveries are left out');
+      assert.ok(!drawn.some(i => [tests, old].includes(i.receipt)));
+      assert.deepEqual([drawn.find(i => i.receipt === ids[11]).files, drawn.find(i => i.receipt === ids[11]).added], [['src/mixed.ts'], 1],
+        'a mixed delivery shows and counts its product code only');
+      assert.match(all.printed, /Only 12 deliveries qualify, not 50/u); blind(all.printed); blind(all.text);
+
+      const first = await review(f, ['x', 'k', 's', 'r', 'split\u0007 the file', 'q']);
+      const order = (await stored(f, 'one')).items.map(i => i.receipt);
+      assert.equal(order.length, 10, 'ten by default');
+      assert.deepEqual(first.shown.map(i => i.receipt), [order[0], order[1], order[1], order[2]], 'other input asks again without showing again; s shows again');
+      assert.match(first.printed, /Delivery 1 of 10: 1 file, \+1 -0/u); blind(first.printed); blind(first.text);
+      assert.match(first.text, /8 of 10 left/u);
+      assert.deepEqual((await stored(f, 'one')).items.slice(0, 3).map(i => [i.verdict, i.note]), [['keep', undefined], ['restructure', 'split the file'], [undefined, undefined]]);
+
+      await add(23, {'src/newer.ts': 'export const newer = 1;\n'});
+      const second = await review(f, ['r'], {n: 3, sinceDays: 1});
+      assert.match(second.printed, /Resuming the stored sample one: 8 of 10 left/u);
+      assert.deepEqual([second.shown[0].receipt, (await stored(f, 'one')).items.map(i => i.receipt)], [order[2], order], 'the stored sample is used unchanged');
+      assert.deepEqual([(await stored(f, 'one')).items[2].verdict, (await stored(f, 'one')).items[2].note], ['restructure', undefined], 'input ending at the note keeps the verdict');
+
+      const broken = await review(f, ['k', 'k', 'k', 'k', 'k', 'k'], {show: async item => item.receipt !== order[3]});
+      assert.match(broken.printed, /Delivery 4 of 10[^]*cannot be shown/u); blind(broken.printed);
+      assert.equal((await stored(f, 'one')).items.filter(i => i.verdict === undefined).length, 1, 'the others are still judged');
+      assert.match(broken.text, /1 of 10 could not be shown and stay unjudged/u);
+      const last = await review(f, ['k']);
+      assert.match(last.text, /8\/10 keep \(80%\)[^]*would restructure task-secret-\d+: split the file/u, 'the summary names the tasks once all are judged');
+      const done = await review(f, ['k']);
+      assert.match(done.text, /fully judged/u); assert.equal(done.left.length, 1, 'a judged sample asks nothing');
+
+      const fresh = await review(f, [], {seed: 'two', n: 50});
+      assert.ok((await stored(f, 'two')).items.every(i => !order.includes(i.receipt)), 'judged deliveries are not drawn again');
+      assert.equal(fresh.sample.items.length, 3);
+      await writeFile(join(tasteDir(f), 'two.json'), '{');
+      await assert.rejects(review(f, ['k'], {seed: 'two'}), {code: 'TASTE_SAMPLE_INVALID'});
+      assert.equal(await readFile(join(tasteDir(f), 'two.json'), 'utf8'), '{', 'an unreadable sample is never overwritten');
+      assert.match((await review(f, [], {seed: 'three'})).printed, /Warning: Skipped unreadable taste sample two\.json/u);
+    });
+    await withRepo(async f => {
+      await deliveries(f);
+      await review(f, []);
+      const order = (await stored(f, 'one')).items.map(i => i.receipt);
+      await review(f, [], {seed: 'other'});
+      const other = (await stored(f, 'other')).items.map(i => i.receipt);
+      assert.notDeepEqual(other, order, 'another seed is another draw');
+      for (const seed of ['one', 'other']) await rm(join(tasteDir(f), `${seed}.json`));
+      await review(f, []);
+      assert.deepEqual((await stored(f, 'one')).items.map(i => i.receipt), order, 'the same seed over the same receipts is the same draw');
+      // While this session has delivery 1 open, another judges 1 and 2; then this one answers 1.
+      let step = 0;
+      const outer = await review(f, [], {ask: async () => {
+        step += 1;
+        if (step > 1) return null;
+        await review(f, ['r', 'other session', 'r', '']);
+        return 'k';
+      }});
+      const items = (await stored(f, 'one')).items;
+      assert.deepEqual(items.slice(0, 2).map(i => [i.verdict, i.note]), [['keep', undefined], ['restructure', undefined]], 'both verdicts stay; for the same delivery the later one wins');
+      assert.deepEqual(outer.shown.map(i => i.receipt), [order[0], order[2]], 'the other session\'s delivery is not asked again');
+    });
+  },
+  'escape-taste-cli': async () => withRepo(async f => withHome(async home => {
+    const {parseArgs} = await load('packages/cli/src/args.js', 'parseArgs');
+    const parsed = parseArgs(['taste', 'review', '--n', '5', '--since', '7d', '--seed', 'march']);
+    assert.deepEqual([parsed.command, parsed.tasteCount, parsed.tasteDays, parsed.tasteSeed], ['taste', 5, 7, 'march']);
+    for (const argv of [[], ['show'], ['review', '--n', '0'], ['review', '--n', '51'], ['review', '--n', 'x'], ['review', '--since', '30'], ['review', '--since', '0d'],
+      ['review', '--seed', '../up'], ['review', '--seed', 'A'], ['review', '--json'], ['review', 'extra'], ['review', '--n', '5', '--n', '6']])
+      assert.throws(() => parseArgs(['taste', ...argv]), {name: 'CliArgumentError'}, argv.join(' '));
+
+    await deliveries(f, new Date().toISOString());
+    const bin = join(build, 'packages/cli/src/bin.js');
+    const env = {...process.env, AGENT_OPS_HOME: home};
+    const piped = spawnSync(process.execPath, [bin, 'taste', 'review'], {cwd: f.root, encoding: 'utf8', env, input: 'k\n'});
+    assert.notEqual(piped.status, 0); assert.match(piped.stdout + piped.stderr, /TASTE_TTY_REQUIRED|yourself in a terminal/u);
+    assert.deepEqual(await samples(f), [], 'without a terminal nothing is written');
+
+    if (process.platform !== 'win32' && spawnSync('python3', ['-c', 'import pty']).status === 0) {
+      // Larger than a pipe buffer, so a pager that leaves early ends git with SIGPIPE.
+      const big = await step(f, {'src/big.ts': `${'export const line = 1;\n'.repeat(20_000)}`}, 'SECRET-MESSAGE big');
+      await backfillReceipt(f, {id: receiptId(30), target: `${f.git('rev-parse', 'HEAD^')}`, candidate: big, tasks: ['task-secret-30'], createdAt: new Date().toISOString()});
+      const log = join(home, 'pager.log'), driver = join(home, 'driver.py');
+      await writeFile(driver, `import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+seen, answered = b"", 0
+while True:
+    try: data = os.read(fd, 65536)
+    except OSError: break
+    if not data: break
+    seen += data
+    if seen.count(b"q quit: ") > answered:
+        answered += 1
+        os.write(fd, b"k\\n")
+os.write(1, seen)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+`);
+      await mkdir(join(f.root, 'src'), {recursive: true});
+      const run = spawnSync('python3', [driver, process.execPath, bin, 'taste', 'review', '--n', '50', '--seed', 'pty'], {cwd: join(f.root, 'src'), encoding: 'utf8',
+        env: {...env, TERM: 'xterm', GIT_PAGER: `head -n 1 >> '${log}'`}, timeout: 60_000});
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      const items = (await stored(f, 'pty')).items;
+      assert.deepEqual([items.length, items.every(i => i.verdict === 'keep')], [13, true], 'every typed verdict is stored, also after a pager that left early');
+      assert.equal((await readFile(log, 'utf8')).split('\n').filter(l => l.includes('diff --git')).length, 13, 'each diff went through the configured pager');
+      assert.doesNotMatch(run.stdout, /SECRET-MESSAGE|cannot be shown/u);
+    }
+
+    const {COMMAND_HELP_TEXT} = await load('packages/cli/src/cli.js');
+    const texts = {help: COMMAND_HELP_TEXT.taste ?? '', readme: await readFile('README.md', 'utf8')};
+    for (const [name, text] of Object.entries(texts)) for (const token of ['agent-ops taste review', 'agent', 'terminal', '80%', 'at least 10 verdicts'])
+      assert.ok(text.replace(/\s+/gu, ' ').includes(token), `${name} lacks ${token}`);
+    for (const [lang, tokens] of Object.entries({en: ['an agent MUST NOT', '80% keep', 'at least 10 verdicts'], 'zh-TW': ['agent 不得代答', '80% keep', '10 個判定']})) {
+      const spec = (await readFile(join('docs', lang, 'spec', 'acceptance-and-evidence.md'), 'utf8')).replace(/\s+/gu, ' ');
+      for (const token of ['agent-ops taste review', ...tokens]) assert.ok(spec.includes(token), `${lang} spec lacks ${token}`);
+    }
+  })),
+  'escape-taste-report': async () => withRepo(async f => withHome(async home => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    const report = async () => (await runEscapesCommand({root: f.root, home})).data;
+    const empty = await report();
+    assert.deepEqual(empty.taste, {samples: [], target: {status: 'insufficient-data', seed: null, provisional: false}});
+    assert.match(empty.text, /Taste: no samples/u);
+    await mkdir(tasteDir(f), {recursive: true});
+    const put = (seed, day, kept, restructured, open = 0) => writeFile(join(tasteDir(f), `${seed}.json`), JSON.stringify({schemaVersion: 1, seed,
+      createdAt: `2026-06-${String(day).padStart(2, '0')}T00:00:00.000Z`, items: [...Array(kept).fill('keep'), ...Array(restructured).fill('restructure'), ...Array(open).fill(undefined)]
+        .map((verdict, i) => ({receipt: `${seed}-${i}`, taskIds: [`task-${seed}-${i}`], target: 'a'.repeat(40), candidate: 'b'.repeat(40), files: ['src/a.ts'], added: 1, removed: 0,
+          ...(verdict === undefined ? {} : {verdict}), ...(verdict === 'restructure' && i === kept ? {note: 'too many layers'} : {})}))}));
+    await put('b-nine', 1, 9, 0, 1);
+    assert.equal((await report()).taste.target.status, 'insufficient-data', 'nine verdicts are not enough');
+    await put('a-seven', 2, 7, 3);
+    assert.deepEqual((await report()).taste.target, {status: 'not-met', seed: 'a-seven', provisional: false});
+    await put('c-eight', 3, 8, 2);
+    assert.deepEqual((await report()).taste.target, {status: 'met', seed: 'c-eight', provisional: false});
+    await put('d-one', 4, 1, 0, 9);
+    assert.equal((await report()).taste.target.seed, 'c-eight', 'a newer sample with few verdicts does not replace the result');
+    await put('e-partial', 5, 10, 0, 5);
+    await writeFile(join(tasteDir(f), 'broken.json'), '{');
+    const before = await Promise.all((await samples(f)).map(n => readFile(join(tasteDir(f), n), 'utf8')));
+    const data = await report();
+    assert.deepEqual(data.taste.target, {status: 'met', seed: 'e-partial', provisional: true});
+    assert.deepEqual(data.taste.samples.map(s => [s.seed, s.sampled, s.judged, s.kept, s.rate]),
+      [['b-nine', 10, 9, 9, 1], ['a-seven', 10, 10, 7, 0.7], ['c-eight', 10, 10, 8, 0.8], ['d-one', 10, 1, 1, 1], ['e-partial', 15, 10, 10, 1]], 'oldest first');
+    assert.deepEqual(data.taste.samples[2].restructure, [{taskIds: ['task-c-eight-8'], note: 'too many layers'}, {taskIds: ['task-c-eight-9'], note: null}]);
+    assert.match(data.text, /Taste \(blind verdicts, target 80% keep over at least 10\): met in sample e-partial \(provisional/u);
+    assert.match(data.text, /- c-eight: 8\/10 keep \(80%\), 10 sampled\n {2}- would restructure task-c-eight-8: too many layers/u);
+    assert.ok(data.warnings.some(w => w.includes('broken.json')), 'an unreadable sample is a warning');
+    assert.deepEqual(await Promise.all((await samples(f)).map(n => readFile(join(tasteDir(f), n), 'utf8'))), before, 'the report writes nothing');
+    const cli = JSON.parse(execFileSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'escapes', '--json'], {cwd: f.root, encoding: 'utf8', env: {...process.env, AGENT_OPS_HOME: home}}));
+    assert.equal(cli.data.taste.samples.length, 5, 'escapes --json carries the Taste section');
+  }))
+};
+
+/** Missing behavior surfaces as a failed assertion, so the baseline is red, not broken. */
+export const tasteChecks = Object.fromEntries(Object.entries(raw).map(([id, check]) => [id, async () => {
+  try {await check();}
+  catch (e) {
+    if (e?.code === 'ERR_ASSERTION') throw e;
+    throw new assert.AssertionError({message: `${id}: ${e?.code ?? ''} ${e?.stack ?? e}`});
+  }
+}]));

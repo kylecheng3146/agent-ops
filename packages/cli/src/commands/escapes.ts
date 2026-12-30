@@ -13,6 +13,7 @@ import { loadLessons } from "../../../../runtime/src/escape/lessons.js";
 import { reflectEscape, type ReflectorCall, type ReflectResult } from "../../../../runtime/src/escape/reflect.js";
 import { loadRules } from "../../../../runtime/src/escape/rules.js";
 import { readLocalLog } from "../../../../runtime/src/logging/local-log.js";
+import { readTasteSamples, tasteLines, tasteReport, type TasteReport } from "../../../../runtime/src/taste/review.js";
 import {gitRunner} from "../parallel-deps.js";
 import { okEnvelope, type CliEnvelope } from "../output.js";
 
@@ -80,6 +81,8 @@ export interface EscapesReport {
   readonly lessonRetirementCandidates: readonly { readonly id: string; readonly reason: string }[];
   readonly history: HistorySection;
   readonly historyNoiseCandidates: readonly { readonly id: string; readonly reason: string }[];
+  /** Blind human verdicts from taste review; no gate reads them. */
+  readonly taste: TasteReport;
   /** Only with --backfill: a heuristic estimate, never written and never read by a gate. */
   readonly escapeRate?: EscapeRate;
   readonly warnings: readonly string[];
@@ -439,6 +442,7 @@ export async function buildEscapesReport(root: string, home?: string, options: {
     // Retrieval noise: loaded often, never reported used. Listed for a tuning decision, never removed.
     historyNoiseCandidates: historySection.cases.filter(c => c.loaded >= MIN_SAMPLE && c.used === 0)
       .map(c => ({id: c.id, reason: `loaded ${c.loaded} times; never reported used.`})),
+    taste: tasteReport(await readTasteSamples(common, warnings)),
     ...(escapeRate === undefined ? {} : {escapeRate}),
     warnings
   };
@@ -498,6 +502,7 @@ function render(report: EscapesReport): string {
         const token = row.tokens[field];
         return `${field} ${token.subtotal ?? "UNKNOWN"} (${token.known}/${row.events})`;
       }).join(", ")),
+    ...tasteLines(report.taste),
     ...(report.escapeRate === undefined ? [] : escapeRateLines(report.escapeRate)),
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";

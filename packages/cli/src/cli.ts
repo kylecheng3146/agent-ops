@@ -59,6 +59,8 @@ Commands:
   escapes    Report escaped bugs, gate catches, rules and lessons; reflect writes a lesson
   prose <check|show|enforce>
              Classify agent-facing rules and replace proven ones with checks
+  taste review
+             Read finished code blind and say whether you would keep it
   qa <plan|run|show|respond|stop>
              Independent QA for an opted-in delivery task (macOS)
   batch      Verify and review a parent task's subtasks together
@@ -184,6 +186,8 @@ had less time to escape. Skipped fixes and unresolved origins are reported.
 It blames every later fix commit, so it is slow, and it is never written or
 read by a gate.
 
+The Taste section sums up the samples of agent-ops taste review.
+
 escapes reflect writes .agent-ops-escapes/lessons/<task-id>.json for a task
 whose escape is labelled scenario, requirement or review (otherwise
 ESCAPE_LESSON_INELIGIBLE). Run it after committing the fix and before review.
@@ -198,6 +202,28 @@ twice); each lets finish pass. Commit it with the fix.
   --fix <sha>   the fix commit, replacing base..HEAD (backfill of past escapes)
   --rerun       add the latest review findings after review rejected a lesson
   --json        print the record as JSON
+`,
+  taste: `Usage: agent-ops taste review [--n <1-50>] [--since <days>d] [--seed <name>]
+
+Shows you finished deliveries as bare code diffs, in random order and without
+task, goal or commit message, and asks of each: would you merge this structure
+as your own? A person must answer, in a terminal; an agent must not. Without a
+terminal it fails with TASTE_TTY_REQUIRED.
+
+Deliveries come from this clone's local finish receipts and must change product
+code: tests, Markdown and text, agent-ops data and package manifests are never
+shown. Deliveries you judged in another sample are left out. The diff opens in
+Git's own pager.
+
+  k  keep             r  would restructure, with an optional one-line note
+  s  show it again    q  quit; every verdict is already saved
+
+The target is 80% keep over at least 10 verdicts. agent-ops escapes shows the
+result with the task IDs and notes. No model is called and no gate reads it.
+  --n <1-50>       deliveries to draw (default 10)
+  --since <days>d  only deliveries finished in the last <days> days (default 30d)
+  --seed <name>    names the sample (default today's UTC date); the same name
+                   resumes the stored sample
 `,
   prose: `Usage: agent-ops prose check [<path>...] [--yes] [--json]
        agent-ops prose show [--json]

@@ -10,6 +10,7 @@ import {
   resolveHarnessSelection
 } from "../../../runtime/src/install/harness.js";
 import type { HookTargetSelection } from "../../../runtime/src/install/types.js";
+import { TASTE_SEED } from "../../../runtime/src/taste/review.js";
 
 export const COMMAND_NAMES = [
   "init",
@@ -29,6 +30,7 @@ export const COMMAND_NAMES = [
   "office",
   "escapes",
   "prose",
+  "taste",
   "followup",
   "learn",
   "qa"
@@ -140,6 +142,10 @@ export interface ParsedArgs {
   prosePaths?: string[];
   proseClaim?: string;
   proseVerifier?: string;
+  /** taste review: sample size, receipt age in days and the seed that names the sample. */
+  tasteCount?: number;
+  tasteDays?: number;
+  tasteSeed?: string;
   planFile?: string;
   expectedContract?: string;
   expectedTreeContract?: string;
@@ -256,6 +262,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (argv[0] === "run") return parseRunArgs(argv.slice(1));
   if (argv[0] === "escapes") return parseEscapesArgs(argv.slice(1));
   if (argv[0] === "prose") return parseProseArgs(argv.slice(1));
+  if (argv[0] === "taste") return parseTasteArgs(argv.slice(1));
   if (argv[0] === "qa") return parseQaArgs(argv.slice(1));
   if (argv[0] === "task" && argv[1] === "debug")
     throw new CliArgumentError("TASK_DEBUG_REMOVED", "task debug was removed in 0.11.0. A DEBUG task is task create --debug with a behavioral " +
@@ -1431,6 +1438,33 @@ function parseProseArgs(argv: readonly string[]): ParsedArgs {
   if (paths.length > 0) args.prosePaths = paths;
   if (action === "enforce" && (args.proseClaim === undefined || args.proseVerifier === undefined))
     throw new CliArgumentError("CLI_MISSING_VALUE", "prose enforce requires --claim <id> and --verifier <verification command id>.");
+  return args;
+}
+
+/** taste review [--n <1-50>] [--since <days>d] [--seed <name>]. */
+function parseTasteArgs(argv: readonly string[]): ParsedArgs {
+  const args: ParsedArgs = {command: "taste", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
+  if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "taste", json: argv.includes("--json")};
+  if (argv[0] !== "review") throw new CliArgumentError("CLI_MISSING_VALUE", "taste requires review.");
+  const seen = new Set<string>();
+  for (let i = 1; i < argv.length; i++) {
+    const token = argv[i]!;
+    if (seen.has(token)) duplicate(token);
+    seen.add(token);
+    if (token !== "--n" && token !== "--since" && token !== "--seed")
+      throw new CliArgumentError(token.startsWith("-") ? "CLI_UNKNOWN_OPTION" : "CLI_UNEXPECTED_ARGUMENT", `Unknown taste review argument: ${token}`, token);
+    const value = readOptionValue(argv, i++, token);
+    if (token === "--n") {
+      if (!/^(?:[1-9]|[1-4]\d|50)$/u.test(value)) invalidValue(token, value);
+      args.tasteCount = Number(value);
+    } else if (token === "--since") {
+      if (!/^[1-9]\d{0,3}d$/u.test(value)) invalidValue(token, value);
+      args.tasteDays = Number(value.slice(0, -1));
+    } else {
+      if (!TASTE_SEED.test(value)) invalidValue(token, value);
+      args.tasteSeed = value;
+    }
+  }
   return args;
 }
 

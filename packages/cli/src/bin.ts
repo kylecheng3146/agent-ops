@@ -129,6 +129,7 @@ import { FileQaStore } from "../../../runtime/src/qa/store.js";
 import { runReviewShowCommand } from "./commands/review-show.js";
 import { runEscapesCommand, runEscapesReflectCommand } from "./commands/escapes.js";
 import { proseReminder, runProseCommand } from "./commands/prose.js";
+import { runTasteCommand } from "./commands/taste.js";
 import { targetProseCall } from "../../../runtime/src/prose/classify.js";
 import { targetReflector } from "../../../runtime/src/escape/reflect.js";
 import { runAllowReviewCommand } from "./commands/allow-review.js";
@@ -397,7 +398,7 @@ process.exitCode = await runCli(
             ? process.env.AGENT_OPS_HOME ?? homedir()
             : process.cwd();
           // qa show, learn history and learn questions only read saved state: they start and import nothing, background learning included.
-          if (args.scope !== "user" && !["init", "update", "uninstall", "followup", "escapes", "prose", "office"].includes(args.command) &&
+          if (args.scope !== "user" && !["init", "update", "uninstall", "followup", "escapes", "prose", "taste", "office"].includes(args.command) &&
             !(args.command === "qa" && args.action === "show") && !(args.command === "learn" && ["history", "questions"].includes(args.learningAction ?? ""))) {
             const collected = await reconcileRepositoryFollowups(root);
             for (const warning of [...collected.warnings, ...await reconcileRepositoryLearning(root, args.command !== "learn")]) process.stderr.write(`Warning: ${warning}\n`);
@@ -442,6 +443,9 @@ process.exitCode = await runCli(
               task: task?.task ?? null, base: task?.createdSourceCommit ?? null});
           }
           if (args.command === "escapes") return await runEscapesCommand({root, backfill: args.escapesBackfill === true});
+          if (args.command === "taste") return await runTasteCommand({root, commonDir: (await resolveCheckouts(worktreeDependencies(), root)).commonDir, git: gitRunner(root),
+            ...(args.tasteCount === undefined ? {} : {n: args.tasteCount}), ...(args.tasteDays === undefined ? {} : {sinceDays: args.tasteDays}),
+            ...(args.tasteSeed === undefined ? {} : {seed: args.tasteSeed})});
           if (args.command === "prose") {
             const checkouts = await resolveCheckouts(worktreeDependencies(), root);
             const loaded = await loadEffectiveConfig(root, "project").catch(() => undefined);

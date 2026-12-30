@@ -11,6 +11,11 @@ All notable changes to the project are documented here.
   the ledger and `rate` with the heuristic added, plus skipped fixes and
   unresolved origins. It is an estimate, never written and never read by a
   gate; without the flag the report is unchanged.
+- `agent-ops taste review` shows you a random sample of finished deliveries as
+  bare code diffs, without task, goal or commit message, and records whether you
+  would keep the structure. It needs a terminal, because a person must answer.
+  `agent-ops escapes` gains a Taste section with the keep rate and your notes;
+  the target is 80% keep over at least 10 verdicts.
 - Fixed: a delivery that turned a file into a symlink, or back, could not write
   its finish receipt (`ESCAPE_GIT_FAILED`).
 - Fixed: the commits suggested after `--escape-of` no longer miss lines that

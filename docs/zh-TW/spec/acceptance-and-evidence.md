@@ -186,6 +186,11 @@ surface 逃逸 SHOULD 變成已證明、受追蹤的規則；學到的規則 MUS
   來自連結到窗內交付的 ledger 記錄（下限）；`rate` 再加上推測結果，是估計值而非保證的
   上限：只計本機 receipt，其他 fix 標題與只新增程式行的修正會漏掉，且近期交付被發現
   漏網的時間較短。跳過的 fix 與無法解析的 origin 會列出。此漏網率從不寫入，也沒有關卡讀取。
+- `agent-ops taste review` 量測關卡量不到的事：使用者會不會留下這段程式。它從本機
+  receipt 隨機抽出已完成的交付，只顯示產品程式的 diff，不顯示 task、目標或 commit
+  message，並記錄 `keep` 或 `would restructure` 與選填的備註。判定必須由人在終端機
+  作答，agent 不得代答。`agent-ops escapes` 的 Taste 段落列出各樣本，並以最新一組至少
+  10 個判定的樣本判斷是否達到 80% keep 的目標。它不呼叫模型，也沒有關卡讀取結果。
 - R2 取代 phase-2 的 `surface.aliases` 設定（改為受追蹤規則）與 `surface stats`
   （改為 `agent-ops escapes`）。
 

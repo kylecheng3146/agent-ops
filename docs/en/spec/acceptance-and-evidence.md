@@ -265,6 +265,14 @@ A surface escape SHOULD become a proven, tracked rule, and learned rules MUST on
   missed, and recent deliveries have had less time to escape. Skipped fixes
   and unresolved origins are reported. The rate is never written and no gate
   reads it.
+- `agent-ops taste review` measures what no gate can: whether the user would
+  keep the code. It draws finished deliveries at random from the local
+  receipts, shows only the product code diff, without task, goal or commit
+  message, and stores `keep` or `would restructure` with an optional note.
+  A person MUST give the verdicts in a terminal; an agent MUST NOT. The
+  Taste section of `agent-ops escapes` lists the samples and judges the
+  target, 80% keep, on the newest sample with at least 10 verdicts. It calls
+  no model and no gate reads it.
 - R2 supersedes the phase-2 `surface.aliases` config (now tracked rules) and
   `surface stats` (now `agent-ops escapes`).
 

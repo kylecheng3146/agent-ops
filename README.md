@@ -229,6 +229,12 @@ tree once your check passes on a hidden sample that follows it and fails on one
 that breaks it. `verify` reminds you about instruction changes that were never
 classified. See [Replace rules with checks](docs/en/guides/prose.md).
 
+Passing every gate shows that code works, not that you would have written it.
+`agent-ops taste review` shows you a random sample of finished deliveries as bare
+code diffs and asks whether you would keep the structure. It is for a person at
+a terminal, not for an agent; the target is 80% keep over at least 10 verdicts,
+and `agent-ops escapes` shows the result.
+
 On native Windows, select `--harness claude` unless Codex is running in a
 POSIX environment; the Codex loop still invokes `bash`.
 
