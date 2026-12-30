@@ -114,6 +114,14 @@ export const proseChecks = {
     '.claude/skills/ship/SKILL.md': 'Ship.\n', 'packages/web/CLAUDE.md': 'Nested.\n'
   }),
 
+  'prose-help-complete': async () => {
+    const run = spawnSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'prose', '--help'], {encoding: 'utf8'});
+    assert.equal(run.status, 0, run.stderr);
+    const help = run.stdout.replace(/\s+/gu, ' ');
+    for (const part of [/prose check /u, /prose show /u, /prose enforce /u, /restates/u, /enforceable/u, /judgment/u, /nothing is committed/u, /without a sandbox/u,
+      /hidden sample/u, /the private report holds them/u, /verify --task prints one advisory line/u]) assert.match(help, part);
+  },
+
   'prose-check-free-without-yes': async () => {
     await withRepo(async f => {
       const free = await f.prose({action: 'check'});

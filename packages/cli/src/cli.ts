@@ -220,6 +220,8 @@ report holds them.
   --verifier <id>  id in verification.commands
 
 This release deletes only proven rules; restates and judgment text stays.
+verify --task prints one advisory line when a task changes an always-loaded
+instruction file whose text was never classified; it changes no result.
 `,
   qa: `Usage: agent-ops qa plan --task <id> --yes [--json]
        agent-ops qa run --task <id> --yes [--base <git-ref>] [--json]
