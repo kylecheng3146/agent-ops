@@ -642,6 +642,36 @@ const raw = {
       assert.deepEqual([rate.skippedFixes, rate.unresolvedOrigins], [0, 0], 'evaluation completeness is reported');
     }));
   },
+  'escape-backfill-diff-parsing': async () => withRepo(async f => withHome(async home => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    // Twelve deliveries one wide fix touches (more than the default ten blame hints).
+    const ids = {};
+    let target = f.base;
+    for (let i = 1; i <= 12; i++) {
+      const commit = await step(f, {[`src/wide/w${i}.ts`]: `export const w${i} = 1;\n`}, `delivery w${i}`);
+      ids[i] = await backfillReceipt(f, {id: receiptId(i), target, candidate: commit, tasks: [`task-w${i}`], createdAt: `2020-01-01T00:00:${String(i).padStart(2, '0')}.000Z`});
+      target = commit;
+    }
+    // A removed line reading "-- x" shows as "--- x" inside a hunk; a later hunk of the same file still counts.
+    await step(f, {'src/dash.ts': '-- not from a delivery\nkeep 1\nkeep 2\nkeep 3\nfrom base\n'}, 'base dash');
+    const dashBase = f.git('rev-parse', 'HEAD');
+    const g = await step(f, {'src/dash.ts': '-- not from a delivery\nkeep 1\nkeep 2\nkeep 3\nfrom g\n'}, 'delivery g');
+    ids.g = await backfillReceipt(f, {id: receiptId(20), target: dashBase, candidate: g, tasks: ['task-g'], createdAt: '2020-01-02T00:00:00.000Z'});
+    // Paths with a space and a non-ASCII character.
+    const q = await step(f, {'src/my café.ts': 'export const cafe = 1;\n'}, 'delivery q');
+    ids.q = await backfillReceipt(f, {id: receiptId(21), target: g, candidate: q, tasks: ['task-q'], createdAt: '2020-01-03T00:00:00.000Z'});
+    const wide = {};
+    for (let i = 1; i <= 12; i++) wide[`src/wide/w${i}.ts`] = `export const w${i} = 2;\n`;
+    const fixWide = await step(f, wide, 'fix: wide');
+    const fixDash = await step(f, {'src/dash.ts': 'keep 1\nkeep 2\nkeep 3\nfrom g fixed\n'}, 'fix(dash): drop the comment and fix g');
+    const fixQ = await step(f, {'src/my café.ts': 'export const cafe = 2;\n'}, 'fix(cafe): two');
+    const rate = (await runEscapesCommand({root: f.root, home, backfill: true})).data.escapeRate;
+    const rows = Object.fromEntries(rate.escaped.map(row => [row.receipt, row.fixes]));
+    for (let i = 1; i <= 12; i++) assert.deepEqual(rows[ids[i]], [fixWide], `a wide fix counts every delivery it touches (w${i})`);
+    assert.deepEqual(rows[ids.g], [fixDash], 'a removed "-- " line does not hide a later hunk of the same file');
+    assert.deepEqual(rows[ids.q], [fixQ], 'a path with a space and a non-ASCII character is blamed');
+    assert.deepEqual([rate.deliveries, rate.escaped.length, rate.skippedFixes], [14, 14, 0]);
+  })),
   'escape-backfill-opt-in': async () => withRepo(async f => withHome(async home => {
     const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
     const {parseArgs} = await load('packages/cli/src/args.js', 'parseArgs');

@@ -192,32 +192,42 @@ export async function missedPaths(git: GitRunner, base: string): Promise<string[
 
 /**
  * A hint only: which commits last wrote the lines the fix changed or removed. Omissions have none.
- * Without `to` the fix is the working tree; `strict` throws on a failed diff or blame instead of skipping it.
+ * Without `to` the fix is the working tree. `strict` throws on a failed diff or blame, an unparseable
+ * path or the hunk cap instead of skipping it; `limit` caps the commits returned (default 10).
  */
-export async function blameHints(git: GitRunner, base: string,
-  options: { readonly to?: string; readonly keep?: (path: string) => boolean; readonly strict?: boolean } = {}): Promise<{ commit: string; lines: number }[]> {
+export async function blameHints(git: GitRunner, base: string, options: { readonly to?: string; readonly keep?: (path: string) => boolean;
+  readonly strict?: boolean; readonly limit?: number } = {}): Promise<{ commit: string; lines: number }[]> {
   const fail = () => { if (options.strict) gitFailed("blame"); };
-  const diff = await git.run(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
+  const diff = await git.run(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
     "--src-prefix=a/", "--dst-prefix=b/", base, ...(options.to === undefined ? [] : [options.to]), "--"]);
   if (diff.exitCode !== 0) { fail(); return []; }
   const counts = new Map<string, number>();
-  let path: string | null = null, hunks = 0;
+  let path: string | null = null, hunks = 0, header = false;
   for (const line of out(diff).split("\n")) {
-    if (line.startsWith("--- ")) {
-      path = line.startsWith("--- a/") ? line.slice(6) : null;
+    if (line.startsWith("diff --git ")) { header = true; path = null; continue; }
+    // A removed line reading "-- x" shows as "--- x" inside a hunk: only the file header names the path.
+    if (header && line.startsWith("--- ")) {
+      // Git ends a header path containing a space with a tab; a still-quoted path is unparseable.
+      const name = line.slice(4).replace(/\t$/u, "");
+      if (name.startsWith("a/")) path = name.slice(2);
+      else if (name !== "/dev/null") fail();
       if (path !== null && options.keep !== undefined && !options.keep(path)) path = null;
       continue;
     }
     const hunk = /^@@ -(\d+)(?:,(\d+))? /u.exec(line);
-    if (hunk === null || path === null || hunks >= 200) continue;
+    if (hunk === null) continue;
+    header = false;
+    if (path === null) continue;
+    if (hunks >= 200) { fail(); continue; }
     const start = Number(hunk[1]), length = hunk[2] === undefined ? 1 : Number(hunk[2]);
     if (length === 0) continue;
     hunks += 1;
     const blame = await git.run(["blame", "--porcelain", "-L", `${start},+${length}`, base, "--", path]);
     if (blame.exitCode !== 0) { fail(); continue; }
-    for (const header of out(blame).matchAll(/^([0-9a-f]{40,64}) \d+ \d+/gmu)) counts.set(header[1]!, (counts.get(header[1]!) ?? 0) + 1);
+    for (const found of out(blame).matchAll(/^([0-9a-f]{40,64}) \d+ \d+/gmu)) counts.set(found[1]!, (counts.get(found[1]!) ?? 0) + 1);
   }
-  return [...counts].map(([commit, lines]) => ({commit, lines})).sort((a, b) => b.lines - a.lines || a.commit.localeCompare(b.commit)).slice(0, 10);
+  return [...counts].map(([commit, lines]) => ({commit, lines})).sort((a, b) => b.lines - a.lines || a.commit.localeCompare(b.commit))
+    .slice(0, options.limit ?? 10);
 }
 
 /** Linking is advisory: a Git failure leaves the escape unresolved, never blocks the declaration. */

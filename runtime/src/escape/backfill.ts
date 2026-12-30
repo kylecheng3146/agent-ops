@@ -49,7 +49,7 @@ export async function measureEscapeRate(root: string, git: GitRunner, ledger: re
       try {
         const parent = await git.run(["rev-parse", "--verify", "--quiet", `${fix}^`]);
         if (parent.exitCode !== 0) { skippedFixes += 1; continue; }
-        origins = await blameHints(git, out(parent).trim(), {to: fix, keep: productPath, strict: true});
+        origins = await blameHints(git, out(parent).trim(), {to: fix, keep: productPath, strict: true, limit: Infinity});
       } catch { skippedFixes += 1; continue; }
       const own = await link(fix);
       for (const {commit} of origins) {
