@@ -9,7 +9,8 @@ test("escape acceptance runner reports every rule and lesson check as PASS", asy
   const result = await promisify(execFile)(process.execPath, ["tests/escape/acceptance.mjs"], {
     cwd: process.cwd(), env: {...process.env, AGENT_OPS_DEBUG_TEST_BUILD: resolve(".tmp/test-dist"),
       AGENT_OPS_ACCEPTANCE_EXECUTION_ID: "escape-unit", AGENT_OPS_ACCEPTANCE_PHASE: "baseline"},
-    timeout: process.platform === "win32" ? 600_000 : 300_000, maxBuffer: 4 * 1024 * 1024
+    timeout: 600_000, // Catches a hang; 42 checks start Git often, so a busy machine needs minutes.
+    maxBuffer: 4 * 1024 * 1024
   }).catch((e: {stdout?: string}) => {if (!e.stdout?.trim()) throw e; return {stdout: e.stdout};});
   const report = JSON.parse(result.stdout.trim());
   assert.equal(report.protocolVersion, 1);
