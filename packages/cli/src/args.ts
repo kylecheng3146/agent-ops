@@ -134,6 +134,8 @@ export interface ParsedArgs {
   /** Escape Loop R2: backfill from a past fix commit; promote a red-to-green check for a criteria/verify escape. */
   escapeFix?: string;
   escapePromote?: string;
+  /** escapes --backfill: add the heuristic escape rate (read-only, slow: blames later fix commits). */
+  escapesBackfill?: boolean;
   /** prose: files to classify; the claim and the verification command enforce proves it with. */
   prosePaths?: string[];
   proseClaim?: string;
@@ -1374,7 +1376,7 @@ function parseQaArgs(argv: readonly string[]): ParsedArgs {
   return args;
 }
 
-/** escapes [--json] is the read-only report; escapes reflect --task <id> [--fix <sha>] [--rerun] [--json] writes one lesson record. */
+/** escapes [--backfill] [--json] is the read-only report; escapes reflect --task <id> [--fix <sha>] [--rerun] [--json] writes one lesson record. */
 function parseEscapesArgs(argv: readonly string[]): ParsedArgs {
   const args: ParsedArgs = {command: "escapes", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
   if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "escapes", json: argv.includes("--json")};
@@ -1386,7 +1388,8 @@ function parseEscapesArgs(argv: readonly string[]): ParsedArgs {
     if (seen.has(token)) duplicate(token);
     seen.add(token);
     if (token === "--json") {args.json = true; continue;}
-    if (!reflect) throw new CliArgumentError("CLI_OPTION_NOT_ALLOWED", "escapes accepts only --json; it is a read-only report. Use escapes reflect --task <id> to write a lesson.");
+    if (!reflect && token === "--backfill") {args.escapesBackfill = true; continue;}
+    if (!reflect) throw new CliArgumentError("CLI_OPTION_NOT_ALLOWED", "escapes accepts only --backfill and --json; it is a read-only report. Use escapes reflect --task <id> to write a lesson.");
     if (token === "--rerun") {args.rerun = true; continue;}
     if (token !== "--task" && token !== "--fix")
       throw new CliArgumentError(token.startsWith("-") ? "CLI_UNKNOWN_OPTION" : "CLI_UNEXPECTED_ARGUMENT", `Unknown escapes reflect argument: ${token}`, token);

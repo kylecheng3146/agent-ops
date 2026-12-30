@@ -159,7 +159,7 @@ Closure records the exact commit and finding-specific evidence; generic PASS,
 changed paths, completed run status, acceptance and deferral cannot resolve.
 Collection warnings are advisory and retryable with followup import.
 `,
-  escapes: `Usage: agent-ops escapes [--json]
+  escapes: `Usage: agent-ops escapes [--backfill] [--json]
        agent-ops escapes reflect --task <id> [--fix <sha>] [--rerun] [--json]
 
 Read-only Escape Loop report: misses per gate from the tracked
@@ -172,6 +172,17 @@ rate, with cases loaded at least 10 times and never reported used listed as
 retrieval-noise candidates. Counts
 are raw with n; fewer than 10 observations are marked insufficient-data. It
 never writes files and fails open.
+
+--backfill adds an escape rate over the newest 50 local finish receipts
+(deliveries, not tasks; fewer than 50 is a smaller sample). A delivery counts
+as a heuristic escape when a later fix:, fix(scope): or fix!: commit outside
+its receipt changes product lines that blame attributes to it. confirmed and
+lowerRate come from the ledger lower bound; rate adds the heuristic and is an
+estimate, not a guaranteed upper bound: only local receipts count, other fix
+subjects and fixes that only add lines are missed, and recent deliveries have
+had less time to escape. Skipped fixes and unresolved origins are reported.
+It blames every later fix commit, so it is slow, and it is never written or
+read by a gate.
 
 escapes reflect writes .agent-ops-escapes/lessons/<task-id>.json for a task
 whose escape is labelled scenario, requirement or review (otherwise

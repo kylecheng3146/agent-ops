@@ -253,6 +253,18 @@ A surface escape SHOULD become a proven, tracked rule, and learned rules MUST on
   and how many reported using it, plus the overall used/loaded rate. A case
   loaded at least 10 times and never reported used is a retrieval-noise
   candidate; it is listed for a tuning decision and never removed.
+- `agent-ops escapes --backfill` adds an opt-in escape rate over the newest
+  50 local finish receipts. The denominator is deliveries (receipts), not
+  tasks; fewer than 50 is a smaller sample. A delivery is a heuristic escape
+  when a later `fix:`, `fix(scope):` or `fix!:` commit outside its receipt
+  changes product lines that blame attributes to it; a fix inside the same
+  receipt is a gate catch. `confirmed` and `lowerRate` come from ledger
+  records gated to window deliveries (the lower bound); `rate` adds the
+  heuristic and is an estimate, not a guaranteed upper bound: only local
+  receipts count, other fix subjects and fixes that only add lines are
+  missed, and recent deliveries have had less time to escape. Skipped fixes
+  and unresolved origins are reported. The rate is never written and no gate
+  reads it.
 - R2 supersedes the phase-2 `surface.aliases` config (now tracked rules) and
   `surface stats` (now `agent-ops escapes`).
 

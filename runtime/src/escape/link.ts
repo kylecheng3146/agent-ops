@@ -180,29 +180,41 @@ export function primaryLabel(agentLabel: EscapeLabel, facts: EscapeAssessment["f
   return agentLabel;
 }
 
-/** Product files the fix touched since its base (tests and agent-ops data are not missed surfaces). */
+/** Tests, fixtures and agent-ops data are never a missed surface or an escape origin. */
+export const productPath = (path: string) => !path.startsWith(".agent-ops") &&
+  !/(?:^|\/)(?:tests?|fixtures)(?:\/|$)|(?:\.test|\.spec)\./u.test(path);
+
+/** Product files the fix touched since its base. */
 export async function missedPaths(git: GitRunner, base: string): Promise<string[]> {
   const paths = new Set([...await collectBaseChangePaths(git, base), ...(await collectChangeSurface(git)).paths]);
-  return [...paths].filter(path => !path.startsWith(".agent-ops") &&
-    !/(?:^|\/)(?:tests?|fixtures)(?:\/|$)|(?:\.test|\.spec)\./u.test(path)).sort().slice(0, 200);
+  return [...paths].filter(productPath).sort().slice(0, 200);
 }
 
-/** A hint only: which commits last wrote the lines the fix changed or removed. Omissions have none. */
-export async function blameHints(git: GitRunner, base: string): Promise<{ commit: string; lines: number }[]> {
+/**
+ * A hint only: which commits last wrote the lines the fix changed or removed. Omissions have none.
+ * Without `to` the fix is the working tree; `strict` throws on a failed diff or blame instead of skipping it.
+ */
+export async function blameHints(git: GitRunner, base: string,
+  options: { readonly to?: string; readonly keep?: (path: string) => boolean; readonly strict?: boolean } = {}): Promise<{ commit: string; lines: number }[]> {
+  const fail = () => { if (options.strict) gitFailed("blame"); };
   const diff = await git.run(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
-    "--src-prefix=a/", "--dst-prefix=b/", base, "--"]);
-  if (diff.exitCode !== 0) return [];
+    "--src-prefix=a/", "--dst-prefix=b/", base, ...(options.to === undefined ? [] : [options.to]), "--"]);
+  if (diff.exitCode !== 0) { fail(); return []; }
   const counts = new Map<string, number>();
   let path: string | null = null, hunks = 0;
   for (const line of out(diff).split("\n")) {
-    if (line.startsWith("--- ")) { path = line.startsWith("--- a/") ? line.slice(6) : null; continue; }
+    if (line.startsWith("--- ")) {
+      path = line.startsWith("--- a/") ? line.slice(6) : null;
+      if (path !== null && options.keep !== undefined && !options.keep(path)) path = null;
+      continue;
+    }
     const hunk = /^@@ -(\d+)(?:,(\d+))? /u.exec(line);
     if (hunk === null || path === null || hunks >= 200) continue;
     const start = Number(hunk[1]), length = hunk[2] === undefined ? 1 : Number(hunk[2]);
     if (length === 0) continue;
     hunks += 1;
     const blame = await git.run(["blame", "--porcelain", "-L", `${start},+${length}`, base, "--", path]);
-    if (blame.exitCode !== 0) continue;
+    if (blame.exitCode !== 0) { fail(); continue; }
     for (const header of out(blame).matchAll(/^([0-9a-f]{40,64}) \d+ \d+/gmu)) counts.set(header[1]!, (counts.get(header[1]!) ?? 0) + 1);
   }
   return [...counts].map(([commit, lines]) => ({commit, lines})).sort((a, b) => b.lines - a.lines || a.commit.localeCompare(b.commit)).slice(0, 10);

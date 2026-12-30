@@ -612,8 +612,134 @@ const raw = {
       'loaded >= 10 with no use is noise; a used case and an under-sampled case are not');
     assert.match(data.text, /History noise candidates: case-noisy \(loaded 10 times; never reported used\.\)/u);
     assert.equal((await readdir(uses)).length, 10, 'candidates are listed, never removed');
-  }))
+  })),
+  'escape-backfill-rate': async () => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    await withRepo(async f => withHome(async home => {
+      const empty = (await runEscapesCommand({root: f.root, home, backfill: true})).data.escapeRate;
+      assert.ok(empty, 'escapeRate is present with --backfill');
+      assert.deepEqual([empty.deliveries, empty.escaped, empty.confirmed, empty.rate, empty.lowerRate], [0, [], 0, null, null], 'no receipts: null rates');
+      const one = await step(f, {'src/one.ts': 'export const one = 1;\n'}, 'delivery one');
+      await backfillReceipt(f, {id: receiptId(1), target: f.base, candidate: one, tasks: ['task-one'], createdAt: '2020-01-01T00:00:00.000Z'});
+      const quiet = (await runEscapesCommand({root: f.root, home, backfill: true})).data.escapeRate;
+      assert.deepEqual([quiet.deliveries, quiet.escaped, quiet.rate, quiet.lowerRate], [1, [], 0, 0], 'receipts with no later fix: rate 0');
+    }));
+    await withRepo(async f => withHome(async home => {
+      const {r, fixes} = await backfillHistory(f);
+      const rate = (await runEscapesCommand({root: f.root, home, backfill: true})).data.escapeRate;
+      assert.equal(rate.deliveries, 50, 'the newest 50 receipts; the 51st is outside the window');
+      const rows = Object.fromEntries(rate.escaped.map(row => [row.receipt, row]));
+      assert.deepEqual(Object.keys(rows).sort(), [r.a, r.e].sort(),
+        'A and E escaped; B (in-receipt fix), C (test-only fix), D (Fix/fixup! subjects), base lines and the 51st do not count');
+      assert.deepEqual(rows[r.a].taskIds, ['task-a', 'task-a-child'], 'a multi-task receipt counts once and lists every task');
+      assert.deepEqual([...rows[r.a].fixes].sort(), [fixes.f1, fixes.f2].sort(), 'two fixes on one delivery: counted once, both listed');
+      assert.deepEqual(rows[r.e].fixes, [fixes.f8]);
+      assert.equal(rate.confirmed, 2, 'distinct window deliveries with a gated ledger record: D (two records) and A; the 51st is ignored');
+      assert.equal(rate.lowerRate, 2 / 50);
+      assert.equal(rate.rate, 3 / 50, 'heuristic {A, E} union confirmed {A, D}');
+      assert.ok(rate.rate >= rate.lowerRate);
+      assert.equal(rate.fixesScanned, 7, 'fix:, fix(scope):, fix!: subjects after the window start; Fix and fixup! are not scanned');
+      assert.deepEqual([rate.skippedFixes, rate.unresolvedOrigins], [0, 0], 'evaluation completeness is reported');
+    }));
+  },
+  'escape-backfill-opt-in': async () => withRepo(async f => withHome(async home => {
+    const {runEscapesCommand} = await load('packages/cli/src/commands/escapes.js', 'runEscapesCommand');
+    const {parseArgs} = await load('packages/cli/src/args.js', 'parseArgs');
+    await backfillHistory(f);
+    const plain = (await runEscapesCommand({root: f.root, home})).data;
+    assert.equal(Object.hasOwn(plain, 'escapeRate'), false, 'no escape-rate data without --backfill');
+    assert.doesNotMatch(plain.text, /Escape rate/u, 'no escape-rate line without --backfill');
+    const receipts = join(f.root, '.git', 'agent-ops', 'receipts');
+    const snapshot = async () => {
+      const files = {};
+      for (const name of (await readdir(receipts)).sort()) files[name] = await readFile(join(receipts, name), 'utf8');
+      for (const name of (await readdir(join(f.root, '.agent-ops-escapes'))).sort())
+        files[`ledger/${name}`] = await readFile(join(f.root, '.agent-ops-escapes', name), 'utf8');
+      return [execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {cwd: f.root, encoding: 'utf8'}), files];
+    };
+    const before = await snapshot();
+    const first = (await runEscapesCommand({root: f.root, home, backfill: true})).data;
+    const second = (await runEscapesCommand({root: f.root, home, backfill: true})).data;
+    assert.deepEqual(second.escapeRate, first.escapeRate, 'a second run gives the same numbers');
+    assert.deepEqual(await snapshot(), before, 'git status, receipts and the ledger are byte-identical after two runs');
+    assert.match(first.text, /Escape rate \(backfill, heuristic[^\n]*2 heuristic of 50 deliveries, confirmed 2, rate 6%, lowerRate 4%/u);
+    assert.equal(parseArgs(['escapes', '--backfill', '--json']).escapesBackfill, true);
+    assert.throws(() => parseArgs(['escapes', 'reflect', '--task', 'task-x', '--backfill']), {code: 'CLI_UNKNOWN_OPTION'});
+    const cli = JSON.parse(execFileSync(process.execPath, [join(build, 'packages/cli/src/bin.js'), 'escapes', '--backfill', '--json'],
+      {cwd: f.root, encoding: 'utf8', env: {...process.env, AGENT_OPS_HOME: home}}));
+    assert.equal(cli.data.escapeRate.deliveries, 50, 'the CLI flag reaches the report');
+  })),
+  'escape-backfill-docs': async () => {
+    const {COMMAND_HELP_TEXT} = await import(pathToFileURL(join(build, 'packages/cli/src/cli.js')).href);
+    const help = COMMAND_HELP_TEXT?.escapes ?? '';
+    for (const token of ['--backfill', 'deliveries', 'not a guaranteed upper bound', 'local finish receipts', 'fix(scope):', 'only add lines',
+      'less time to escape', 'lowerRate'])
+      assert.ok(help.includes(token), `escapes help lacks ${token}`);
+    const tokens = {en: ['agent-ops escapes --backfill', 'deliveries (receipts), not', 'tasks', 'fewer than 50', 'not a guaranteed upper bound',
+      'only local', '`fix(scope):`', 'only add lines', 'less time to escape', 'lowerRate'],
+    'zh-TW': ['agent-ops escapes --backfill', '分母是交付', '不足 50', '而非保證的', '只計本機', '`fix(scope):`', '只新增程式行', '時間較短', 'lowerRate']};
+    for (const [lang, list] of Object.entries(tokens)) {
+      const spec = (await readFile(join('docs', lang, 'spec', 'acceptance-and-evidence.md'), 'utf8')).replace(/\s*\n\s*/gu, ' ');
+      for (const token of list) assert.ok(spec.includes(token), `${lang} spec lacks ${token}`);
+    }
+  }
 };
+
+
+// Backfill fixtures: synthetic finish receipts over real commits, newest first by createdAt.
+async function backfillReceipt(f, {id, target, candidate, tasks, createdAt}) {
+  const {writePrivateFile} = await load('runtime/src/security/permissions.js', 'writePrivateFile');
+  const {receiptRange} = await load('runtime/src/escape/link.js', 'receiptRange');
+  const runner = {run: async args => {
+    try {return {exitCode: 0, stdout: execFileSync('git', args, {cwd: f.root, stdio: ['ignore', 'pipe', 'pipe']})};}
+    catch (e) {return {exitCode: e.status ?? 1, stdout: e.stdout ?? Buffer.alloc(0)};}
+  }};
+  const range = target === candidate ? {commits: [], fileFingerprints: []} : await receiptRange(runner, target, candidate);
+  await writePrivateFile(join(f.root, '.git', 'agent-ops', 'receipts', `${id}.json`), JSON.stringify({schemaVersion: 2, sessionId: 'session-backfill',
+    candidateHead: candidate, targetCommit: target, ...range, sourceFingerprint: 'f'.repeat(64), reviewMode: 'tree',
+    tasks: tasks.map(taskId => ({task: {schemaVersion: 2, id: taskId, title: taskId, criteria: []}})),
+    children: [], verification: {}, reviews: {}, residualRisks: [], createdAt}), join(f.root, '.git'));
+  return id;
+}
+const receiptId = n => `${'b'.repeat(64)}-${String(n).padStart(40, '0')}`;
+const gatedRecord = (f, taskId, receipt) => f.write(`.agent-ops-escapes/${taskId}.json`, JSON.stringify({schemaVersion: 1, taskId,
+  escapeOf: 'c'.repeat(40), link: {state: 'gated', receipt, matchedBy: 'range'}, agentLabel: 'scenario', label: 'scenario',
+  missedPaths: [], facts: [], residualRisks: 0, declaredAt: '2026-11-04T00:00:00.000Z'}));
+async function step(f, files, message) {
+  for (const [path, content] of Object.entries(files)) await f.write(path, content);
+  f.git('add', '-A'); f.git('commit', '-qm', message);
+  return f.git('rev-parse', 'HEAD');
+}
+/** Deliveries A (two tasks), B (in-receipt fix), C (tests), D (ledger x2), E, 45 empty fillers, and an older 51st. */
+async function backfillHistory(f) {
+  const at = day => `2020-01-${String(day).padStart(2, '0')}T00:00:00.000Z`;
+  const o1 = await step(f, {'src/old.ts': 'export const old = 1;\n'}, 'old delivery');
+  const a1 = await step(f, {'src/cart/Cart.ts': 'export function addItem() {\n  const n = 1;\n  return n;\n}\n'}, 'delivery a');
+  const b1 = await step(f, {'src/about/About.ts': 'export function aboutText() {\n  return "about b";\n}\n'}, 'delivery b');
+  const b2 = await step(f, {'src/about/About.ts': 'export function aboutText() {\n  return "about b2";\n}\n'}, 'fix(about): caught before finish');
+  const c1 = await step(f, {'tests/cart.test.ts': 'test("cart", () => {});\n'}, 'delivery c');
+  const d1 = await step(f, {'src/d.ts': 'export const d = 1;\n'}, 'delivery d');
+  const e1 = await step(f, {'src/e.ts': 'export const e = 1;\n'}, 'delivery e');
+  const r = {old: await backfillReceipt(f, {id: receiptId(51), target: f.base, candidate: o1, tasks: ['task-old'], createdAt: '2019-12-31T00:00:00.000Z'}),
+    a: await backfillReceipt(f, {id: receiptId(1), target: o1, candidate: a1, tasks: ['task-a', 'task-a-child'], createdAt: at(2)}),
+    b: await backfillReceipt(f, {id: receiptId(2), target: a1, candidate: b2, tasks: ['task-b'], createdAt: at(3)}),
+    c: await backfillReceipt(f, {id: receiptId(3), target: b2, candidate: c1, tasks: ['task-c'], createdAt: at(4)}),
+    d: await backfillReceipt(f, {id: receiptId(4), target: c1, candidate: d1, tasks: ['task-d'], createdAt: at(5)}),
+    e: await backfillReceipt(f, {id: receiptId(5), target: d1, candidate: e1, tasks: ['task-e'], createdAt: at(6)})};
+  for (let i = 6; i < 51; i++) await backfillReceipt(f, {id: receiptId(i), target: e1, candidate: e1, tasks: [`task-filler-${i}`], createdAt: at(7)});
+  const fixes = {
+    f1: await step(f, {'src/cart/Cart.ts': 'export function addItem() {\n  const n = 2;\n  return n;\n}\n'}, 'fix(cart): start at two'),
+    f2: await step(f, {'src/cart/Cart.ts': 'export function addItem() {\n  const n = 2;\n  return n + 0;\n}\n'}, 'fix!: return a number'),
+    f3: await step(f, {'tests/cart.test.ts': 'test("cart", () => {assert(true);});\n'}, 'fix: test only'),
+    f4: await step(f, {'src/d.ts': 'export const d = 2;\n'}, 'Fix d by hand'),
+    f5: await step(f, {'src/d.ts': 'export const d = 3;\n'}, 'fixup! d'),
+    f6: await step(f, {'src/about/About.ts': 'export function aboutTextFixed() {\n  return "about b2";\n}\n'}, 'fix(base): rename'),
+    f7: await step(f, {'src/old.ts': 'export const old = 2;\n'}, 'fix(old): older than the window'),
+    f8: await step(f, {'src/e.ts': 'export const e = 2;\n'}, 'fix(e): two')};
+  await gatedRecord(f, 'task-d-escape-1', r.d); await gatedRecord(f, 'task-d-escape-2', r.d);
+  await gatedRecord(f, 'task-a-escape', r.a); await gatedRecord(f, 'task-old-escape', r.old);
+  return {r, fixes};
+}
 
 /** Missing behavior surfaces as a failed assertion, so the baseline is red, not broken. */
 export const lessonChecks = Object.fromEntries(Object.entries(raw).map(([id, check]) => [id, async () => {

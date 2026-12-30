@@ -8,6 +8,7 @@ import { redactSecrets } from "../../../../runtime/src/security/redact.js";
 import { FileLearningStore } from "../../../../runtime/src/learning/store.js";
 import { digest, hash, object } from "../../../../runtime/src/learning/data.js";
 import { gitCommonDir, LEDGER_DIRECTORY, type EscapeRecord } from "../../../../runtime/src/escape/link.js";
+import { measureEscapeRate, type EscapeRate } from "../../../../runtime/src/escape/backfill.js";
 import { loadLessons } from "../../../../runtime/src/escape/lessons.js";
 import { reflectEscape, type ReflectorCall, type ReflectResult } from "../../../../runtime/src/escape/reflect.js";
 import { loadRules } from "../../../../runtime/src/escape/rules.js";
@@ -79,6 +80,8 @@ export interface EscapesReport {
   readonly lessonRetirementCandidates: readonly { readonly id: string; readonly reason: string }[];
   readonly history: HistorySection;
   readonly historyNoiseCandidates: readonly { readonly id: string; readonly reason: string }[];
+  /** Only with --backfill: a heuristic estimate, never written and never read by a gate. */
+  readonly escapeRate?: EscapeRate;
   readonly warnings: readonly string[];
 }
 interface HistorySection {
@@ -365,7 +368,7 @@ async function projectUsage(common: string, taskIds: ReadonlySet<string>, events
 }
 
 /** Advisory, read-only and fail-open: every source that cannot be read becomes a warning. */
-export async function buildEscapesReport(root: string, home?: string): Promise<EscapesReport> {
+export async function buildEscapesReport(root: string, home?: string, options: { readonly backfill?: boolean } = {}): Promise<EscapesReport> {
   const warnings: string[] = [];
   const records = await ledger(root, warnings).catch(() => { warnings.push("Ledger unreadable."); return []; });
   const taskIds = new Set(records.flatMap(r => typeof r.taskId === "string" && r.taskId.length > 0 ? [r.taskId] : []));
@@ -407,6 +410,11 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
   const links = section(records.map(r => ({at: r.declaredAt, key: r.link.state})));
   const reasons: Record<string, number> = {};
   for (const r of records) if (r.link.state === "unresolved") reasons[r.link.reason] = (reasons[r.link.reason] ?? 0) + 1;
+  let escapeRate: EscapeRate | undefined;
+  if (options.backfill === true) {
+    try { escapeRate = await measureEscapeRate(root, gitRunner(root), records); }
+    catch (error) { warnings.push(`Backfill unavailable: ${error instanceof Error ? error.message : "unknown error"}`); }
+  }
   return {
     reviewOutcomes: {...counts, refutationRate: pairs === 0 ? null : counts.refuted / pairs},
     learningOutcomes: {trials, actions: await learningActions(common, warnings),
@@ -431,6 +439,7 @@ export async function buildEscapesReport(root: string, home?: string): Promise<E
     // Retrieval noise: loaded often, never reported used. Listed for a tuning decision, never removed.
     historyNoiseCandidates: historySection.cases.filter(c => c.loaded >= MIN_SAMPLE && c.used === 0)
       .map(c => ({id: c.id, reason: `loaded ${c.loaded} times; never reported used.`})),
+    ...(escapeRate === undefined ? {} : {escapeRate}),
     warnings
   };
 }
@@ -489,12 +498,21 @@ function render(report: EscapesReport): string {
         const token = row.tokens[field];
         return `${field} ${token.subtotal ?? "UNKNOWN"} (${token.known}/${row.events})`;
       }).join(", ")),
+    ...(report.escapeRate === undefined ? [] : escapeRateLines(report.escapeRate)),
     ...report.warnings.map(w => `Warning: ${w}`)
   ].join("\n") + "\n";
 }
 
-export async function runEscapesCommand(options: { readonly root: string; readonly home?: string }): Promise<CliEnvelope<EscapesCommandData>> {
-  const report = await buildEscapesReport(options.root, options.home);
+const percent = (rate: number | null) => rate === null ? "UNKNOWN" : `${Number((rate * 100).toFixed(2))}%`;
+function escapeRateLines(e: EscapeRate): string[] {
+  return [`Escape rate (backfill, heuristic estimate over local finish receipts): ${e.escaped.length} heuristic of ${e.deliveries} deliveries, ` +
+    `confirmed ${e.confirmed}, rate ${percent(e.rate)}, lowerRate ${percent(e.lowerRate)}; fixes scanned ${e.fixesScanned}, ` +
+    `skipped ${e.skippedFixes}, unresolved origins ${e.unresolvedOrigins}${e.deliveries < 50 ? " (fewer than 50 deliveries: small sample)" : ""}`,
+    ...e.escaped.map(row => `- ${row.taskIds.join(", ") || row.receipt}: fixes ${row.fixes.map(f => f.slice(0, 12)).join(", ")}`)];
+}
+
+export async function runEscapesCommand(options: { readonly root: string; readonly home?: string; readonly backfill?: boolean }): Promise<CliEnvelope<EscapesCommandData>> {
+  const report = await buildEscapesReport(options.root, options.home, {backfill: options.backfill === true});
   return okEnvelope("ESCAPES_REPORT", {...report, text: render(report)});
 }
 

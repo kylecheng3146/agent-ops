@@ -4,6 +4,14 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+- `agent-ops escapes --backfill` adds an escape rate over the newest 50 local
+  finish receipts. A delivery counts as a heuristic escape when a later
+  `fix:`/`fix(scope):` commit outside its receipt changes product lines that
+  blame attributes to it. The report gives `confirmed` and `lowerRate` from
+  the ledger and `rate` with the heuristic added, plus skipped fixes and
+  unresolved origins. It is an estimate, never written and never read by a
+  gate; without the flag the report is unchanged.
+
 ## [1.8.0] - 2026-12-30
 
 - `agent-ops prose check` lists the instruction files agents read and, with

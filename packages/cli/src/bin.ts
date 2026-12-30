@@ -441,7 +441,7 @@ process.exitCode = await runCli(
               ...(args.escapeFix === undefined ? {} : {fix: args.escapeFix}), ...(commonDir === undefined ? {} : {commonDir}),
               task: task?.task ?? null, base: task?.createdSourceCommit ?? null});
           }
-          if (args.command === "escapes") return await runEscapesCommand({root});
+          if (args.command === "escapes") return await runEscapesCommand({root, backfill: args.escapesBackfill === true});
           if (args.command === "prose") {
             const checkouts = await resolveCheckouts(worktreeDependencies(), root);
             const loaded = await loadEffectiveConfig(root, "project").catch(() => undefined);

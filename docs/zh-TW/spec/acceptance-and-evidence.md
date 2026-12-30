@@ -179,6 +179,13 @@ surface 逃逸 SHOULD 變成已證明、受追蹤的規則；學到的規則 MUS
   經過審查的 commit，絕不自動。History 段落統計本機的 learning 使用紀錄（每次載入歷史
   case 的 criteria advisory 一筆）：每個 case 被幾筆紀錄載入、被幾筆回報使用，以及整體使用/載入比例。載入至少
   10 次且從未回報使用的 case 列為檢索雜訊候選，只供調整檢索時參考，絕不自動移除。
+- `agent-ops escapes --backfill` 選用地加入最近 50 張本機 finish receipt 的漏網率。
+  分母是交付（receipt），不是 task；不足 50 張即為較小樣本。若 receipt 之外、較晚的
+  `fix:`、`fix(scope):` 或 `fix!:` commit 修改了 blame 歸給某次交付的產品程式行，
+  該交付即為推測漏網；同一 receipt 內的修正屬於關卡攔截。`confirmed` 與 `lowerRate`
+  來自連結到窗內交付的 ledger 記錄（下限）；`rate` 再加上推測結果，是估計值而非保證的
+  上限：只計本機 receipt，其他 fix 標題與只新增程式行的修正會漏掉，且近期交付被發現
+  漏網的時間較短。跳過的 fix 與無法解析的 origin 會列出。此漏網率從不寫入，也沒有關卡讀取。
 - R2 取代 phase-2 的 `surface.aliases` 設定（改為受追蹤規則）與 `surface stats`
   （改為 `agent-ops escapes`）。
 
