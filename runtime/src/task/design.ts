@@ -52,55 +52,111 @@ export function keepsDesignRows(before: TaskDesign | undefined, after: TaskDesig
   });
 }
 
-const HEADS = [
-  // function, def, func, fn and fun, with modifiers before and type parameters or a receiver after.
-  /^\s*(?:[\w()]+\s+)*?(?:function|def|func|fn|fun)\b\s*\*?\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?(?:[\w$]+\.)*([\w$]+)/u,
-  /^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)\b.*?=\s*(?:async\s*)?(?:function\b|[(<]|[\w$]+\s*=>)/u,
-  // A method: optional modifiers and types, a parameter list without an arrow or a function (that is a call with a callback), then the opening brace.
-  /^\s*(?:[\w$<>[\],.?*&:@]+\s+)*?#?([\w$]+)\s*(?:<[^>]*>)?\((?:(?!\bfunction\b)[^=;]|=(?!>))*\)[^=;()]*\{\s*$/u,
-  // A method whose parameters start on the next line.
-  /^\s*(?:(?:public|private|protected|internal|static|async|override|final|abstract)\s+)+#?([\w$]+)\s*\(\s*$/u
-];
-/** Here every function has a keyword or is an initializer, and `VStack(spacing: 8) {` is a call with a closure. */
-const KEYWORD_ONLY = /\.(?:swift|kts?|go|rs|py)$/u;
-const KEYWORD_HEADS = [HEADS[0]!, /^\s*(?:\w+\s+)*?(init|constructor)\b[?!]?\s*\(.*\{\s*$/u];
-const TYPE = /^\s*(?:[\w@()]+\s+)*?(?:class|interface|struct|enum|record|object|trait|impl|extension|namespace|module)\b/u;
+/** Every function here has a keyword or is an initializer; `VStack(spacing: 8) {` is a call with a closure. */
+const KEYWORD_ONLY = /\.(?:swift|kts?|go|rs|scala|py)$/u;
+const BRACES = /\.(?:[cm]?[jt]sx?|vue|svelte|java|cs|php|dart|c|cc|cpp|cxx|h|hh|hpp)$/u;
+// Modifiers, the keyword, type parameters or a receiver, then the name before its parameters.
+const KEYWORD = /^\s*(?:[\w()"]+\s+)*?(?:(?:function|def|func|fn|fun)\b\s*\*?\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?(?:[\w$]+(?:<[^>]*>)?\??\.)*([\w$]+)|(init|constructor)[?!]?)\s*(?=[(<[])/u;
+// `const run = (a) => {`, `exports.run = function () {`, a class field or `run: async a => {`.
+const BOUND = /^\s*(?:(?:[\w@]+\s+)*?(?:[\w$]+\.)*#?([\w$]+)\s*[?!]?(?::.*?)?(?<![=!<>])=(?![=>])|([\w$]+)\s*:)\s*(?:async\s*)?(?:function\b.*|(?:<.*|\(.*|[\w$]+\s*)=>)$/u;
+// What stands before the parameters of a method or a C function: types and modifiers, then the name.
+const METHOD = /^\s*(?:(?=[\w$@<[(*&])[\w$<>[\],.?*&:@|]+\s+)*?[*&#]*(?:[\w$]+(?:<[^>]*>)?::)*~?([\w$]+)\s*(?:<.*>)?\s*$/u;
+const AFTER_PARAMETERS = /^(?:\s*(?::|->).*|[^=;()]*|\s*(?:const\s+)?(?:noexcept|throw|where|requires)\b.*)$/u;
+const NOT_A_METHOD = /^\s*(?:\w+\s+)*?(?:(?:class|interface|record)\s+[\w$]|(?:new|return|throw|await|else|case|yield|typeof|delete)\s)/u;
 const CONTROL = /^(?:if|for|foreach|while|switch|catch|do|try|with|match|when|unless|using|lock|synchronized|return|function)$/u;
+const CLAUSE = /^\s*(?::|->|=>|(?:throws|where|const|noexcept|override|final|requires|async)\b)/u;
+const HEAD_LINES = 100;
 const indentation = (line: string) => line.length - line.trimStart().length;
 
-/**
- * Lines of each outermost named function; the longest wins when a name repeats.
- * ponytail: reads heads and indentation, no parser. Code whose braces do not follow its
- * indentation is measured wrong; use a parser per language if that matters.
- */
-export function functionLengths(source: string, path: string): Map<string, number> {
-  const lines = source.split("\n"), lengths = new Map<string, number>();
-  const heads = KEYWORD_ONLY.test(path) ? KEYWORD_HEADS : HEADS;
-  for (let start = 0; start < lines.length; start += 1) {
-    const head = lines[start]!;
-    const name = head.length > 500 || TYPE.test(head) ? undefined : heads.map(pattern => pattern.exec(head)?.[1]).find(found => found !== undefined && !CONTROL.test(found));
-    if (name === undefined) continue;
-    const end = functionEnd(lines, start);
-    lengths.set(name, Math.max(lengths.get(name) ?? 0, end - start + 1));
-    start = end;
-  }
-  return lengths;
+/** The line without strings, line comments and leading attributes, whose brackets would be miscounted. */
+function bare(line: string, path: string): string {
+  // In Rust a single quote also starts a lifetime.
+  return line.replace(path.endsWith(".rs") ? /"(?:\\.|[^"\\])*"/gu : /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/gu, '""')
+    .replace(path.endsWith(".py") ? /#.*$/u : /\/\*.*?\*\/|\/\/.*$/gu, "")
+    .replace(/^(\s*)(?:(?:@[\w.:]+(?:\((?:[^()]|\([^()]*\))*\))?|#?\[[^\]]*\])\s+)+/u, "$1");
 }
 
-function functionEnd(lines: readonly string[], start: number): number {
-  const indent = indentation(lines[start]!), opens = /\{\s*$/u;
-  let braced = opens.test(lines[start]!), last = start;
-  for (let at = start + 1; at < lines.length; at += 1) {
+/** The function that starts on this line: its name, and the line and text where its body opens. */
+function functionHead(lines: readonly string[], start: number, path: string): {name: string; at: number; body: string} | undefined {
+  const keywords = KEYWORD_ONLY.test(path), python = path.endsWith(".py");
+  // `depth` counts open brackets; before the parameters a type parameter list counts as one.
+  let text = "", depth = 0, parameters = -1, closed = -1, clause = false;
+  for (let at = start; at < lines.length && at < start + HEAD_LINES; at += 1) {
+    const line = bare(lines[at]!, path);
+    if (line.length > 500) return undefined;
+    if (at > start && depth === 0) {
+      if (line.trim() === "") continue;
+      if (closed < 0 ? !/=\s*$/u.test(text) : !clause && !/^\s*\{/u.test(line) && !CLAUSE.test(line)) return undefined;
+      clause ||= CLAUSE.test(line);
+    }
+    for (let i = 0; i < line.length; i += 1) {
+      const char = line[i]!, arrow = (char === "=" || char === "-") && line[i + 1] === ">";
+      const found = (name: string | undefined) => name === undefined || CONTROL.test(name) ? undefined : {name, at, body: line.slice(i)};
+      if (depth === 0 && closed >= 0 && (char === "{" || (python && char === ":") || (keywords && !python && char === "=" && !arrow))) {
+        const named = KEYWORD.exec(text), bound = keywords ? null : BOUND.exec(text);
+        if (named !== null || keywords) return found(named?.[1] ?? named?.[2]);
+        if (bound !== null) return found(bound[1] ?? bound[2]);
+        const before = text.slice(0, parameters);
+        return NOT_A_METHOD.test(before) || !AFTER_PARAMETERS.test(text.slice(closed + 1)) ? undefined : found(METHOD.exec(before)?.[1]);
+      }
+      if (depth === 0 && (char === ";" || char === "{")) return undefined;
+      if (arrow) {
+        text += line.slice(i, i + 2); i += 1;
+        const bound = keywords || depth > 0 ? null : BOUND.exec(text);
+        if (bound !== null) return {name: (bound[1] ?? bound[2])!, at, body: line.slice(i + 1)};
+        continue;
+      }
+      if (char === "(" && depth === 0 && closed < 0) parameters = text.length;
+      if ("([{".includes(char) || (char === "<" && closed < 0 && parameters < 0)) depth += 1;
+      else if (")]}".includes(char) || (char === ">" && closed < 0 && parameters < 0)) depth -= 1;
+      if (depth < 0) return undefined;
+      // `pub(crate)` and a Go receiver come before the name, so they are not the parameters.
+      if (char === ")" && depth === 0 && closed < 0) {
+        if (!keywords || KEYWORD.test(text)) closed = text.length;
+        else parameters = -1;
+      }
+      text += char;
+    }
+    text += " ";
+  }
+  return undefined;
+}
+
+/** The body ends at the bracket that closes it, at the indentation of the function, or where the indentation returns. */
+function functionEnd(lines: readonly string[], start: number, open: {readonly at: number; readonly body: string}): number {
+  const count = (pattern: RegExp) => open.body.match(pattern)?.length ?? 0;
+  const bracketed = count(/[([{]/gu) > count(/[)\]}]/gu);
+  const indent = indentation(lines[/^\s*\{/u.test(lines[open.at]!) ? open.at : start]!);
+  let last = open.at;
+  for (let at = open.at + 1; at < lines.length; at += 1) {
     const line = lines[at]!;
     if (line.trim() === "") continue;
     const depth = indentation(line);
-    if (depth > indent) { last = at; continue; }
-    if (depth === indent && opens.test(line) && /^\s*[)\]}{]/u.test(line)) braced = true; // The signature ends here.
-    else if (depth === indent && /^\s*\).*:\s*$/u.test(line)) last = at; // The same in Python.
-    else if (depth === indent && /^\s*[)\]}]/u.test(line)) return at;
-    else if (!braced || depth < indent) return last;
+    // A return type may close first: `}> {`.
+    if (bracketed && depth <= indent && /^\s*[)\]}]/u.test(line) && !/\{\s*$/u.test(line)) return depth === indent ? at : last;
+    if (!bracketed && depth <= indent) return last;
+    last = at;
   }
   return last;
+}
+
+/**
+ * Lines of each outermost named function; the longest wins when a name repeats.
+ * ponytail: matches brackets in the head and indentation in the body, no parser. Code that is not
+ * indented by its blocks is measured wrong; use a parser per language if that matters.
+ */
+export function functionLengths(source: string, path: string): Map<string, number> {
+  const lengths = new Map<string, number>();
+  if (!KEYWORD_ONLY.test(path) && !BRACES.test(path)) return lengths;
+  const lines = source.split(/\r?\n/u);
+  for (let start = 0; start < lines.length; start += 1) {
+    const head = functionHead(lines, start, path);
+    if (head === undefined) continue;
+    const end = functionEnd(lines, start, head);
+    lengths.set(head.name, Math.max(lengths.get(head.name) ?? 0, end - start + 1));
+    start = end;
+  }
+  return lengths;
 }
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -110,8 +166,11 @@ export async function undeclaredDesign(input: {readonly root: string; readonly g
   const {root, git, task: {design, parentTaskId}, scope} = input;
   // A subtask's change is part of its delivery root's, which holds the declaration.
   if (design === undefined || parentTaskId !== undefined || (scope.mode === "base" && scope.noChange === true)) return [];
-  const base = scope.mode === "base" ? scope.resolvedBase : "HEAD";
   const failed = (what: string): never => { throw new AgentOpsError("DESIGN_CHECK_FAILED", `Git could not ${what}, so the design declaration cannot be checked.`); };
+  // The change starts where the branch forked, like the reviewed range; what the base did since is not ours.
+  const fork = scope.mode === "base" ? await git.run(["merge-base", scope.resolvedBase, "HEAD"]) : null;
+  if (fork !== null && fork.exitCode !== 0) failed("find where the change starts");
+  const base = fork === null ? "HEAD" : decode(fork.stdout).trim();
   const diff = await git.run(["diff", "--name-status", "-z", "-M", "--no-ext-diff", base, "--"]);
   if (diff.exitCode !== 0) failed("list the changed files");
   const previous = new Map<string, string | null>(); // path -> where it was at the base, null when it is new
@@ -121,14 +180,15 @@ export async function undeclaredDesign(input: {readonly root: string; readonly g
     if (status.startsWith("R")) previous.set(fields[at++]!, from);
     else if (status !== "D") previous.set(from, status === "A" ? null : from);
   }
-  // Git's diff does not list untracked files; deleted ones are gone below.
+  // Git's diff does not list untracked files.
   for (const path of scope.changedFiles) if (!previous.has(path) && !fields.includes(path)) previous.set(path, null);
   const files = design.newFiles.map(row => globMatcher(row.path));
   const functions = design.grownFunctions.map(row => ({name: row.name, match: globMatcher(row.path)}));
   const found: string[] = [];
   for (const [path, from] of [...previous].filter(([path]) => codePath(path)).sort(([a], [b]) => a < b ? -1 : 1)) {
     const absolute = join(root, ...path.split("/"));
-    if (!(await lstat(absolute)).isFile()) continue;
+    const entry = await lstat(absolute).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
+    if (entry?.isFile() !== true) continue; // A file staged as new and then removed is listed but gone.
     const content = await readFile(absolute);
     if (content.includes(0)) continue;
     if (from === null && !files.some(match => match(path))) found.push(`new file ${path}`);

@@ -134,9 +134,11 @@ English source version: 2026-11-04. Revalidate: when the English specification c
 - 測試、Markdown 或文字檔、agent-ops 資料、package manifest、二進位檔、刪除與
   單純改名的檔案不需要列出。改名的檔案會與舊路徑比對。Git 無法回答時，verify 以
   `DESIGN_CHECK_FAILED` 停止。
-- 不檢查：`newAbstractions`（只有 advisory 會質疑）與沒有名稱的函式。長度依函式
-  開頭與縮排判斷，不使用 parser，因此大括號與縮排不一致的程式會量錯。同一檔案有
-  多個同名函式時，以最長的為準。
+- 不檢查：`newAbstractions`（只有 advisory 會質疑）與沒有名稱的函式：callback、
+  closure，以及 Java 或 C++ 的 lambda。依副檔名量測 JavaScript、TypeScript、Vue、
+  Svelte、Java、C#、PHP、Dart、C、C++、Swift、Kotlin、Go、Rust、Scala 與 Python。
+  長度依函式開頭的括號與本體的縮排判斷，不使用 parser，因此沒有依區塊縮排的程式會
+  量錯。同一檔案有多個同名函式時，以最長的為準。
 - 修訂宣告需要重新審查，並與修改 criteria 一樣自動重跑一次 advisory。已封存的 QA
   仍有效。只新增列時驗證證據保留；第一次宣告、移除或改寫列則會作廢。
 - 子 task 沒有宣告：整棵樹的宣告由交付根 task 持有。1.9 之前建立的 task、API

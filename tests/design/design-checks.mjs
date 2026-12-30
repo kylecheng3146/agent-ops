@@ -223,6 +223,29 @@ const raw = {
     assert.deepEqual(single('a.kt', 'fun <T> load(x: T) {\n    x()\n}\n'), {load: 3});
     assert.deepEqual(single('a.py', 'def job(\n    a,\n) -> int:\n    return a\n\nx = 1\n'), {job: 4});
 
+    // Every common form of a head is measured from its first line; `~` stands for a body of three lines, one of them at column 0.
+    const heads = [
+      ['a.cs', 'public void Handle(int x)\n{\n~\n}', 'Handle'], ['a.cs', '[HttpGet("a)")] public async Task<List<int>> Get(int x) where T : new()\n{\n~\n}', 'Get'],
+      ['a.c', 'int main(int argc)\n{\n~\n}', 'main'], ['a.c', 'static char *name(const char *a,\n                  int b) {\n~\n}', 'name'], ['a.c', 'struct point make(int x) {\n~\n}', 'make'],
+      ['a.cpp', 'void Foo::bar(int x) const {\n~\n}', 'bar'], ['a.cpp', 'Foo::Foo(int x) : a(x), b(x) {\n~\n}', 'Foo'], ['a.cpp', 'template <class T> T pick(T a) {\n~\n}', 'pick'],
+      ['a.java', 'public Foo handle(\n    String a,\n    int b) throws IOException {\n~\n}', 'handle'], ['a.java', '@Bean(name = "x") public Map<String, List<Foo>> all() { // all\n~\n}', 'all'],
+      ['a.ts', 'constructor(\n  private a: string,\n  b = {c: 1}\n) {\n~\n}', 'constructor'], ['a.ts', 'handle(\n  a: string\n): Promise<{\n  b: string\n}> {\n~\n}', 'handle'],
+      ['a.ts', 'handle(cb: () => void): void {\n~\n}', 'handle'], ['a.ts', 'handle({a, b}: Props = {}): (x: number) => void {\n~\n}', 'handle'], ['a.ts', 'function record(a) {\n~\n}', 'record'],
+      ['a.ts', 'export function pick<T extends {a: string}>(\n  x: T,\n) {\n~\n}', 'pick'], ['a.ts', 'async *walk() {\n~\n}', 'walk'],
+      ['a.ts', 'const run: (a: string) => void = (a) => {\n~\n};', 'run'], ['a.ts', 'onClick = async (a) => {\n~\n};', 'onClick'], ['a.ts', 'run: function (a) {\n~\n},', 'run'],
+      ['a.js', 'exports.run = a => {\n~\n};', 'run'], ['a.tsx', 'export const App = ({a}: Props) => (\n~\n);', 'App'], ['a.php', 'public function all(array $a): array\n{\n~\n}', 'all'],
+      ['a.swift', 'init(\n  a: Int,\n  b: Int\n) {\n~\n}', 'init'], ['a.swift', '@IBAction func tap(_ s: Any) {\n~\n}', 'tap'], ['a.swift', 'func load() async throws -> [String: Int] {\n~\n}', 'load'],
+      ['a.kt', '@Composable fun Home() {\n~\n}', 'Home'], ['a.kt', 'fun List<Int>.total(a: () -> Int = { 1 }): Int = run {\n~\n}', 'total'],
+      ['a.rs', "pub(crate) async fn read<'a>(x: &'a str) -> Result<(), E>\nwhere\n    T: X,\n{\n~\n}", 'read'], ['a.go', 'func Map[T any](\n\ta []T,\n) (int, error) {\n~\n}', 'Map'],
+      ['a.dart', 'Widget build(BuildContext context) {\n~\n}', 'build']
+    ];
+    for (const [path, source, name] of heads) for (const indent of ['', '    ']) {
+      const text = source.replace('~', '  a();\n\n  b(); // ) }').split('\n').map(line => line === '' ? line : indent + line).join('\n').replace('\n\n', '\n#if X\n');
+      assert.deepEqual(single(path, `${text}\nother = 1;\n`), {[name]: text.split('\n').length}, `${path}: ${source}`);
+    }
+    assert.deepEqual(single('a.ts', `const {length} = a;\nfunction one() { return {a: 1}; }\nfunction two(): void;\nfoo(a);\n{\n}\nclass A extends mixin(B) {\n  go() {\n    a();\n  }\n}\n`), {one: 1, go: 3});
+    assert.deepEqual([single('a.css', '@media screen and (max-width: 1px) {\n  a: b\n}\n'), single('a.json', '{"a": (1) {\n}\n')], [{}, {}], 'only code is measured');
+
     // The uncommitted worktree, untracked files included.
     await f.write('src/big.ts', fn('big', 161) + fn('small', 20));
     await f.write('src/fresh.ts', 'export const fresh = 1;\n');
@@ -252,6 +275,19 @@ const raw = {
     assert.deepEqual([await found(undefined, f.base), await found(EMPTY, f.base, {parentTaskId: 'task-0'})], [[], []], 'no declaration, and subtasks, are not checked');
     await assert.rejects(undeclaredDesign({root: f.root, git: {run: async () => ({exitCode: 128, stdout: Buffer.alloc(0)})}, task: {id: 'task-1', design: EMPTY},
       scope: {mode: 'base', baseRef: f.base, resolvedBase: f.base, changedFiles: ['src/a.ts']}}), {code: 'DESIGN_CHECK_FAILED'}, 'a Git failure is not a pass');
+
+    // Only what the branch did since it left its base counts, and a file staged as new and then removed is gone.
+    const head = f.git('rev-parse', 'HEAD');
+    f.git('checkout', '-q', '-b', 'upstream', f.base);
+    await rm(join(f.root, 'src/shrink.ts'));
+    const upstream = await f.commit({'src/big.ts': fn('big', 155), 'src/fresh.ts': 'export const theirs = 1;\n'});
+    f.git('checkout', '-q', '--detach', head);
+    assert.deepEqual(await found(EMPTY, upstream), all);
+    await f.write('src/staged.ts', 'x\n');
+    f.git('add', 'src/staged.ts');
+    await rm(join(f.root, 'src/staged.ts'));
+    assert.deepEqual(await found(EMPTY), []);
+    f.git('reset', '-q');
 
     // verify stops before any command, QA before it spends.
     const {VerificationService} = await load('runtime/src/verify/service.js');
@@ -285,7 +321,8 @@ const raw = {
     const long = text => lines(170, `  ${text}`), changedFiles = [];
     const put = async (path, content) => {changedFiles.push(path); await f.write(path, content);};
     await put('src/keep.ts', `setTimeout(function () {\n${long('a();')}\n}, 10);\n$(function() {\n${long('a();')}\n});\nregister('x', async function (a) {\n${long('a();')}\n});\n` +
-      `items.forEach(item => {\n${long('a();')}\n});\nnew Job(function (a) {\n${long('a();')}\n});\n`);
+      `items.forEach(item => {\n${long('a();')}\n});\nnew Job(function (a) {\n${long('a();')}\n});\n` +
+      `const rows = (await foo()).map(x => {\n${long('a();')}\n});\nreturn new Runner(a) {\n${long('a();')}\n};\nfoo(a, {\n${long('a: 1,')}\n});\n`);
     await put('src/View.swift', `struct Home: View {\n  var body: some View {\n    VStack(spacing: 8) {\n${long('    a()')}\n    }\n  }\n}\n`);
     await put('src/Home.kt', `val home = screen {\n  Column(modifier = Modifier) {\n${long('  a()')}\n  }\n}\n`);
     const report = await undeclaredDesign({root: f.root, git: f.runner, scope: {mode: 'worktree', changedFiles},
