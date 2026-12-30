@@ -190,7 +190,7 @@ twice); each lets finish pass. Commit it with the fix.
 `,
   prose: `Usage: agent-ops prose check [<path>...] [--yes] [--json]
        agent-ops prose show [--json]
-       agent-ops prose enforce --claim <id> --verifier <verification command id> [--json]
+       agent-ops prose enforce --claim <id> --verifier <verification command id> --yes [--json]
 
 prose check lists the files agents read as instructions: CLAUDE.md, AGENTS.md,
 GEMINI.md, what they import, .claude/rules, .cursor/rules and project skills.
@@ -203,7 +203,7 @@ kept in the Git common directory:
   judgment     everything else, and whatever had no usable answer
 Files that agent-ops generates are classified only when named. A path may be
 one of the listed files, a directory with some, or another tracked .md, .mdc or
-.txt file.
+.txt file. A file that seems to contain a secret is not sent.
 
 prose show prints the stored report without a model call.
 
@@ -212,8 +212,10 @@ part of a command in verification.commands, and commit it. Two disposable
 clones of HEAD then run that command, one with a hidden sample that follows the
 rule and one with a sample that breaks it. Only when the first passes and the
 second fails is the rule's text deleted from the working tree; nothing is
-committed. The samples were written by a model and run like any test, without a
-sandbox. Neither they nor the output of these runs are printed.
+committed. A model wrote the samples and they run without a sandbox, so --yes is
+required; variables named like credentials are removed first. Samples only add
+new files. Neither they nor the output of these runs are printed; the private
+report holds them.
   --claim <id>     claim id from prose show
   --verifier <id>  id in verification.commands
 

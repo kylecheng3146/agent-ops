@@ -1,19 +1,19 @@
 import {randomUUID} from "node:crypto";
 import {mkdir, mkdtemp, readFile, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {dirname, join, posix} from "node:path";
+import {dirname, join} from "node:path";
 import type {AgentOpsConfig, VerificationCommand} from "../contracts.js";
 import {sha256} from "../fs/hash.js";
 import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
 import {removeTemporary} from "../fs/temporary.js";
 import {cloneQaCheckout} from "../qa/session.js";
 import {replayEnvironment} from "../verify/acceptance-replay.js";
-import {collectChangeSurface, parseNulPaths, resolveGitCommit, type GitRunner} from "../verify/change-surface.js";
+import {collectChangeSurface, resolveGitCommit, type GitRunner} from "../verify/change-surface.js";
 import {executeConfiguredCommand} from "../verify/command-executor.js";
 import {runVerificationCommand, type VerificationProcessRunner} from "../verify/spawn.js";
-import {onlyIndex} from "./classify.js";
-import {regularFile} from "./inventory.js";
-import {readProseReport, updateProseReport, type ProseClaim, type ProseEntry, type ProseReport, type ProseSample} from "./store.js";
+import {onlyIndex, samplePathProblem, withoutCase} from "./classify.js";
+import {regularFile, trackedPaths} from "./inventory.js";
+import {proseReportPath, readProseReport, updateProseReport, type ProseClaim, type ProseEntry, type ProseReport, type ProseSample} from "./store.js";
 
 /** Removes a quote with the list marker or space it leaves behind, and at most one of the blank lines around it. */
 export function withoutQuote(source: string, quote: string): string {
@@ -41,18 +41,10 @@ function findClaim(report: ProseReport, id: string): {path: string; entry: Prose
   throw new AgentOpsError("PROSE_CLAIM_UNKNOWN", `No stored claim ${id}; run agent-ops prose show, or prose check --yes first.`);
 }
 
-/** A sample that rewrites what the verifier runs would decide its own verdict. */
-async function samplesTouchVerifier(root: string, verifier: VerificationCommand, claim: ProseClaim): Promise<boolean> {
-  const named = new Set([verifier.command, ...verifier.args].map(arg => posix.normalize(posix.join(verifier.cwd, arg.replaceAll("\\", "/")))));
-  const scripts = (text: string): string => {
-    try { return JSON.stringify((JSON.parse(text) as {scripts?: unknown}).scripts ?? null); } catch { return "unreadable"; }
-  };
-  for (const file of [...claim.compliant ?? [], ...claim.violating ?? []]) {
-    if (named.has(file.path)) return true;
-    if (posix.basename(file.path) === "package.json" &&
-      scripts(file.content) !== scripts(await readFile(join(root, ...file.path.split("/")), "utf8").catch(() => "{}"))) return true;
-  }
-  return false;
+/** What the verifier gets while model-written files are in its clone: this environment without anything named like a credential. */
+function sampleEnvironment(checkout: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(replayEnvironment(checkout, "candidate", randomUUID()))
+    .filter(([name]) => !/TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH/iu.test(name)));
 }
 
 export interface EnforceOptions {
@@ -62,6 +54,8 @@ export interface EnforceOptions {
   readonly verifierId: string;
   readonly config: AgentOpsConfig;
   readonly trusted: boolean;
+  /** The user allows the model-written samples to be run. */
+  readonly approved: boolean;
   readonly git: GitRunner;
   readonly runner?: VerificationProcessRunner;
   readonly signal?: AbortSignal;
@@ -82,7 +76,7 @@ async function runSample(options: EnforceOptions, commit: string, verifier: Veri
   try {
     const checkout = join(directory, "repository");
     await cloneQaCheckout(options.root, checkout, commit);
-    const env = replayEnvironment(checkout, "candidate", randomUUID());
+    const env = sampleEnvironment(checkout);
     const shared = {cwd: checkout, env, replaceEnv: true, outputLimitBytes: 1024 * 1024,
       ...(options.runner === undefined ? {} : {runner: options.runner}), ...(options.signal === undefined ? {} : {signal: options.signal})};
     for (const step of options.config.worktree?.setup ?? []) {
@@ -110,6 +104,8 @@ export async function enforceProse(options: EnforceOptions): Promise<EnforceResu
   const verifier = options.config.verification.commands.find(command => command.id === options.verifierId);
   if (verifier === undefined) throw new AgentOpsError("PROSE_VERIFIER_UNKNOWN", `No verification command ${options.verifierId}; configured: ${options.config.verification.commands.map(command => command.id).join(", ") || "none"}.`);
   if (!options.trusted) throw new AgentOpsError("PROSE_UNTRUSTED", "The repository's trust record is not current; the user runs agent-ops trust grant. Nothing was changed.");
+  if (!options.approved) throw new AgentOpsError("PROSE_APPROVAL_REQUIRED",
+    `This runs ${verifier.id} with files a model wrote, in disposable clones but without a sandbox. They are not printed; to read them first, open ${proseReportPath(options.commonDir)}. Add --yes to run it.`);
   const file = join(options.root, ...path.split("/"));
   const before = await regularFile(options.root, path) === true ? await readFile(file, "utf8") : "";
   if (onlyIndex(before, claim.quote) === null) throw new AgentOpsError("PROSE_STALE", `${path} no longer has this text exactly once; run prose check on it again.`);
@@ -122,11 +118,9 @@ export async function enforceProse(options: EnforceOptions): Promise<EnforceResu
       throw new AgentOpsError("PROSE_UNCOMMITTED", `Commit or remove the uncommitted changes first (${changed}); the proof runs on HEAD.`);
   }
   const commit = await resolveGitCommit(options.git, "HEAD");
-  const moved = await options.git.run(["diff", "--name-only", "-z", "--no-renames", entry.commit, commit, "--", ...claim.compliant.map(sample => sample.path)]);
-  if (moved.exitCode !== 0 || parseNulPaths(moved.stdout).length > 0)
-    throw new AgentOpsError("PROSE_STALE", `The repository changed where a hidden sample writes; run prose check ${path} --yes again.`);
-  if (await samplesTouchVerifier(options.root, verifier, claim))
-    throw new AgentOpsError("PROSE_SAMPLE_UNUSABLE", `The hidden sample would change what ${verifier.id} itself runs, so it proves nothing. Run prose check ${path} --yes for a new one. The text stays.`);
+  const existing = withoutCase(await trackedPaths(options.git, "--cached"));
+  for (const sample of claim.compliant) if (samplePathProblem(sample.path, existing) !== null || await regularFile(options.root, sample.path) !== null)
+    throw new AgentOpsError("PROSE_STALE", `The hidden sample writes a file that exists by now, so it proves nothing. Run prose check ${path} --yes for a new one. The text stays.`);
   const run = async (kind: SampleKind) => await runSample(options, commit, verifier, claim[kind]!);
   const [compliant, violating] = await Promise.all([run("compliant"), run("violating")]);
   const keep = "The text stays.";

@@ -44,7 +44,10 @@ const oneLine = (value: string, max = 160): string => {
 
 /** Samples stay in the private report: output only says that one exists. */
 function publicClaim({compliant, violating, ...claim}: ProseClaim): PublicClaim {
-  return {...claim, hiddenSample: compliant !== undefined && violating !== undefined};
+  const texts = Object.fromEntries(Object.entries({quote: claim.quote, reason: claim.reason, fallback: claim.fallback, check: claim.check})
+    .filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => [key, redactSecrets(value)]));
+  return {...claim, ...texts, ...(claim.evidence === undefined ? {} : {evidence: {path: redactSecrets(claim.evidence.path), quote: redactSecrets(claim.evidence.quote)}}),
+    hiddenSample: compliant !== undefined && violating !== undefined};
 }
 
 function inventoryText(files: readonly ProseFile[]): string {
@@ -76,20 +79,27 @@ function reportText(report: NonNullable<ProseData["report"]>): string {
   }
   if (Object.values(report).some(entry => entry.claims.some(claim => claim.class === "enforceable" && claim.proof === undefined)))
     text += "\nTo replace an enforceable rule: write the check, commit it, then run\n" +
-      "  agent-ops prose enforce --claim <id> --verifier <verification command id>\n" +
+      "  agent-ops prose enforce --claim <id> --verifier <verification command id> --yes\n" +
       "It runs the check on hidden samples that follow and break the rule, and deletes the text only when the check tells them apart.\n";
   return text + "Restates and judgment text stays; this release deletes only proven rules.\n";
 }
 
+const incomplete = (envelope: CliEnvelope<ProseData>): CliEnvelope<ProseData> =>
+  ({...envelope, code: "PROSE_INCOMPLETE", status: "error", errors: [{code: "PROSE_INCOMPLETE", message: "Some files were not classified."}]});
+
 async function check(options: ProseCommandOptions): Promise<CliEnvelope<ProseData>> {
   const {inventory, selected} = await selectProse(options.root, options.git, options.args.prosePaths ?? []);
   const files = inventory.map(({text: _text, ...file}) => file);
-  const batches = proseBatches(selected);
+  // A classified file goes to a provider in full, so one that seems to hold a secret stays here.
+  const secret = selected.filter(file => redactSecrets(file.text) !== file.text).map(file => file.path);
+  const batches = proseBatches(selected.filter(file => !secret.includes(file.path)));
+  const held = secret.length === 0 ? "" : `Not sent, because they seem to contain a secret: ${secret.map(safe).join(", ")}\n`;
   if (!options.args.yes || batches.length === 0) {
     const next = batches.length === 0 ? "Nothing to classify.\n"
-      : `--yes classifies ${selected.length} of them in ${batches.length} read-only session${batches.length === 1 ? "" : "s"}` +
+      : `--yes classifies ${selected.length - secret.length} of them in ${batches.length} read-only session${batches.length === 1 ? "" : "s"}` +
         `${options.target === null ? "" : ` with ${options.target}`} (at most ${batches.length * 2} with retries). No session was started.\n`;
-    return okEnvelope("PROSE_INVENTORY", {text: inventoryText(inventory) + next, files, sessions: 0});
+    const envelope = okEnvelope<ProseData>("PROSE_INVENTORY", {text: inventoryText(inventory) + held + next, files, sessions: 0});
+    return options.args.yes && secret.length > 0 ? incomplete(envelope) : envelope;
   }
   if (options.target === null || options.call === null)
     throw new AgentOpsError("PROSE_NO_TARGET", "Classification needs a target in the independent-review role of .agent-ops/config.json.");
@@ -117,10 +127,9 @@ async function check(options: ProseCommandOptions): Promise<CliEnvelope<ProseDat
   const cost = usage.reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
   const text = `Classified ${done.size} of ${selected.length} files in ${sessions} session${sessions === 1 ? "" : "s"}` +
     `${usage.some(row => row.costUsd !== undefined) ? `, reported cost $${cost.toFixed(2)}` : ""}.\n` +
-    failures.map(note => `${oneLine(note, 1000)}\n`).join("") + (done.size === 0 ? "" : reportText(report));
-  const envelope = okEnvelope<ProseData>("PROSE_CLASSIFIED", {text, files, report, sessions, usage, notes: [...failures, ...notes]});
-  return done.size === selected.length ? envelope
-    : {...envelope, code: "PROSE_INCOMPLETE", status: "error", errors: [{code: "PROSE_INCOMPLETE", message: "Some files were not classified."}]};
+    held + failures.map(note => `${oneLine(note, 1000)}\n`).join("") + (done.size === 0 ? "" : reportText(report));
+  const envelope = okEnvelope<ProseData>("PROSE_CLASSIFIED", {text, files, report, sessions, usage, notes: [...failures, ...notes].map(redactSecrets)});
+  return done.size === selected.length ? envelope : incomplete(envelope);
 }
 
 export async function runProseCommand(options: ProseCommandOptions): Promise<CliEnvelope<ProseData>> {
@@ -134,7 +143,7 @@ export async function runProseCommand(options: ProseCommandOptions): Promise<Cli
   }
   const {config, trusted} = await options.loadConfig();
   const result = await enforceProse({root: options.root, commonDir: options.commonDir, claimId: args.proseClaim!, verifierId: args.proseVerifier!,
-    config, trusted, git: options.git, ...(options.runner === undefined ? {} : {runner: options.runner}), ...(options.signal === undefined ? {} : {signal: options.signal})});
+    config, trusted, approved: args.yes, git: options.git, ...(options.runner === undefined ? {} : {runner: options.runner}), ...(options.signal === undefined ? {} : {signal: options.signal})});
   const quote = safe(result.quote).split("\n").map(line => `  ${line}`).join("\n");
   const text = result.outcome === "deleted"
     ? `Proven by ${args.proseVerifier}. Deleted from ${safe(result.path)} (not committed):\n${quote}\n`
@@ -149,6 +158,8 @@ export async function proseReminder(root: string, commonDir: string, git: GitRun
   if (candidates.length === 0) return [];
   const {files} = await readProseReport(commonDir);
   const missing = candidates.filter(file => files[file.path]?.sha256 !== file.sha256).map(file => file.path);
-  return missing.length === 0 ? [] : [`Prose (advisory): ${missing.join(", ")} changed and ${missing.length === 1 ? "is" : "are"} not classified; ` +
-    `agent-ops prose check ${missing.join(" ")} shows what a program could enforce instead.`];
+  // The line is meant to be copied into a shell, so a path that needs quoting is named but left out of the command.
+  const plain = missing.every(path => /^[\w./][\w./-]*$/u.test(path)) ? ` ${missing.join(" ")}` : "";
+  return missing.length === 0 ? [] : [`Prose (advisory): ${missing.map(safe).join(", ")} changed and ${missing.length === 1 ? "is" : "are"} not classified; ` +
+    `agent-ops prose check${plain} --yes shows what a program could enforce instead.`];
 }

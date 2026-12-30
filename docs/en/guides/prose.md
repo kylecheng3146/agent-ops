@@ -8,7 +8,7 @@ catch a violation of it. It is a command you run; it gates nothing.
 agent-ops prose check                 # free: which files, how many sessions
 agent-ops prose check --yes           # classify every rule
 agent-ops prose show                  # the stored result, no model call
-agent-ops prose enforce --claim <id> --verifier <verification command id>
+agent-ops prose enforce --claim <id> --verifier <verification command id> --yes
 ```
 
 ## What is read
@@ -38,7 +38,8 @@ with a checked quotation, not proof that agents behave the same without the text
 
 `--yes` starts read-only sessions with the first target, model and effort of the
 `independent-review` role: one for about every 64 KiB of text, and at most one
-retry each. The text of the classified files is sent to that provider. The free
+retry each. The text of the classified files is sent to that provider; a file that seems to
+contain a secret is not sent and is named instead. The free
 form prints the number of sessions first, and the result reports the cost when
 the provider reports one. There is no cost cap. Results are saved after every
 session, and classifying a file again replaces only that file.
@@ -48,7 +49,7 @@ session, and classifying a file again replaces only that file.
 1. Pick an `enforceable` claim from `prose show`. It has a suggested check.
 2. Write the check, or let your agent write it as a normal task. Make it part of
    a command listed under `verification.commands`, and commit it.
-3. Run `agent-ops prose enforce --claim <id> --verifier <command id>`.
+3. Run `agent-ops prose enforce --claim <id> --verifier <command id> --yes`.
 4. Review the diff and commit it. The command never commits.
 
 `enforce` makes two disposable clones of `HEAD`, runs the configured worktree
@@ -58,9 +59,10 @@ Only then is the quoted text removed. A timeout, an interruption, a missing
 command or a failed setup keeps the text.
 
 It needs a current trust record and committed changes, and refuses when the text
-or a file that a sample writes changed after classification, when the command
-names a file that a sample writes, or when a sample changes the scripts of a
-`package.json`. For a generated file, or one edited while the proof runs, it
+changed after classification or a file that a sample writes exists by now.
+Samples can only add new files, never replace one, and never use a path with a
+part that starts with a dot. A rule that only a change to an existing file can
+break is therefore classified as `judgment`. For a generated file, or one edited while the proof runs, it
 prints the text to delete and writes nothing.
 
 ## Limits
@@ -69,7 +71,10 @@ prints the text to delete and writes nothing.
   that every case of the rule is covered, or that the violating sample failed
   for the right reason. Read the check before you commit the deletion.
 - A model wrote the samples, and your verification command runs with them in the
-  clone **without a sandbox**, with your permissions, like any other test.
+  clone **without a sandbox**, with your permissions, like any other test. That
+  is why `enforce` needs `--yes`. Environment variables named like credentials
+  are removed, but files in your home directory stay readable. Read the samples
+  in the private report first if you do not trust the repository's text.
 - Hidden means that agent-ops does not print the samples, their paths or the
   output of either run, so whoever writes the check does not fit it to them.
   They are not a secret from someone who opens the private report at

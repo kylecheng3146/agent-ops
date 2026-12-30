@@ -8,11 +8,12 @@ All notable changes to the project are documented here.
   `--yes`, classifies each rule in read-only sessions as `restates`,
   `enforceable` or `judgment`. Without `--yes` it is free and prints the number
   of sessions. `prose show` prints the stored result.
-- `agent-ops prose enforce --claim <id> --verifier <id>` replaces an enforceable
+- `agent-ops prose enforce --claim <id> --verifier <id> --yes` replaces an enforceable
   rule with your check: the configured verification command must pass on a hidden
   sample that follows the rule and fail on one that breaks it, each in a
   disposable clone. Only then is the text deleted, in the working tree, without a
-  commit. The samples are written by a model and run without a sandbox. Text
+  commit. The samples are written by a model, only add new files,
+  and run without a sandbox, so `--yes` is required. Text
   classified as `restates` or `judgment` stays in this release.
 - `verify --task` prints one advisory line when a task changes an always-loaded
   instruction file whose text was never classified. It changes no result.

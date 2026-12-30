@@ -34,7 +34,7 @@ export function prosePrompt(files: readonly ProseFile[], rejected: readonly stri
     "quote is copied exactly from the file, whole sentences or whole list items, and occurs exactly once in it. Quotes never overlap. Deleting a quote must leave the rest readable.",
     "class restates: the repository already says the same in code, types, package scripts or tool configuration, so an agent working there would see it anyway. evidence names that tracked file and quotes the text that says it; never another instruction or documentation file.",
     "class enforceable: a program that looks only at repository files could decide whether the rule is broken, now or after someone writes the check. check says in one or two sentences what to check and which existing tool of this repository fits best.",
-    "For an enforceable claim give compliant and violating: small sets of whole files that write exactly the same paths. Both must be otherwise valid for this repository, so its build, lint and tests still pass with the compliant set; the only difference is that the violating set breaks this one rule. Prefer new files with ordinary names at places the rule covers. Never write an instruction file, a file that belongs to the check itself, or anything under .git, .agent-ops or node_modules.",
+    "For an enforceable claim give compliant and violating: small sets of whole files that write exactly the same paths. Both must be otherwise valid for this repository, so its build, lint and tests still pass with the compliant set; the only difference is that the violating set breaks this one rule. Write only new files, with ordinary names at places the rule covers: never a path that already exists, one with a part that starts with a dot, configuration that a tool loads by itself, or anything in node_modules. They only have to show the rule kept or broken; never read secrets, use the network or touch anything outside the repository. If new files cannot show a violation, use judgment.",
     "class judgment: everything else, such as taste, priorities, workflow steps, permissions, safety rules about what an agent may do, and rules about commands that leave no trace in files. When unsure, use judgment.",
     "evidence is null unless class is restates; check, compliant and violating are null unless class is enforceable. reason is one short sentence.",
     ...(rejected.length === 0 ? [] : ["Your previous answer had claims that cannot be used. Answer again in full, with these fixed:", ...rejected.slice(0, MAX_REASONS).map(reason => `- ${reason}`)]),
@@ -53,11 +53,17 @@ export function onlyIndex(source: string, quote: string): number | null {
   return at < 0 || source.indexOf(quote, at + 1) >= 0 ? null : at;
 }
 
-export function safeSamplePath(path: string): boolean {
+/**
+ * A sample may only add ordinary files. An existing file could be the check itself or what it loads, a dot path is where
+ * tools look for configuration, and names are compared without case because some file systems ignore it.
+ */
+export function samplePathProblem(path: string, existing: ReadonlySet<string>): string | null {
   const segments = path.split("/");
-  return path !== "" && !/[\0\\:]/u.test(path) && posix.normalize(path) === path && segments[0] !== ".agent-ops" &&
-    !segments.some(segment => segment === "" || segment === "." || segment === ".." || /^(?:\.git|node_modules)$/iu.test(segment));
+  if (path === "" || /[\0\\:]/u.test(path) || posix.normalize(path) !== path ||
+    segments.some(segment => segment === "" || segment.startsWith(".") || segment.toLowerCase() === "node_modules")) return "has a sample path that is not allowed";
+  return existing.has(path.toLowerCase()) ? "has a sample path that already exists" : null;
 }
+export const withoutCase = (paths: Iterable<string>): Set<string> => new Set([...paths].map(path => path.toLowerCase()));
 
 export interface ProseContext {
   readonly root: string;
@@ -77,9 +83,11 @@ async function sampleProblem(context: ProseContext, claim: Record<string, unknow
   const paths = compliant.map(file => file.path).sort();
   if (new Set(paths).size !== paths.length || JSON.stringify(paths) !== JSON.stringify(violating.map(file => file.path).sort()))
     return "has samples that do not write the same paths once each";
+  const existing = withoutCase([...context.tracked, ...context.prose]);
   for (const path of paths) {
-    if (!safeSamplePath(path) || context.prose.has(path)) return "has a sample path that is not allowed";
-    if (await regularFile(context.root, path) === false) return "has a sample path that is not a regular file";
+    const problem = samplePathProblem(path, existing);
+    if (problem !== null) return problem;
+    if (await regularFile(context.root, path) !== null) return "has a sample path that already exists";
   }
   return compliant.every(file => violating.find(other => other.path === file.path)!.content === file.content) ? "has samples that do not differ" : null;
 }

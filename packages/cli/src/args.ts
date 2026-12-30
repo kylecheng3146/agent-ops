@@ -1403,7 +1403,7 @@ function parseEscapesArgs(argv: readonly string[]): ParsedArgs {
   return args;
 }
 
-/** prose check [path...] [--yes]; prose show; prose enforce --claim <id> --verifier <id>. */
+/** prose check [path...] [--yes]; prose show; prose enforce --claim <id> --verifier <id> [--yes]. */
 function parseProseArgs(argv: readonly string[]): ParsedArgs {
   const args: ParsedArgs = {command: "prose", profiles: [], dryRun: false, json: false, yes: false, rerun: false};
   if (argv.includes("--help") || argv.includes("-h")) return {...args, command: "help", helpTopic: "prose", json: argv.includes("--json")};
@@ -1418,7 +1418,7 @@ function parseProseArgs(argv: readonly string[]): ParsedArgs {
     if (seen.has(token)) duplicate(token);
     seen.add(token);
     if (token === "--json") args.json = true;
-    else if (token === "--yes" && action === "check") args.yes = true;
+    else if (token === "--yes" && action !== "show") args.yes = true;
     else if ((token === "--claim" || token === "--verifier") && action === "enforce") {
       const value = readOptionValue(argv, i++, token);
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value)) invalidValue(token, value);

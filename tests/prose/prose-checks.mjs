@@ -55,7 +55,7 @@ async function withRepo(check, files = {}) {
       const {runProseCommand} = await command();
       const queue = [...answers];
       return await runProseCommand({root, commonDir: join(root, '.git'), git: runner, target: 'claude',
-        args: {command: 'prose', profiles: [], dryRun: false, json: false, yes: false, rerun: false, ...args},
+        args: {command: 'prose', profiles: [], dryRun: false, json: false, yes: args.action === 'enforce', rerun: false, ...args},
         call: () => async prompt => {
           prompts.push(prompt);
           const answer = queue.shift() ?? assert.fail('an unexpected session was started');
@@ -150,10 +150,10 @@ export const proseChecks = {
       assert.ok(stored.every(other => other.class === 'judgment' && other.compliant === undefined), 'an invalid claim is never deletable');
     };
     const both = path => ({...enforceable, compliant: [{path, content: 'a'}], violating: [{path, content: 'b'}]});
-    for (const path of ['../x.js', '/tmp/x.js', '.git/hooks/x', 'src/.git/x', '.agent-ops/config.json', 'node_modules/a/x.js', 'src/../x.js', 'a\\b.js', 'C:x.js', 'CLAUDE.md', ''])
+    for (const path of ['../x.js', '/tmp/x.js', '.git/hooks/x', 'src/.git/x', '.agent-ops/config.json', 'node_modules/a/x.js', 'src/../x.js', 'a\\b.js', 'C:x.js', '.Agent-Ops/config.json', 'src/Node_Modules/x.js', '.npmrc', 'src/.eslintrc.js', ''])
       await falls(both(path), /sample path that is not allowed/u);
-    if (process.platform !== 'win32') await falls(both('linked/x.js'), /not a regular file/u);
-    await falls(both('src'), /not a regular file/u);
+    if (process.platform !== 'win32') await falls(both('linked/x.js'), /already exists/u);
+    for (const path of ['src', 'src/a.js', 'SRC/A.js', 'package.json', 'CLAUDE.md', 'claude.md']) await falls(both(path), /already exists/u);
     await falls({...enforceable, violating: [{path: 'src/other.js', content: 'b'}]}, /do not write the same paths/u);
     await falls({...enforceable, violating: enforceable.compliant}, /do not differ/u);
     await falls({...enforceable, violating: null}, /compliant and a violating sample/u);
@@ -209,6 +209,13 @@ export const proseChecks = {
       assert.deepEqual(after['CLAUDE.md'], before['CLAUDE.md']);
       assert.notEqual(after['GEMINI.md'].at, before['GEMINI.md'].at);
       if (process.platform !== 'win32') assert.equal((await stat(proseReportPath(f.commonDir))).mode & 0o777, 0o600);
+      // A file that seems to hold a secret never reaches a session. The value is assembled so that no scanner sees one here.
+      await f.write('CLAUDE.md', `${TEXT}\nto${'ken'}: ${'a1b2c3d4'.repeat(4)}\n`);
+      const count = f.prompts.length, held = await f.prose({action: 'check', yes: true, prosePaths: ['CLAUDE.md']});
+      assert.equal(held.code, 'PROSE_INCOMPLETE');
+      assert.match(held.data.text, /Not sent, because they seem to contain a secret: CLAUDE\.md/u);
+      assert.equal(f.prompts.length, count);
+      await f.write('CLAUDE.md', TEXT);
       const sessions = f.prompts.length, shown = await f.prose({action: 'show'});
       assert.equal(f.prompts.length, sessions, 'show starts no session');
       assert.match(shown.data.text, /1 restates, 1 enforceable, 1 judgment[^]*already in src\/a\.js/u);
@@ -260,6 +267,10 @@ export const proseChecks = {
     };
     await unproven('PROSE_NOT_PROVEN', /passes where the rule is broken/u, verifier('v', ['-e', '']));
     await unproven('PROSE_NOT_PROVEN', /fails where the rule is followed/u, verifier('v', ['-e', 'process.exit(1)']));
+    // The runs see no credential of this environment: one that is visible would make both samples fail.
+    process.env.PROSE_FIXTURE_API_KEY = 'x';
+    try {await unproven('PROSE_NOT_PROVEN', /passes where the rule is broken/u, verifier('v', ['-e', 'process.exit(process.env.PROSE_FIXTURE_API_KEY === undefined && process.env.PATH ? 0 : 1)']));}
+    finally {delete process.env.PROSE_FIXTURE_API_KEY;}
     await unproven('PROSE_PROOF_UNAVAILABLE', /timeout/u, verifier('v', ['-e', 'setTimeout(() => {}, 60000)'], {timeoutMs: 500}));
     await unproven('PROSE_PROOF_UNAVAILABLE', /missing-executable/u, {...verifier('v', []), command: 'agent-ops-no-such-command'});
     await unproven('PROSE_PROOF_UNAVAILABLE', /setup-failed/u, verifier('v', ['check.mjs']), [{command: process.execPath, args: ['setup.mjs']}]);
@@ -279,17 +290,9 @@ export const proseChecks = {
       await refused(enforce({proseClaim: await f.id(TASTE)}), 'PROSE_NOT_ENFORCEABLE');
       await refused(enforce({proseVerifier: 'other'}), 'PROSE_VERIFIER_UNKNOWN');
       await refused(enforce({}, {trusted: false}), 'PROSE_UNTRUSTED');
-      const touching = async (args, extra = {}) => await refused(enforce({}, {config: configOf([verifier('owner', args, extra)])}), 'PROSE_SAMPLE_UNUSABLE');
-      await touching([`src/${HIDDEN}`]);
-      await touching([HIDDEN], {cwd: 'src'});
-      assert.equal(await f.read('CLAUDE.md'), TEXT);
-      // Classified again with a sample that swaps the test script.
-      const swap = scripts => [{path: 'package.json', content: JSON.stringify({scripts})}];
-      await f.prose({action: 'check', yes: true}, [{claims: [{...enforceable, compliant: swap({test: 'node check.mjs'}), violating: swap({test: 'exit 1'})}, judgment, restates]}]);
-      await refused(enforce(), 'PROSE_SAMPLE_UNUSABLE');
-      await f.prose({action: 'check', yes: true}, [GOOD]);
+      assert.match(await refused(enforce({yes: false}), 'PROSE_APPROVAL_REQUIRED'), /without a sandbox[^]*report\.json[^]*--yes/u);
       await f.commit({[`src/${HIDDEN}`]: '// owner: now real\n'});
-      assert.match(await refused(enforce(), 'PROSE_STALE'), /where a hidden sample writes/u);
+      assert.match(await refused(enforce(), 'PROSE_STALE'), /writes a file that exists by now/u);
       f.git('reset', '-q', '--hard', 'HEAD~1');
       await f.commit({'CLAUDE.md': `${TEXT}${RULE}\n`});
       assert.match(await refused(enforce(), 'PROSE_STALE'), /exactly once/u);
@@ -332,7 +335,6 @@ export const proseChecks = {
     const enforce = async options => await f.prose({action: 'enforce', proseClaim, proseVerifier: 'owner'}, [], options);
     await keep(enforce({config: echo(1)}));
     await keep(enforce({config: echo(0)}));
-    await keep(enforce({config: configOf([verifier('owner', [`src/${HIDDEN}`])])}));
     await keep(enforce({}));
     assert.ok(outputs.at(-1).includes('PROSE_ENFORCED'));
     for (const output of outputs) assert.doesNotMatch(output, /hidden-sample-7f3|hidden-owner|hidden-body/u);
@@ -361,7 +363,7 @@ export const proseChecks = {
       await f.write('CLAUDE.md', `${TEXT}\nNew rule.\n`);
       const reminded = verify();
       assert.equal(reminded.status, 0, reminded.stderr);
-      assert.equal(reminded.stdout.match(/^Prose \(advisory\): CLAUDE\.md changed and is not classified; agent-ops prose check CLAUDE\.md /gmu)?.length, 1, reminded.stdout);
+      assert.equal(reminded.stdout.match(/^Prose \(advisory\): CLAUDE\.md changed and is not classified; agent-ops prose check CLAUDE\.md --yes /gmu)?.length, 1, reminded.stdout);
       await save(1);
       const failed = verify();
       assert.notEqual(failed.status, 0);
@@ -377,7 +379,9 @@ export const proseChecks = {
       await f.write('.agent-ops/CLAUDE.md', 'Managed.\n'); await f.write('GEMINI.md', '@.agent-ops/CLAUDE.md\nG.\n'); await f.write('packages/web/CLAUDE.md', 'Nested.\n');
       assert.deepEqual(await lines(['.agent-ops/CLAUDE.md', 'packages/web/CLAUDE.md', 'AGENTS.md', 'src/a.js']), [], 'generated, on-demand, deleted and other files');
       assert.equal((await lines(['CLAUDE.md', 'GEMINI.md'])).length, 1);
-      await rm(join(f.root, 'GEMINI.md')); await rm(join(f.root, 'packages'), {recursive: true}); f.git('checkout', '-q', '--', 'CLAUDE.md');
+      await f.write('.claude/rules/a $(x);b.md', 'Odd name.\n');
+      assert.match((await lines(['.claude/rules/a $(x);b.md']))[0], /; agent-ops prose check --yes shows/u, 'an unusual path never enters the command');
+      await rm(join(f.root, 'GEMINI.md')); await rm(join(f.root, 'packages'), {recursive: true}); await rm(join(f.root, '.claude'), {recursive: true}); f.git('checkout', '-q', '--', 'CLAUDE.md');
       await f.prose({action: 'check', yes: true}, [GOOD]);
       await f.commit({'check.mjs': CHECK});
       await f.prose({action: 'enforce', proseClaim: await f.id(RULE), proseVerifier: 'owner'});

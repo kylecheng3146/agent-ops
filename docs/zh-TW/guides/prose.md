@@ -7,7 +7,7 @@
 agent-ops prose check                 # 免費：有哪些檔案、需要幾次 session
 agent-ops prose check --yes           # 為每條規則分類
 agent-ops prose show                  # 顯示已儲存的結果，不呼叫模型
-agent-ops prose enforce --claim <id> --verifier <驗證指令 id>
+agent-ops prose enforce --claim <id> --verifier <驗證指令 id> --yes
 ```
 
 ## 讀取範圍
@@ -34,7 +34,8 @@ skill。agent-ops 產生的檔案會列出，但只有指名時才分類。也�
 少了這段文字後 agent 的行為仍然相同。
 
 `--yes` 會用 `independent-review` 角色的第一個 target、model 與 effort 啟動唯讀
-session：大約每 64 KiB 文字一次，每次最多重試一次。被分類檔案的內容會送到該供應商。
+session：大約每 64 KiB 文字一次，每次最多重試一次。被分類檔案的內容會送到該供應商；
+看起來含有秘密的檔案不會送出，只會列出名稱。
 不加 `--yes` 時會先印出 session 次數；供應商有回報費用時，結果會一併顯示。目前沒有費用
 上限。每次 session 結束就會儲存結果，重新分類某個檔案只會取代該檔案的結果。
 
@@ -43,23 +44,24 @@ session：大約每 64 KiB 文字一次，每次最多重試一次。被分類�
 1. 從 `prose show` 挑一條 `enforceable`，上面附有建議的檢查方式。
 2. 自己寫檢查，或讓 agent 當成一般 task 來寫。把它納入 `verification.commands` 裡的
    某個指令，然後提交。
-3. 執行 `agent-ops prose enforce --claim <id> --verifier <指令 id>`。
+3. 執行 `agent-ops prose enforce --claim <id> --verifier <指令 id> --yes`。
 4. 看過 diff 後自行提交，這個指令不會提交。
 
 `enforce` 會建立兩份 `HEAD` 的拋棄式 clone，各自執行設定好的 worktree setup，再各放入
 一份隱藏樣本：一份遵守規則、一份違反規則。指令必須在前者通過、在後者失敗，才會移除引用
 的文字。逾時、中斷、找不到指令或 setup 失敗時，文字都會保留。
 
-執行前需要有效的信任紀錄，變更也必須已提交。以下情況會拒絕執行：分類之後文字或樣本要寫入
-的檔案已改變、指令指名了樣本要寫入的檔案，或樣本改動了 `package.json` 的 scripts。如果
-檔案是產生的，或在證明期間被編輯過，就只印出該刪除的文字，不寫入任何內容。
+執行前需要有效的信任紀錄，變更也必須已提交。分類之後文字已改變，或樣本要寫入的檔案現在
+已經存在時，會拒絕執行。樣本只能新增檔案，不能取代既有檔案，路徑中也不能有以點開頭的
+部分；因此只有改動既有檔案才會違反的規則，會歸為 `judgment`。如果檔案是產生的，或在證明期間被編輯過，就只印出該刪除的文字，不寫入任何內容。
 
 ## 限制
 
 - 這項證明只表示該指令能區分這兩份樣本，不表示已涵蓋規則的所有情況，也不保證違規樣本是
   因為正確的原因而失敗。提交刪除之前請先讀過檢查內容。
 - 樣本由模型撰寫，你的驗證指令會在 clone 裡帶著它們執行，**沒有沙箱**，權限與你相同，
-  和一般測試一樣。
+  和一般測試一樣，所以 `enforce` 需要 `--yes`。名稱像憑證的環境變數會先移除，但家目錄裡的
+  檔案仍然讀得到。如果不信任 repository 裡的文字，請先到私有報告查看樣本。
 - 隱藏的意思是 agent-ops 不會印出樣本、樣本路徑或兩次執行的輸出，避免寫檢查的人針對樣本
   湊答案。對於會打開私有報告 `<git common dir>/agent-ops/prose/report.json` 的人，
   它們並不是秘密。
