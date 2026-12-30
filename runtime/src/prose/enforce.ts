@@ -6,6 +6,7 @@ import type {AgentOpsConfig, VerificationCommand} from "../contracts.js";
 import {sha256} from "../fs/hash.js";
 import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
 import {removeTemporary} from "../fs/temporary.js";
+import {redactSecrets} from "../security/redact.js";
 import {cloneQaCheckout} from "../qa/session.js";
 import {replayEnvironment} from "../verify/acceptance-replay.js";
 import {collectChangeSurface, resolveGitCommit, type GitRunner} from "../verify/change-surface.js";
@@ -41,10 +42,11 @@ function findClaim(report: ProseReport, id: string): {path: string; entry: Prose
   throw new AgentOpsError("PROSE_CLAIM_UNKNOWN", `No stored claim ${id}; run agent-ops prose show, or prose check --yes first.`);
 }
 
-/** What the verifier gets while model-written files are in its clone: this environment without anything named like a credential. */
+/** What the verifier gets while model-written files are in its clone: this environment without what looks like a credential, by name or value. */
 function sampleEnvironment(checkout: string): Record<string, string> {
   return Object.fromEntries(Object.entries(replayEnvironment(checkout, "candidate", randomUUID()))
-    .filter(([name]) => !/TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|PRIVATE|API_?KEY|ACCESS_?KEY|AUTH/iu.test(name)));
+    .filter(([name, value]) => !/TOKEN|SECRET|PASS|CREDENTIAL|PRIVATE|KEY|AUTH|DSN|WEBHOOK|KUBECONFIG|(?:^|_)PAT$/iu.test(name) &&
+      !/:\/\/[^/\s@]+@/u.test(value) && redactSecrets(value) === value));
 }
 
 export interface EnforceOptions {
@@ -87,7 +89,9 @@ async function runSample(options: EnforceOptions, commit: string, verifier: Veri
     for (const file of sample) {
       const path = await resolveContainedPath(checkout, file.path);
       await mkdir(dirname(path), {recursive: true});
-      await writeFile(path, file.content);
+      // Setup may have generated this path; a sample never replaces a file.
+      try { await writeFile(path, file.content, {flag: "wx"}); }
+      catch { return {status: "UNKNOWN", failureClass: "sample-not-writable"}; }
     }
     const {status, failureClass} = await executeConfiguredCommand(verifier, {...shared, trusted: options.trusted});
     // Only the verifier's own verdict counts: a timeout or a kill says nothing about the rule.

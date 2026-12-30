@@ -53,6 +53,9 @@ export function onlyIndex(source: string, quote: string): number | null {
   return at < 0 || source.indexOf(quote, at + 1) >= 0 ? null : at;
 }
 
+/** Files that common tools load without being told to: with one of these a sample could decide its own verdict. */
+const AUTOLOADED = /^(?:package(?:-lock)?\.json|[^/]*\.config\.[^/]+|[tj]sconfig[^/]*\.json|conftest\.py|(?:pytest|tox|mypy)\.ini|setup\.(?:cfg|py)|pyproject\.toml|(?:site|user)customize\.py|(?:gnu)?makefile|build\.rs|cargo\.(?:toml|lock)|go\.(?:mod|work)|deno\.jsonc?|bunfig\.toml|[^/]*\.pth)$/iu;
+
 /**
  * A sample may only add ordinary files. An existing file could be the check itself or what it loads, a dot path is where
  * tools look for configuration, and names are compared without case because some file systems ignore it.
@@ -60,7 +63,7 @@ export function onlyIndex(source: string, quote: string): number | null {
 export function samplePathProblem(path: string, existing: ReadonlySet<string>): string | null {
   const segments = path.split("/");
   if (path === "" || /[\0\\:]/u.test(path) || posix.normalize(path) !== path ||
-    segments.some(segment => segment === "" || segment.startsWith(".") || segment.toLowerCase() === "node_modules")) return "has a sample path that is not allowed";
+    segments.some(segment => segment === "" || segment.startsWith(".") || segment.toLowerCase() === "node_modules") || AUTOLOADED.test(segments.at(-1)!)) return "has a sample path that is not allowed";
   return existing.has(path.toLowerCase()) ? "has a sample path that already exists" : null;
 }
 export const withoutCase = (paths: Iterable<string>): Set<string> => new Set([...paths].map(path => path.toLowerCase()));

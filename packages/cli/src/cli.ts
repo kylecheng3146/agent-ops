@@ -203,7 +203,7 @@ kept in the Git common directory:
   judgment     everything else, and whatever had no usable answer
 Files that agent-ops generates are classified only when named. A path may be
 one of the listed files, a directory with some, or another tracked .md, .mdc or
-.txt file. A file that seems to contain a secret is not sent.
+.txt file. A file that seems to contain a secret is skipped.
 
 prose show prints the stored report without a model call.
 

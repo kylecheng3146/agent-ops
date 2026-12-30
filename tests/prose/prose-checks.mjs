@@ -150,10 +150,10 @@ export const proseChecks = {
       assert.ok(stored.every(other => other.class === 'judgment' && other.compliant === undefined), 'an invalid claim is never deletable');
     };
     const both = path => ({...enforceable, compliant: [{path, content: 'a'}], violating: [{path, content: 'b'}]});
-    for (const path of ['../x.js', '/tmp/x.js', '.git/hooks/x', 'src/.git/x', '.agent-ops/config.json', 'node_modules/a/x.js', 'src/../x.js', 'a\\b.js', 'C:x.js', '.Agent-Ops/config.json', 'src/Node_Modules/x.js', '.npmrc', 'src/.eslintrc.js', ''])
+    for (const path of ['../x.js', '/tmp/x.js', '.git/hooks/x', 'src/.git/x', '.agent-ops/config.json', 'node_modules/a/x.js', 'src/../x.js', 'a\\b.js', 'C:x.js', '.Agent-Ops/config.json', 'src/Node_Modules/x.js', '.npmrc', 'src/.eslintrc.js', 'src/package.json', 'vite.config.ts', 'src/conftest.py', 'Makefile', ''])
       await falls(both(path), /sample path that is not allowed/u);
     if (process.platform !== 'win32') await falls(both('linked/x.js'), /already exists/u);
-    for (const path of ['src', 'src/a.js', 'SRC/A.js', 'package.json', 'CLAUDE.md', 'claude.md']) await falls(both(path), /already exists/u);
+    for (const path of ['src', 'src/a.js', 'SRC/A.js', 'CLAUDE.md', 'claude.md']) await falls(both(path), /already exists/u);
     await falls({...enforceable, violating: [{path: 'src/other.js', content: 'b'}]}, /do not write the same paths/u);
     await falls({...enforceable, violating: enforceable.compliant}, /do not differ/u);
     await falls({...enforceable, violating: null}, /compliant and a violating sample/u);
@@ -213,7 +213,7 @@ export const proseChecks = {
       await f.write('CLAUDE.md', `${TEXT}\nto${'ken'}: ${'a1b2c3d4'.repeat(4)}\n`);
       const count = f.prompts.length, held = await f.prose({action: 'check', yes: true, prosePaths: ['CLAUDE.md']});
       assert.equal(held.code, 'PROSE_INCOMPLETE');
-      assert.match(held.data.text, /Not sent, because they seem to contain a secret: CLAUDE\.md/u);
+      assert.match(held.data.text, /Not classified, because they seem to contain a secret: CLAUDE\.md/u);
       assert.equal(f.prompts.length, count);
       await f.write('CLAUDE.md', TEXT);
       const sessions = f.prompts.length, shown = await f.prose({action: 'show'});
@@ -268,9 +268,11 @@ export const proseChecks = {
     await unproven('PROSE_NOT_PROVEN', /passes where the rule is broken/u, verifier('v', ['-e', '']));
     await unproven('PROSE_NOT_PROVEN', /fails where the rule is followed/u, verifier('v', ['-e', 'process.exit(1)']));
     // The runs see no credential of this environment: one that is visible would make both samples fail.
-    process.env.PROSE_FIXTURE_API_KEY = 'x';
-    try {await unproven('PROSE_NOT_PROVEN', /passes where the rule is broken/u, verifier('v', ['-e', 'process.exit(process.env.PROSE_FIXTURE_API_KEY === undefined && process.env.PATH ? 0 : 1)']));}
-    finally {delete process.env.PROSE_FIXTURE_API_KEY;}
+    const planted = {PROSE_FIXTURE_API_KEY: 'x', PROSE_FIXTURE_PAT: 'x', PROSE_FIXTURE_URL: 'https://user:x@example.invalid/'};
+    Object.assign(process.env, planted);
+    try {await unproven('PROSE_NOT_PROVEN', /passes where the rule is broken/u, verifier('v', ['-e', "process.exit(process.env.PATH && !Object.keys(process.env).some(name => name.startsWith('PROSE_FIXTURE_')) ? 0 : 1)"]));}
+    finally {for (const name of Object.keys(planted)) delete process.env[name];}
+    await unproven('PROSE_PROOF_UNAVAILABLE', /sample-not-writable/u, verifier('v', ['check.mjs']), [{command: process.execPath, args: ['-e', `require('fs').writeFileSync('src/${HIDDEN}', 'generated')`]}]);
     await unproven('PROSE_PROOF_UNAVAILABLE', /timeout/u, verifier('v', ['-e', 'setTimeout(() => {}, 60000)'], {timeoutMs: 500}));
     await unproven('PROSE_PROOF_UNAVAILABLE', /missing-executable/u, {...verifier('v', []), command: 'agent-ops-no-such-command'});
     await unproven('PROSE_PROOF_UNAVAILABLE', /setup-failed/u, verifier('v', ['check.mjs']), [{command: process.execPath, args: ['setup.mjs']}]);

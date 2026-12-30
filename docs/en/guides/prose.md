@@ -39,7 +39,8 @@ with a checked quotation, not proof that agents behave the same without the text
 `--yes` starts read-only sessions with the first target, model and effort of the
 `independent-review` role: one for about every 64 KiB of text, and at most one
 retry each. The text of the classified files is sent to that provider; a file that seems to
-contain a secret is not sent and is named instead. The free
+contain a secret is skipped and named instead. As in a review, the session can read
+the committed repository, so skipping does not hide a secret you committed. The free
 form prints the number of sessions first, and the result reports the cost when
 the provider reports one. There is no cost cap. Results are saved after every
 session, and classifying a file again replaces only that file.
@@ -61,7 +62,8 @@ command or a failed setup keeps the text.
 It needs a current trust record and committed changes, and refuses when the text
 changed after classification or a file that a sample writes exists by now.
 Samples can only add new files, never replace one, and never use a path with a
-part that starts with a dot. A rule that only a change to an existing file can
+part that starts with a dot or a name that common tools load by themselves, such as
+`conftest.py` or `vite.config.js`. A rule that only a change to an existing file can
 break is therefore classified as `judgment`. For a generated file, or one edited while the proof runs, it
 prints the text to delete and writes nothing.
 
@@ -72,7 +74,7 @@ prints the text to delete and writes nothing.
   for the right reason. Read the check before you commit the deletion.
 - A model wrote the samples, and your verification command runs with them in the
   clone **without a sandbox**, with your permissions, like any other test. That
-  is why `enforce` needs `--yes`. Environment variables named like credentials
+  is why `enforce` needs `--yes`. Environment variables that look like credentials
   are removed, but files in your home directory stay readable. Read the samples
   in the private report first if you do not trust the repository's text.
 - Hidden means that agent-ops does not print the samples, their paths or the

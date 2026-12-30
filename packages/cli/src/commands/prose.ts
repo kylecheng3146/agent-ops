@@ -90,10 +90,10 @@ const incomplete = (envelope: CliEnvelope<ProseData>): CliEnvelope<ProseData> =>
 async function check(options: ProseCommandOptions): Promise<CliEnvelope<ProseData>> {
   const {inventory, selected} = await selectProse(options.root, options.git, options.args.prosePaths ?? []);
   const files = inventory.map(({text: _text, ...file}) => file);
-  // A classified file goes to a provider in full, so one that seems to hold a secret stays here.
+  // A classified file goes into the prompt in full. One that seems to hold a secret is left out; a committed one is still in the session's clone.
   const secret = selected.filter(file => redactSecrets(file.text) !== file.text).map(file => file.path);
   const batches = proseBatches(selected.filter(file => !secret.includes(file.path)));
-  const held = secret.length === 0 ? "" : `Not sent, because they seem to contain a secret: ${secret.map(safe).join(", ")}\n`;
+  const held = secret.length === 0 ? "" : `Not classified, because they seem to contain a secret: ${secret.map(safe).join(", ")}\n`;
   if (!options.args.yes || batches.length === 0) {
     const next = batches.length === 0 ? "Nothing to classify.\n"
       : `--yes classifies ${selected.length - secret.length} of them in ${batches.length} read-only session${batches.length === 1 ? "" : "s"}` +
