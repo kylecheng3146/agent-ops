@@ -191,7 +191,8 @@ Every new delivery root MUST declare what it will add before any code is written
   and purely renamed files need no row. A renamed file is compared with its old
   path. When Git cannot answer, verify stops with `DESIGN_CHECK_FAILED`.
 - Not checked: `newAbstractions` (only the advisory challenges it) and functions
-  without a name: callbacks, closures and Java or C++ lambdas. Lengths are
+  without a name: callbacks, closures and Java or C++ lambdas. A function inside
+  another named function counts as part of the outer one. Lengths are
   measured in JavaScript, TypeScript, Vue, Svelte, Java, C#, PHP, Dart, C, C++,
   Swift, Kotlin, Go, Rust, Scala and Python, by file extension. They come from the
   brackets of the function head and the indentation of the body, not from a parser,

@@ -237,13 +237,20 @@ const raw = {
       ['a.swift', 'init(\n  a: Int,\n  b: Int\n) {\n~\n}', 'init'], ['a.swift', '@IBAction func tap(_ s: Any) {\n~\n}', 'tap'], ['a.swift', 'func load() async throws -> [String: Int] {\n~\n}', 'load'],
       ['a.kt', '@Composable fun Home() {\n~\n}', 'Home'], ['a.kt', 'fun List<Int>.total(a: () -> Int = { 1 }): Int = run {\n~\n}', 'total'],
       ['a.rs', "pub(crate) async fn read<'a>(x: &'a str) -> Result<(), E>\nwhere\n    T: X,\n{\n~\n}", 'read'], ['a.go', 'func Map[T any](\n\ta []T,\n) (int, error) {\n~\n}', 'Map'],
-      ['a.dart', 'Widget build(BuildContext context) {\n~\n}', 'build']
+      ['a.dart', 'Widget build(BuildContext context) {\n~\n}', 'build'], ['a.dart', 'Widget build(BuildContext context) => Column(\n~\n);', 'build'], ['a.dart', 'Foo.named(this.a) {\n~\n}', 'named'],
+      ['a.ts', 'export async function run(a: string):\n  Promise<void> {\n~\n}', 'run'], ['a.ts', 'export function pick(a: string):\n  {b: string} | {c: string} {\n~\n}', 'pick'],
+      ['a.ts', 'const use = (a?: {\n  b: string\n}): { send: Send } => {\n~\n};', 'use'], ['a.ts', "'user-created': async (e) => {\n~\n},", 'user-created'], ['a.js', "async 'user-gone'() {\n~\n},", 'user-gone'],
+      ['a.js', 'async function sealed(f) {\n~\n}', 'sealed'], ['a.kt', 'fun run(a: Int):\n    Int {\n~\n}', 'run'],
+      ['a.cs', 'public (int, string) Pair(int a)\n{\n~\n}', 'Pair'], ['a.cs', 'void IFoo.Bar(int a)\n{\n~\n}', 'Bar'], ['a.cs', 'public int Sum(int a) => a switch {\n~\n};', 'Sum']
     ];
     for (const [path, source, name] of heads) for (const indent of ['', '    ']) {
       const text = source.replace('~', '  a();\n\n  b(); // ) }').split('\n').map(line => line === '' ? line : indent + line).join('\n').replace('\n\n', '\n#if X\n');
       assert.deepEqual(single(path, `${text}\nother = 1;\n`), {[name]: text.split('\n').length}, `${path}: ${source}`);
     }
     assert.deepEqual(single('a.ts', `const {length} = a;\nfunction one() { return {a: 1}; }\nfunction two(): void;\nfoo(a);\n{\n}\nclass A extends mixin(B) {\n  go() {\n    a();\n  }\n}\n`), {one: 1, go: 3});
+    // A wrapped expression ends with its indentation and does not swallow the function after it.
+    for (const short of ['const key = (a: string) => sha256(canonicalJson({a,\n  b: 1}));\n', 'const key = a => ({a, b: [\n  {c: 1}]});\n'])
+      assert.deepEqual(single('a.ts', `${short}\n${fn('run', 200)}`), {key: 2, run: 200});
     assert.deepEqual([single('a.css', '@media screen and (max-width: 1px) {\n  a: b\n}\n'), single('a.json', '{"a": (1) {\n}\n')], [{}, {}], 'only code is measured');
 
     // The uncommitted worktree, untracked files included.

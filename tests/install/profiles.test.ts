@@ -382,7 +382,7 @@ const CRITERIA_ADVISORY = [
   "   no time/token budget; real launch/auth/output errors report NOT_RUN and",
   "   allow work, while explicit cancellation means stop. Read the private report,",
   "   decide which advice to adopt, and use task revise with reasons (including",
-  "   rejections). The first revise that changes criteria, intent or goal",
+  "   rejections). The first revise that changes criteria, design, intent or goal",
   "   reruns it once and waits; surface-only revises do not. Later reruns are",
   "   explicit only: `agent-ops review --criteria --task <id> --rerun --yes`.",
   "   Start task creation/revise/criteria review through the trusted outer host when",

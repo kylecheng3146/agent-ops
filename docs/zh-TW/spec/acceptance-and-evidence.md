@@ -135,7 +135,7 @@ English source version: 2026-11-04. Revalidate: when the English specification c
   單純改名的檔案不需要列出。改名的檔案會與舊路徑比對。Git 無法回答時，verify 以
   `DESIGN_CHECK_FAILED` 停止。
 - 不檢查：`newAbstractions`（只有 advisory 會質疑）與沒有名稱的函式：callback、
-  closure，以及 Java 或 C++ 的 lambda。依副檔名量測 JavaScript、TypeScript、Vue、
+  closure，以及 Java 或 C++ 的 lambda。具名函式裡的函式算在外層函式內。依副檔名量測 JavaScript、TypeScript、Vue、
   Svelte、Java、C#、PHP、Dart、C、C++、Swift、Kotlin、Go、Rust、Scala 與 Python。
   長度依函式開頭的括號與本體的縮排判斷，不使用 parser，因此沒有依區塊縮排的程式會
   量錯。同一檔案有多個同名函式時，以最長的為準。
