@@ -36,7 +36,7 @@ async function withRepo(files, check) {
   } finally {await rm(root, {recursive: true, force: true, maxRetries: 10});}
 }
 
-const PADDING = '// padding\n'.repeat(120_000); // Over the 1 MiB Node reads from a command by default.
+const PADDING = `// ${'x'.repeat(400)}\n`.repeat(3_000); // Over the 1 MiB Node reads from a command by default.
 const CRITERIA = ['behavior', 'regression'].map(id => ({id, description: `${id} holds.`, verifierIds: ['unit']}));
 const CONFIG = {schemaVersion: 3, profiles: ['core'], verification: {commands: [
   {id: 'unit', command: 'node', args: ['-e', "require('fs').appendFileSync('files/ran', 'x')"], cwd: '.', required: true, evidence: {kind: 'exit-code'}}]},
