@@ -47,9 +47,9 @@ function validSample(value: TasteSample, seed: string): boolean {
 
 async function readSample(commonDir: string, seed: string): Promise<TasteSample | null> {
   const path = samplePath(commonDir, seed);
-  const raw = await readPrivateFile(path, commonDir);
-  if (raw === null) return null;
   try {
+    const raw = await readPrivateFile(path, commonDir);
+    if (raw === null) return null;
     const value = JSON.parse(raw) as TasteSample;
     if (validSample(value, seed)) return value;
   } catch { /* Reported below. */ }
@@ -74,15 +74,22 @@ export async function readTasteSamples(commonDir: string, warnings: string[]): P
   return samples.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/** One set of arguments for the shown diff and its size, so the two agree, renames included. */
+export const tasteDiffArgs = (item: Pick<TasteItem, "target" | "candidate" | "files">, ...flags: readonly string[]): string[] =>
+  ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "-M", ...flags, item.target, item.candidate, "--", ...item.files];
+
 /** The product code a delivery changed, or null when Git cannot diff it. */
 async function codeChange(git: GitRunner, target: string, candidate: string): Promise<Pick<TasteItem, "files" | "added" | "removed"> | null> {
   if (!COMMIT.test(target) || !COMMIT.test(candidate)) return null;
-  const diff = await git.run(["diff", "--numstat", "-z", "--no-renames", target, candidate, "--"]);
-  if (diff.exitCode !== 0) return null;
+  const names = await git.run(["diff", "--name-only", "-z", "--no-renames", target, candidate, "--"]);
+  if (names.exitCode !== 0) return null;
+  const files = new TextDecoder().decode(names.stdout).split("\0").filter(Boolean).filter(codePath);
+  if (files.length === 0) return {files, added: 0, removed: 0};
+  // Too many paths for one command cannot be counted; showing them fails and is reported then.
+  const stat = await git.run(tasteDiffArgs({target, candidate, files}, "--numstat")).catch(() => null);
   // Binary files count as "-" lines.
-  const rows = new TextDecoder().decode(diff.stdout).split("\0").filter(Boolean).map(row => row.split("\t"))
-    .map(([added, removed, ...path]) => ({added: Number(added) || 0, removed: Number(removed) || 0, path: path.join("\t")})).filter(row => codePath(row.path));
-  return {files: rows.map(row => row.path), added: rows.reduce((n, row) => n + row.added, 0), removed: rows.reduce((n, row) => n + row.removed, 0)};
+  const rows = stat?.exitCode !== 0 ? [] : new TextDecoder().decode(stat.stdout).split("\n").map(row => row.split("\t"));
+  return {files, added: rows.reduce((n, row) => n + (Number(row[0]) || 0), 0), removed: rows.reduce((n, row) => n + (Number(row[1]) || 0), 0)};
 }
 
 export interface TasteOptions {

@@ -139,6 +139,19 @@ const raw = {
       await assert.rejects(review(f, ['k'], {seed: 'two'}), {code: 'TASTE_SAMPLE_INVALID'});
       assert.equal(await readFile(join(tasteDir(f), 'two.json'), 'utf8'), '{', 'an unreadable sample is never overwritten');
       assert.match((await review(f, [], {seed: 'three'})).printed, /Warning: Skipped unreadable taste sample two\.json/u);
+      await mkdir(join(tasteDir(f), 'folder.json'));
+      await assert.rejects(review(f, ['k'], {seed: 'folder'}), {code: 'TASTE_SAMPLE_INVALID'}, 'a sample that cannot be opened is unreadable too');
+    });
+    await withRepo(async f => {
+      const lines = n => Array.from({length: n}, (_, i) => `export const line${i} = ${i};\n`).join('');
+      const before = await step(f, {'src/before.ts': lines(100)}, 'SECRET-MESSAGE before');
+      f.git('mv', 'src/before.ts', 'src/after.ts');
+      const moved = await step(f, {'src/after.ts': lines(101)}, 'SECRET-MESSAGE moved');
+      await backfillReceipt(f, {id: receiptId(1), target: before, candidate: moved, tasks: ['task-secret-1'], createdAt: daysAgo(1)});
+      const {tasteDiffArgs} = await load('runtime/src/taste/review.js', 'tasteDiffArgs');
+      const [item] = (await review(f, [])).shown;
+      assert.deepEqual([item.files, item.added, item.removed], [['src/after.ts', 'src/before.ts'], 1, 0], 'a moved file counts only the lines that changed');
+      assert.match(execFileSync('git', tasteDiffArgs(item), {cwd: f.root, encoding: 'utf8'}), /rename from src\/before\.ts/u, 'and is shown as a move');
     });
     await withRepo(async f => {
       await deliveries(f);
@@ -206,6 +219,15 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
       assert.deepEqual([items.length, items.every(i => i.verdict === 'keep')], [13, true], 'every typed verdict is stored, also after a pager that left early');
       assert.equal((await readFile(log, 'utf8')).split('\n').filter(l => l.includes('diff --git')).length, 13, 'each diff went through the configured pager');
       assert.doesNotMatch(run.stdout, /SECRET-MESSAGE|cannot be shown/u);
+
+      // More path bytes than one command can take: the first delivery is passed over, the second still judged.
+      await writeFile(join(tasteDir(f), 'long.json'), JSON.stringify({schemaVersion: 1, seed: 'long', createdAt: new Date().toISOString(),
+        items: items.slice(0, 2).map(({verdict: _, ...item}, i) => i === 0 ? {...item, files: ['x'.repeat(3_000_000)]} : item)}), {mode: 0o600});
+      const long = spawnSync('python3', [driver, process.execPath, bin, 'taste', 'review', '--seed', 'long'], {cwd: f.root, encoding: 'utf8',
+        env: {...env, TERM: 'xterm', GIT_PAGER: 'cat > /dev/null'}, timeout: 60_000});
+      assert.equal(long.status, 0, long.stdout.slice(-2000) + long.stderr);
+      assert.match(long.stdout, /Delivery 1 of 2[^]*cannot be shown[^]*Delivery 2 of 2[^]*1 of 2 could not be shown/u);
+      assert.deepEqual((await stored(f, 'long')).items.map(i => i.verdict), [undefined, 'keep']);
     }
 
     const {COMMAND_HELP_TEXT} = await load('packages/cli/src/cli.js');

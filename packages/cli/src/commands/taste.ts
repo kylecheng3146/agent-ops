@@ -2,7 +2,7 @@ import {spawn} from "node:child_process";
 import {createInterface} from "node:readline";
 
 import {AgentOpsError} from "../../../../runtime/src/fs/paths.js";
-import {reviewTaste, type TasteItem} from "../../../../runtime/src/taste/review.js";
+import {reviewTaste, tasteDiffArgs, type TasteItem} from "../../../../runtime/src/taste/review.js";
 import type {GitRunner} from "../../../../runtime/src/verify/change-surface.js";
 import {okEnvelope, type CliEnvelope} from "../output.js";
 
@@ -13,10 +13,11 @@ function showDiff(top: string, item: TasteItem): Promise<boolean> {
     const ignore = (): void => undefined;
     process.on("SIGINT", ignore);
     const done = (ok: boolean): void => { process.removeListener("SIGINT", ignore); resolve(ok); };
-    const child = spawn("git", ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", item.target, item.candidate, "--", ...item.files],
-      {cwd: top, stdio: "inherit"});
-    child.once("error", () => done(false));
-    child.once("close", (code, signal) => done(code === 0 || code === 141 || signal === "SIGPIPE"));
+    try {
+      const child = spawn("git", tasteDiffArgs(item), {cwd: top, stdio: "inherit"});
+      child.once("error", () => done(false));
+      child.once("close", (code, signal) => done(code === 0 || code === 141 || signal === "SIGPIPE"));
+    } catch { done(false); } // Too many paths for one command: spawn throws at once.
   });
 }
 
