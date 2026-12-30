@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import type {AgentOpsConfig, VerificationCommand} from "../contracts.js";
 import {sha256} from "../fs/hash.js";
-import {AgentOpsError, resolveContainedPath} from "../fs/paths.js";
+import {AgentOpsError} from "../fs/paths.js";
 import {removeTemporary} from "../fs/temporary.js";
 import {redactSecrets} from "../security/redact.js";
 import {cloneQaCheckout} from "../qa/session.js";
@@ -12,7 +12,7 @@ import {replayEnvironment} from "../verify/acceptance-replay.js";
 import {collectChangeSurface, resolveGitCommit, type GitRunner} from "../verify/change-surface.js";
 import {executeConfiguredCommand} from "../verify/command-executor.js";
 import {runVerificationCommand, type VerificationProcessRunner} from "../verify/spawn.js";
-import {onlyIndex, samplePathProblem, withoutCase} from "./classify.js";
+import {lineAt, onlyIndex, samplePathProblem, withoutCase} from "./classify.js";
 import {regularFile, trackedPaths} from "./inventory.js";
 import {proseReportPath, readProseReport, updateProseReport, type ProseClaim, type ProseEntry, type ProseReport, type ProseSample} from "./store.js";
 
@@ -25,12 +25,12 @@ export function withoutQuote(source: string, quote: string): string {
   const lineEnd = rest.search(/\n|$/u);
   if (/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?$/u.test(before) && rest.slice(0, lineEnd).trim() === "") {
     const head = source.slice(0, lineStart), tail = rest.slice(lineEnd + 1);
-    const blankBefore = head === "" || /\n[ \t]*\n$/u.test(head), blankAfter = /^[ \t]*\n/u.test(tail);
-    if (blankBefore && blankAfter) return head + tail.replace(/^[ \t]*\n/u, "");
-    return blankBefore && tail === "" ? head.replace(/\n[ \t]*\n$/u, "\n") : head + tail;
+    const blankBefore = head === "" || /\n[ \t\r]*\n$/u.test(head), blankAfter = /^[ \t\r]*\n/u.test(tail);
+    if (blankBefore && blankAfter) return head + tail.replace(/^[ \t\r]*\n/u, "");
+    return blankBefore && tail === "" ? head.replace(/\n[ \t\r]*\n$/u, "\n") : head + tail;
   }
   // Inside a line: one of the two spaces around the quote goes too.
-  return / $/u.test(before) && /^(?: |\n|$)/u.test(rest) ? source.slice(0, at - 1) + rest
+  return / $/u.test(before) && /^(?: |\r|\n|$)/u.test(rest) ? source.slice(0, at - 1) + rest
     : before === "" && rest.startsWith(" ") ? source.slice(0, at) + rest.slice(1) : source.slice(0, at) + rest;
 }
 
@@ -72,8 +72,9 @@ export interface EnforceResult {
 }
 
 type SampleKind = "compliant" | "violating";
+interface SampleRun {readonly status: string; readonly failureClass: string}
 
-async function runSample(options: EnforceOptions, commit: string, verifier: VerificationCommand, sample: readonly ProseSample[]): Promise<{status: string; failureClass: string}> {
+async function runSample(options: EnforceOptions, commit: string, verifier: VerificationCommand, sample: readonly ProseSample[]): Promise<SampleRun> {
   const directory = await mkdtemp(join(tmpdir(), "agent-ops-prose-"));
   try {
     const checkout = join(directory, "repository");
@@ -87,11 +88,13 @@ async function runSample(options: EnforceOptions, commit: string, verifier: Veri
       if (result.status !== "PASS") return {status: "UNKNOWN", failureClass: "setup-failed"};
     }
     for (const file of sample) {
-      const path = await resolveContainedPath(checkout, file.path);
-      await mkdir(dirname(path), {recursive: true});
-      // Setup may have generated this path; a sample never replaces a file.
-      try { await writeFile(path, file.content, {flag: "wx"}); }
-      catch { return {status: "UNKNOWN", failureClass: "sample-not-writable"}; }
+      // Setup may have generated this path or a link on the way; a sample never replaces or follows one. The reason names no path.
+      try {
+        if (await regularFile(checkout, file.path) !== null) throw new Error("exists");
+        const path = join(checkout, ...file.path.split("/"));
+        await mkdir(dirname(path), {recursive: true});
+        await writeFile(path, file.content, {flag: "wx"});
+      } catch { return {status: "UNKNOWN", failureClass: "sample-not-writable"}; }
     }
     const {status, failureClass} = await executeConfiguredCommand(verifier, {...shared, trusted: options.trusted});
     // Only the verifier's own verdict counts: a timeout or a kill says nothing about the rule.
@@ -126,7 +129,9 @@ export async function enforceProse(options: EnforceOptions): Promise<EnforceResu
   for (const sample of claim.compliant) if (samplePathProblem(sample.path, existing) !== null || await regularFile(options.root, sample.path) !== null)
     throw new AgentOpsError("PROSE_STALE", `The hidden sample writes a file that exists by now, so it proves nothing. Run prose check ${path} --yes for a new one. The text stays.`);
   const run = async (kind: SampleKind) => await runSample(options, commit, verifier, claim[kind]!);
-  const [compliant, violating] = await Promise.all([run("compliant"), run("violating")]);
+  // Both must settle before an error leaves here: bin exits at once after an interrupt, and each run still has a clone to remove.
+  const runs = await Promise.allSettled([run("compliant"), run("violating")]);
+  const [compliant, violating] = runs.map(result => {if (result.status === "rejected") throw result.reason; return result.value;}) as [SampleRun, SampleRun];
   const keep = "The text stays.";
   if (compliant.status === "UNKNOWN" || violating.status === "UNKNOWN")
     throw new AgentOpsError("PROSE_PROOF_UNAVAILABLE", `${verifier.id} gave no result in a clean clone (${compliant.status === "UNKNOWN" ? compliant.failureClass : violating.failureClass}). ${keep}`);
@@ -143,7 +148,11 @@ export async function enforceProse(options: EnforceOptions): Promise<EnforceResu
     const current = files[path];
     if (current === undefined) return;
     files[path] = {...current, ...(why === undefined && current.sha256 === sha256(before) ? {sha256: sha256(after)} : {}),
-      claims: current.claims.map(other => other.id === claim.id && why === undefined ? {...other, proof} : other)};
+      claims: current.claims.map(other => {
+        if (why !== undefined) return other;
+        const at = other.proof === undefined ? onlyIndex(after, other.quote) : null;
+        return other.id === claim.id ? {...other, proof} : at === null ? other : {...other, line: lineAt(after, at)};
+      })};
   });
   return {path, quote: claim.quote, outcome: why === undefined ? "deleted" : "advice", ...(why === undefined ? {} : {why})};
 }

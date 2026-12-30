@@ -106,11 +106,12 @@ export const proseChecks = {
     assert.equal(data.files.find(file => file.path === 'docs/deep.txt').bytes, 6);
     assert.match(data.text, /always +6 {2}docs\/deep\.txt/u);
     assert.match(data.text, /\.agent-ops\/CLAUDE\.md {2}\(generated/u);
+    assert.match((await f.prose({action: 'check', prosePaths: ['./']})).data.text, /classifies 10 of them/u, 'the root stands for every file that is not generated');
   }, {
     'CLAUDE.md': 'Rules.\n@docs/rules.md\n@.agent-ops/CLAUDE.md\n@src/a.js\n@../outside.md\n`@docs/inline.md`\n```\n@docs/fenced.md\n```\n',
     'GEMINI.md': 'G\n', 'docs/rules.md': 'See @deep.txt\n', 'docs/deep.txt': 'Deep.\n', 'docs/inline.md': 'x\n', 'docs/fenced.md': 'x\n',
     '.claude/rules/all.md': 'All.\n', '.claude/rules/web.md': '---\npaths: web/**\n---\nWeb.\n',
-    '.cursor/rules/on.mdc': '---\nalwaysApply: true\n---\nOn.\n', '.cursor/rules/off.mdc': '---\ndescription: d\nalwaysApply: false\n---\nOff.\n',
+    '.cursor/rules/on.mdc': '---\nalwaysApply: true\n---\nOn.\n', '.cursor/rules/off.mdc': '---\r\ndescription: d\r\nalwaysApply: false\r\n---\r\nOff.\r\n',
     '.claude/skills/ship/SKILL.md': 'Ship.\n', 'packages/web/CLAUDE.md': 'Nested.\n'
   }),
 
@@ -179,6 +180,10 @@ export const proseChecks = {
       [[{...judgment, file: 'other.md'}], /names no file of DATA/u]
     ]) assert.ok((await judge(claims)).problems.some(problem => reason.test(problem)), String(reason));
     assert.ok((await judgeProse(context, files, null)).problems.length > 0);
+    for (const path of ['src/a|b.js', 'src/end.', 'src/con.js']) await falls(both(path), /sample path that is not allowed/u);
+    const crlf = [{...files[0], text: '---\r\nx: 1\r\n---\r\nOne.\r\n\r\nTwo.\r\nStill two.\r\n\r\nThree.\r\n'}];
+    assert.deepEqual((await judgeProse(context, crlf, {claims: [{...judgment, quote: 'One.'}]})).claims.get('CLAUDE.md').map(claim => [claim.quote, claim.line]),
+      [['One.', 4], ['Two.\r\nStill two.', 6], ['Three.', 9]], 'CRLF paragraphs keep their own fallback');
   }, {'GEMINI.md': 'G\n'}),
 
   'prose-classify-retry-fallback': async () => await withRepo(async f => {
@@ -244,7 +249,7 @@ export const proseChecks = {
     for (const [source, quote, expected] of [
       ['a\n\nb\n\nc\n', 'b', 'a\n\nc\n'], ['a\n\nb\n', 'b', 'a\n'], ['b\n\nc\n', 'b', 'c\n'], ['- a\n- b\n- c\n', 'b', '- a\n- c\n'],
       ['1. a\n2. b\n', '2. b', '1. a\n'], ['One. Two. Three.\n', 'Two.', 'One. Three.\n'], ['One. Two.\n', 'Two.', 'One.\n'], ['One. Two.\n', 'One.', 'Two.\n'],
-      ['a\nb\nc\n', 'b', 'a\nc\n'], ['x x\n', 'x', 'x x\n']
+      ['a\nb\nc\n', 'b', 'a\nc\n'], ['a\r\n\r\n- b\r\n\r\nc\r\n', 'b', 'a\r\n\r\nc\r\n'], ['One. Two.\r\n', 'Two.', 'One.\r\n'], ['x x\n', 'x', 'x x\n']
     ]) assert.equal(withoutQuote(source, quote), expected, JSON.stringify([source, quote]));
     await f.prose({action: 'check', yes: true}, [GOOD]);
     await f.commit({'check.mjs': CHECK});
@@ -257,6 +262,7 @@ export const proseChecks = {
     const shown = await f.prose({action: 'show'});
     assert.match(shown.data.text, /0 enforceable, 1 judgment, 1 deleted after proof\n/u);
     const claim = shown.data.report['CLAUDE.md'].claims[0];
+    assert.deepEqual(shown.data.report['CLAUDE.md'].claims.slice(1).map(other => other.line), [3, 5], 'the lines of the remaining claims follow the deletion');
     assert.deepEqual([claim.proof.verifier, claim.proof.commit], ['owner', head]);
     await refused(f.prose({action: 'enforce', proseClaim: claim.id, proseVerifier: 'owner'}), 'PROSE_ALREADY_ENFORCED');
   }),
@@ -347,6 +353,13 @@ export const proseChecks = {
     await keep(enforce({config: echo(0)}));
     await keep(enforce({}));
     assert.ok(outputs.at(-1).includes('PROSE_ENFORCED'));
+    // Framework names that are unusual but ordinary: written, proven, never printed.
+    const odd = content => [{path: 'src/routes/[slug] (shop)/+hidden-sample-7f3.js', content}];
+    f.git('checkout', '-q', '--', 'CLAUDE.md');
+    await keep(f.prose({action: 'check', yes: true}, [{claims: [{...enforceable, compliant: odd('// owner: hidden-owner\n'), violating: odd('hidden-body\n')}, judgment, restates]}]));
+    const walk = "for (const n of require('fs').readdirSync('src/routes', {recursive: true})) if (/js$/.test(n)) {const t = require('fs').readFileSync('src/routes/' + n, 'utf8'); console.log(n, t); if (!t.startsWith('// owner:')) process.exit(1);}";
+    await keep(enforce({config: configOf([verifier('owner', ['-e', walk])])}));
+    assert.ok(outputs.at(-1).includes('PROSE_ENFORCED'), outputs.at(-1));
     for (const output of outputs) assert.doesNotMatch(output, /hidden-sample-7f3|hidden-owner|hidden-body/u);
     assert.ok(outputs[0].includes('"hiddenSample":true') && outputs[0].includes('runs the check on hidden samples'));
   }),

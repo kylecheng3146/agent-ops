@@ -58,7 +58,7 @@ export function importsOf(path: string, text: string): string[] {
 }
 
 function alwaysRule(text: string): boolean {
-  const front = /^---\n([\s\S]*?)\n---/u.exec(text)?.[1];
+  const front = /^---\r?\n([\s\S]*?)\n---/u.exec(text)?.[1];
   return front === undefined || (/^alwaysApply:\s*true\b/mu.test(front) || !/^(?:paths|globs|alwaysApply|description):/mu.test(front));
 }
 
@@ -105,7 +105,7 @@ export async function selectProse(root: string, git: GitRunner, requested: reado
   const inventory = await proseInventory(root, git, wanted.filter(path => tracked.has(path) && /\.(?:md|mdc|txt)$/u.test(path)));
   const selected = new Map<string, ProseFile>();
   for (const path of wanted) {
-    const hits = inventory.filter(file => file.path === path || file.path.startsWith(`${path}/`));
+    const hits = inventory.filter(file => path === "." ? !file.generated : file.path === path || file.path.startsWith(`${path}/`));
     if (hits.length === 0) throw new AgentOpsError("PROSE_PATH_UNKNOWN", `${path} is not an instruction file, a directory with one, or a tracked .md, .mdc or .txt file of this repository.`);
     for (const file of hits) selected.set(file.path, file);
   }

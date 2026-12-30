@@ -62,8 +62,8 @@ const AUTOLOADED = /^(?:package(?:-lock)?\.json|[^/]*\.config\.[^/]+|[tj]sconfig
  */
 export function samplePathProblem(path: string, existing: ReadonlySet<string>): string | null {
   const segments = path.split("/");
-  if (path === "" || /[\0\\:]/u.test(path) || posix.normalize(path) !== path ||
-    segments.some(segment => segment === "" || segment.startsWith(".") || segment.toLowerCase() === "node_modules") || AUTOLOADED.test(segments.at(-1)!)) return "has a sample path that is not allowed";
+  if (path === "" || /[\u0000-\u001f\\:<>"|?*]/u.test(path) || posix.normalize(path) !== path ||
+    segments.some(segment => segment === "" || segment.startsWith(".") || /[. ]$/u.test(segment) || /^(?:aux|con|nul|prn|com\d|lpt\d)(?:\.|$)/iu.test(segment) || segment.toLowerCase() === "node_modules") || AUTOLOADED.test(segments.at(-1)!)) return "has a sample path that is not allowed";
   return existing.has(path.toLowerCase()) ? "has a sample path that already exists" : null;
 }
 export const withoutCase = (paths: Iterable<string>): Set<string> => new Set([...paths].map(path => path.toLowerCase()));
@@ -109,10 +109,10 @@ async function claimProblem(context: ProseContext, claim: Record<string, unknown
 
 /** Paragraphs that say something: no headings, frontmatter, or lines that only import a file. */
 function paragraphs(source: string): {start: number; end: number}[] {
-  const body = withoutCode(source), front = /^---\n[\s\S]*?\n---(?:\n|$)/u.exec(source)?.[0].length ?? 0;
+  const body = withoutCode(source), front = /^---\r?\n[\s\S]*?\n---\r?(?:\n|$)/u.exec(source)?.[0].length ?? 0;
   const found: {start: number; end: number}[] = [];
-  for (const match of source.matchAll(/\S(?:[^\n]|\n(?![ \t]*(?:\n|$)))*/gu)) {
-    const start = match.index, end = start + match[0].length;
+  for (const match of source.matchAll(/\S(?:[^\n]|\n(?![ \t\r]*(?:\n|$)))*/gu)) {
+    const start = match.index, end = start + match[0].trimEnd().length;
     if (start < front) continue;
     const lines = match[0].split("\n").filter(line => !/^\s*(?:#{1,6}\s.*|@\S+|<!--.*-->|[-=*_]{3,})\s*$/u.test(line));
     if (lines.join("").trim() !== "" && body.slice(start, end) !== undefined) found.push({start, end});
@@ -120,7 +120,7 @@ function paragraphs(source: string): {start: number; end: number}[] {
   return found;
 }
 
-const line = (source: string, at: number): number => source.slice(0, at).split("\n").length;
+export const lineAt = (source: string, at: number): number => source.slice(0, at).split("\n").length;
 const claimId = (path: string, quote: string): string => sha256(`${path}\0${quote}`).slice(0, 12);
 
 /** Turns one answer into claims, plus a reason for each part of it that cannot be used. */
@@ -139,7 +139,7 @@ export async function judgeProse(context: ProseContext, files: readonly ProseFil
     taken.get(file.path)!.push(range);
     const problem = !CLASSES.includes(row.class as ProseClass) ? "has an unknown class" : !text(row.reason, 4096) ? "has no reason" : await claimProblem(context, row);
     if (problem !== null) problems.push(`${name} ${problem}`);
-    const base = {id: claimId(file.path, quote), quote, line: line(file.text, start), reason: typeof row.reason === "string" ? row.reason.slice(0, 4096) : ""};
+    const base = {id: claimId(file.path, quote), quote, line: lineAt(file.text, start), reason: typeof row.reason === "string" ? row.reason.slice(0, 4096) : ""};
     claims.get(file.path)!.push(problem !== null ? {...base, class: "judgment", fallback: problem}
       : row.class === "restates" ? {...base, class: "restates", evidence: row.evidence as {path: string; quote: string}}
       : row.class === "enforceable" ? {...base, class: "enforceable", check: row.check as string,
@@ -150,7 +150,7 @@ export async function judgeProse(context: ProseContext, files: readonly ProseFil
     if (taken.get(file.path)!.some(other => start < other.end && other.start < end)) continue;
     const quote = file.text.slice(start, end);
     problems.push(`${file.path} ${short(quote)} has no claim`);
-    claims.get(file.path)!.push({id: claimId(file.path, quote), class: "judgment", quote, line: line(file.text, start), reason: "", fallback: "has no claim"});
+    claims.get(file.path)!.push({id: claimId(file.path, quote), class: "judgment", quote, line: lineAt(file.text, start), reason: "", fallback: "has no claim"});
   }
   for (const list of claims.values()) list.sort((a, b) => a.line - b.line);
   return {claims, problems};
