@@ -303,7 +303,7 @@ export async function runCriteriaReview(options: CriteriaReviewOptions): Promise
     if (options.target === undefined) {
       report = {...report, status: "NOT_RUN", code: options.unavailableCode ?? "CRITERIA_REVIEW_UNCONFIGURED"};
     } else {
-      const prompt = criteriaReviewPrompt(snapshot);
+      const tasted = criteriaReviewPrompt(snapshot), prompt = Buffer.byteLength(tasted) > 64 * 1024 ? criteriaReviewPrompt(Object.fromEntries(Object.entries(snapshot).filter(([key]) => key !== "tasteNotes"))) : tasted; // notes are optional: drop them, never refuse
       if (Buffer.byteLength(prompt) > 64 * 1024) throw new AgentOpsError("CRITERIA_REVIEW_INPUT_TOO_LARGE", "Criteria input exceeds 64 KiB.");
       directory = await mkdtemp(join(tmpdir(), "agent-ops-criteria-"));
       const invocation = buildTargetInvocation({target: options.target, prompt, responseSchema: history.length === 0 ? CRITERIA_REVIEW_SCHEMA : historicalAdviceSchema(CRITERIA_REVIEW_SCHEMA),

@@ -423,3 +423,22 @@ test("owner taste notes reach the advisor DATA newest first, capped, redacted an
     assert.equal(view.stale, false);
   } finally {await Promise.all([root, common].map(path => rm(path, {recursive: true, force: true})));}
 });
+
+test("taste notes that would push the advisory over its prompt limit are dropped instead of refusing it", async () => {
+  const root = await fixture(), common = await fixture();
+  const dir = join(common, "agent-ops", "taste");
+  try {
+    await mkdir(dir, {recursive: true});
+    await writeFile(join(dir, "s.json"), JSON.stringify({schemaVersion: 1, seed: "s", createdAt: "2026-01-01T00:00:00.000Z",
+      items: Array.from({length: 10}, (_, n) => ({receipt: `r-${n}`, taskIds: [], target: "a".repeat(40), candidate: "b".repeat(40),
+        files: ["src/a.ts"], added: 1, removed: 0, verdict: "restructure", note: `Fabricated shape ${n}. ` + "w".repeat(470)}))}), {mode: 0o600});
+    const base = Buffer.byteLength(criteriaReviewPrompt(criteriaSnapshot(task)));
+    const near = {...task, intent: (task.intent ?? "") + " " + "v".repeat(64 * 1024 - 1_000 - base)};
+    assert.ok(Buffer.byteLength(criteriaReviewPrompt(criteriaSnapshot(near))) <= 64 * 1024, "the prompt fits without notes");
+    const requests: ProcessRequest[] = [];
+    const view = await runCriteriaReview({root, task: near, target: "codex", commonDir: common, runner: runner(requests)});
+    assert.equal(view.report.status, "COMPLETED", JSON.stringify(view.report));
+    assert.equal(requests.length, 1);
+    assert.doesNotMatch(requests[0]!.stdin!, /Fabricated shape|DATA tasteNotes/, "the notes are left out of the oversize prompt");
+  } finally {await Promise.all([root, common].map(path => rm(path, {recursive: true, force: true})));}
+});

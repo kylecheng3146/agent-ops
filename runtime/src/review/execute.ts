@@ -1270,7 +1270,7 @@ export function createReviewExecutor(
     const binding = sha256(JSON.stringify({ primaryPrompt, targets: plannedTargets,
       model: options.model ?? null, effort: options.effort ?? null,
       ...(options.independence === undefined ? {} : {independence: options.independence, host: host ?? null,
-        configuredTargets: options.targets, invocation: request.invocation}) }));
+        configuredTargets: options.targets, invocation: { ...request.invocation, taste: undefined }}) })); // a new taste note keeps saved rounds
     const journal = options.checkpoints;
     let saved: ReviewCheckpoint | null = null;
     let quotaAttempts: readonly ReviewAttempt[] = [];
@@ -1528,10 +1528,9 @@ export function createReviewExecutor(
       }
     }
 
-    const adversarialPrompt = buildAdversarialPrompt(
-      { ...request.invocation, harness: adversarialTarget },
-      primaryReport
-    );
+    // Taste notes are optional reminders: an oversize round 2 drops them instead of stopping.
+    const adversarialFor = (taste?: readonly string[]) => buildAdversarialPrompt({ ...request.invocation, harness: adversarialTarget, ...(taste && { taste }) }, primaryReport);
+    const tasted = adversarialFor(), adversarialPrompt = Buffer.byteLength(tasted, "utf8") > MAX_ADVERSARIAL_PROMPT_BYTES ? adversarialFor([]) : tasted;
     if (Buffer.byteLength(adversarialPrompt, "utf8") > MAX_ADVERSARIAL_PROMPT_BYTES) {
       const diagnostic = `the redacted primary report exceeds ${MAX_ADVERSARIAL_PROMPT_BYTES} bytes`;
       attempts.push({

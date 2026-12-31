@@ -393,6 +393,17 @@ test("a second target re-checks a PASS and can uphold it", async () => {
   assert.ok(progress.some((line) => /upheld the PASS/.test(line)));
 });
 
+test("taste notes that would push round 2 over its prompt limit are dropped instead of stopping the review", async () => {
+  const { runner, attempts } = fakeRunner([{ stdout: passing("claude") }, { stdout: passing("codex") }]);
+  const execute = createReviewExecutor({ targets: ["claude", "codex"], cwd: scratchRoot, runner, env: {}, probeBind: async () => true });
+  const oversize = request();
+  const result = await execute({ ...oversize, invocation: { ...oversize.invocation, taste: ["Fabricated note. " + "z".repeat(140 * 1024)] } });
+  assert.equal(result.status, "PASS", JSON.stringify(result));
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[1]?.stdin ?? "", /BEGIN_PRIOR_REVIEW/);
+  assert.doesNotMatch(attempts[1]?.stdin ?? "", /Fabricated note|UNTRUSTED_TASTE_NOTES/, "the oversize notes are left out of round 2");
+});
+
 test("a refuted PASS becomes FAIL and keeps both reports", async () => {
   const { result, progress } = await run(
     ["claude", "codex"],

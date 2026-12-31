@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import type { ReviewTargetId } from "../../runtime/src/contracts.js";
+import type { ReviewIndependencePolicy, ReviewTargetId } from "../../runtime/src/contracts.js";
 import { sha256 } from "../../runtime/src/fs/hash.js";
 import { reviewReportDigest } from "../../runtime/src/review/attestation.js";
 import { createReviewExecutor, type ReviewCheckpointJournal } from "../../runtime/src/review/execute.js";
@@ -51,7 +51,7 @@ const request: ReviewExecutionRequest = { readOnly: true, invocation: { harness:
   packet: { request: "Review it.", criteria: [{ id: "tests", description: "The test suite passes." }], artifactRefs: [], evidenceRequirements: [] } } };
 
 async function fixture(check: (f: { root: string; repository: FileRunRepository; runId: string; journal: ReviewCheckpointJournal;
-  review: (script: readonly Step[], native?: boolean) => Promise<{ result: Awaited<ReturnType<ReturnType<typeof createReviewExecutor>>>; calls: string[] }>;
+  review: (script: readonly Step[], native?: boolean, extra?: { request?: ReviewExecutionRequest; independence?: ReviewIndependencePolicy }) => Promise<{ result: Awaited<ReturnType<ReturnType<typeof createReviewExecutor>>>; calls: string[] }>;
   saved: () => Promise<string[]> }) => Promise<void>): Promise<void> {
   const root = await realpath(await mkdtemp(join(tmpdir(), "agent-ops-checkpoint-")));
   try {
@@ -63,11 +63,11 @@ async function fixture(check: (f: { root: string; repository: FileRunRepository;
     const journal = runReviewCheckpoints(repository, state);
     const directory = join(root, "agent-ops/runs", state.runId, "final-review");
     await check({ root, repository, runId: state.runId, journal,
-      review: async (script, native = true) => {
+      review: async (script, native = true, extra = {}) => {
         const { runner, calls } = scripted(script);
         const execute = createReviewExecutor({ targets: ["codex", "claude"], cwd: root, runner, env: {}, probeBind: async () => true,
-          timeoutMs: 120_000, ...(native ? { checkpoints: journal } : {}) });
-        return { result: await execute(request), calls };
+          timeoutMs: 120_000, ...(native ? { checkpoints: journal } : {}), ...(extra.independence && { independence: extra.independence }) });
+        return { result: await execute(extra.request ?? request), calls };
       },
       saved: async () => (await readdir(directory).catch(() => [])).map(name => join(directory, name)) });
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -103,6 +103,19 @@ test("an interrupted second round resumes from the saved primary PASS with no se
     assert.equal(third.result.status, "PASS");
     assert.deepEqual(third.calls, [], "a saved complete pair costs no model call");
     assert.deepEqual(third.result.attempts!.map(a => a.sessionId), second.result.attempts!.map(a => a.sessionId));
+  });
+});
+
+test("a taste note recorded between interruption and resume keeps the saved primary PASS under an independence policy", async () => {
+  await fixture(async ({ review }) => {
+    const tasted = (taste: readonly string[]): ReviewExecutionRequest => ({ ...request, invocation: { ...request.invocation, taste } });
+    const policy = { independence: "prefer-independent" as const };
+    const first = await review([{ stdout: answer("PASS", "codex") }, dropped], true, { ...policy, request: tasted(["Fabricated note one."]) });
+    assert.equal(first.result.status, "NOT_RUN");
+    const second = await review([{ stdout: answer("PASS", "claude") }], true,
+      { ...policy, request: tasted(["Fabricated note two.", "Fabricated note one."]) });
+    assert.equal(second.result.status, "PASS", JSON.stringify(second.result));
+    assert.deepEqual(second.calls, ["claude"], "a changed taste list is not part of the checkpoint binding");
   });
 });
 
