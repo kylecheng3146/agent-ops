@@ -4,7 +4,9 @@ import {join} from "node:path";
 import {loadReceipts, productPath} from "../escape/link.js";
 import {sha256} from "../fs/hash.js";
 import {AgentOpsError} from "../fs/paths.js";
+import {evaluateGuardrail} from "../guardrails/evaluate.js";
 import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../security/permissions.js";
+import {redactSecrets} from "../security/redact.js";
 import type {GitRunner} from "../verify/change-surface.js";
 
 /** At least this share of a sample must need no structural rewrite, over at least this many verdicts. */
@@ -72,6 +74,20 @@ export async function readTasteSamples(commonDir: string, warnings: string[]): P
     } catch { warnings.push(`Skipped unreadable taste sample ${seed}.json.`); }
   }
   return samples.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * The owner's restructure notes, newest sample first, as untrusted reminders for the criteria
+ * advisory and round 2 review. Every path, not only matching ones: a note names a shape to avoid
+ * anywhere. Fail-open: an unreadable store or sample costs only its notes.
+ */
+export async function tasteNotes(commonDir: string, limit = 10): Promise<string[]> {
+  const samples = await readTasteSamples(commonDir, []).catch(() => [] as TasteSample[]);
+  return samples.reverse().flatMap(s => s.items.flatMap(i => i.verdict === "restructure" && typeof i.note === "string" ? [i.note] : []))
+    // Redact before the cut so a secret cannot straddle it; drop what the review guardrail would still refuse.
+    .map(note => redactSecrets(note.trim()).slice(0, 500)).filter(note => note.length > 0 &&
+      evaluateGuardrail({kind: "content", content: note, scope: "review-packet"}).action !== "block")
+    .slice(0, limit);
 }
 
 /** One set of arguments for the shown diff and its size, so the two agree, renames included. */

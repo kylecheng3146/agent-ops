@@ -323,7 +323,12 @@ A surface escape SHOULD become a proven, tracked rule, and learned rules MUST on
   A person MUST give the verdicts in a terminal; an agent MUST NOT. The
   Taste section of `agent-ops escapes` lists the samples and judges the
   target, 80% keep, on the newest sample with at least 10 verdicts. It calls
-  no model and no gate reads it.
+  no model. The criteria advisory and the round 2 review read the ten newest
+  restructure notes, redacted, from every sample in the Git common dir, as
+  untrusted reminders: the advisory may recommend a criterion that keeps a
+  noted shape in one place, and round 2 reports a repeat as a non-blocking
+  minor finding. Notes never change a verdict or a task contract, and an
+  unreadable store only drops them.
 - R2 supersedes the phase-2 `surface.aliases` config (now tracked rules) and
   `surface stats` (now `agent-ops escapes`).
 

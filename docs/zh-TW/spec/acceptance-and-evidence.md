@@ -230,7 +230,10 @@ surface 逃逸 SHOULD 變成已證明、受追蹤的規則；學到的規則 MUS
   receipt 隨機抽出已完成的交付，只顯示產品程式的 diff，不顯示 task、目標或 commit
   message，並記錄 `keep` 或 `would restructure` 與選填的備註。判定必須由人在終端機
   作答，agent 不得代答。`agent-ops escapes` 的 Taste 段落列出各樣本，並以最新一組至少
-  10 個判定的樣本判斷是否達到 80% keep 的目標。它不呼叫模型，也沒有關卡讀取結果。
+  10 個判定的樣本判斷是否達到 80% keep 的目標。它不呼叫模型。criteria advisory 與第二輪
+  審查會從 Git common dir 的所有樣本讀取最新 10 則 restructure 備註（已遮蔽），作為不可信
+  的提醒：advisory 可建議一條把該結構集中在一處的準則，第二輪審查把重犯列為不阻擋的
+  minor finding。備註從不改變判定或 task contract，讀不到時只是略過。
 - R2 取代 phase-2 的 `surface.aliases` 設定（改為受追蹤規則）與 `surface stats`
   （改為 `agent-ops escapes`）。
 

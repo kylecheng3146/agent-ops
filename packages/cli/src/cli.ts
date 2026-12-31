@@ -219,7 +219,9 @@ Git's own pager.
   s  show it again    q  quit; every verdict is already saved
 
 The target is 80% keep over at least 10 verdicts. agent-ops escapes shows the
-result with the task IDs and notes. No model is called and no gate reads it.
+result with the task IDs and notes. No model is called. The criteria advisory
+and the round 2 review read the newest restructure notes as non-blocking
+reminders.
   --n <1-50>       deliveries to draw (default 10)
   --since <days>d  only deliveries finished in the last <days> days (default 30d)
   --seed <name>    names the sample (default today's UTC date); the same name

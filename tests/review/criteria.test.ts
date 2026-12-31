@@ -7,6 +7,7 @@ import test from "node:test";
 import type {AgentTask} from "../../runtime/src/contracts.js";
 import {runCriteriaReview, readCriteriaReview, criteriaSnapshot, criteriaReviewPrompt, renderCriteriaReview, revisionReviewDue, validateCriteriaAdvice} from "../../runtime/src/review/criteria.js";
 import {AgentOpsError} from "../../runtime/src/fs/paths.js";
+import {tasteNotes} from "../../runtime/src/taste/review.js";
 import {taskContractHash} from "../../runtime/src/task/contract.js";
 import type {ProcessRequest, VerificationProcessRunner} from "../../runtime/src/verify/spawn.js";
 import {findReviewAttestation} from "../../runtime/src/review/attestation.js";
@@ -380,4 +381,45 @@ test("buildEscapesReport filters gate-catch events to known repository task IDs"
   } finally {
     await Promise.all([root, home].map(path => rm(path, {recursive: true, force: true})));
   }
+});
+
+test("owner taste notes reach the advisor DATA newest first, capped, redacted and without staling the criteria", async () => {
+  const root = await fixture(), common = await fixture();
+  const dir = join(common, "agent-ops", "taste");
+  const item = (n: number, extra: Record<string, unknown>) =>
+    ({receipt: `r-${n}`, taskIds: [], target: "a".repeat(40), candidate: "b".repeat(40), files: ["src/a.ts"], added: 1, removed: 0, ...extra});
+  const sample = (seed: string, createdAt: string, items: unknown[]) =>
+    writeFile(join(dir, `${seed}.json`), JSON.stringify({schemaVersion: 1, seed, createdAt, items}), {mode: 0o600});
+  // Built at runtime so no credential-shaped literal is committed; the redactor misses this key, the guardrail does not.
+  const leaked = "aws_secret_" + "access_key=" + "Q8f2Lm9Zr4Tx7Kp1Wv6Yb3Nc5Hd0Js";
+  const straddle = "y".repeat(490) + " sk-" + "Z".repeat(30);
+  try {
+    assert.deepEqual(await tasteNotes(common), [], "a missing store has no notes");
+    const none = await runCriteriaReview({root, task, target: "codex", commonDir: common, runner: runner([])});
+    assert.equal("tasteNotes" in none.report.snapshot, false);
+
+    await mkdir(dir, {recursive: true});
+    await sample("old", "2026-01-01T00:00:00.000Z", Array.from({length: 10}, (_, n) => item(n, {verdict: "restructure", note: `Old shape ${n}.`})));
+    await sample("new", "2026-02-01T00:00:00.000Z", [
+      item(20, {verdict: "keep", note: "Kept anyway."}), item(21, {}), item(22, {verdict: "restructure"}),
+      item(23, {verdict: "restructure", note: "   "}), item(24, {verdict: "restructure", note: `Two forms each map ${leaked}.`}),
+      item(25, {verdict: "restructure", note: "Two screens each decide which flag wins; decide once."}),
+      item(26, {verdict: "restructure", note: straddle})]);
+    await writeFile(join(dir, "broken.json"), "{", {mode: 0o600});
+    const notes = await tasteNotes(common);
+    assert.equal(notes.length, 10);
+    assert.equal(notes[0], "Two screens each decide which flag wins; decide once.");
+    assert.ok(notes[1]!.startsWith("y".repeat(490)) && !notes[1]!.includes("sk-") && notes[1]!.length <= 500, "redacted before the cut");
+    assert.deepEqual(notes.slice(2), Array.from({length: 8}, (_, n) => `Old shape ${n}.`), "the corrupt sample is skipped, the valid ones stay");
+    assert.ok(!notes.some(note => /Kept anyway|access_key/u.test(note)), "keep verdicts and still-blocked notes are dropped");
+
+    const requests: ProcessRequest[] = [];
+    const view = await runCriteriaReview({root, task, target: "codex", commonDir: common, rerun: true, runner: runner(requests)});
+    assert.deepEqual(view.report.snapshot.tasteNotes, notes);
+    assert.match(requests[0]!.stdin!, /DATA tasteNotes are the repository owner's notes[\s\S]*BEGIN UNTRUSTED DATA[\s\S]*decide once/);
+    assert.doesNotMatch(criteriaReviewPrompt(criteriaSnapshot(task)), /tasteNotes/);
+    await sample("newer", "2026-03-01T00:00:00.000Z", [item(30, {verdict: "restructure", note: "A third note."})]);
+    assert.equal((await readCriteriaReview(root, task))!.stale, false, "notes are context, like lessons");
+    assert.equal(view.stale, false);
+  } finally {await Promise.all([root, common].map(path => rm(path, {recursive: true, force: true})));}
 });

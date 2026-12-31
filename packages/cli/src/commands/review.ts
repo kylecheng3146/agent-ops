@@ -67,7 +67,8 @@ import {
 } from "../../../../runtime/src/verify/evidence.js";
 import { validateEvidence } from "../../../../runtime/src/schema/validate.js";
 import {logSurfaceResidualRisks, runSurfaceGate, type SurfaceCode, type SurfaceGateResult} from "../../../../runtime/src/surface/discovery.js";
-import {escapeReviewData} from "../../../../runtime/src/escape/link.js";
+import {escapeReviewData, gitCommonDir} from "../../../../runtime/src/escape/link.js";
+import {tasteNotes} from "../../../../runtime/src/taste/review.js";
 import {logGateCatch} from "../../../../runtime/src/logging/local-log.js";
 import {isCovers, surfaceDelta} from "../../../../runtime/src/surface/schema.js";
 import {checkQaDeliveryEvidence, qaCommonDirectory, qaDeliveryTree, qaDeliveryVersion, qaReviewData} from "../../../../runtime/src/qa/gate.js";
@@ -1129,6 +1130,9 @@ async function askReviewers(options: ReviewCommandOptions, {base, hostTarget}: R
   const priorFindings = options.root === undefined || context === undefined
     ? []
     : await findPriorFailingFindings(options.root, context.taskId);
+  // Fail-open: taste notes are reminders for round 2, never a reason to stop review.
+  const taste = options.root === undefined || options.gitRunner === undefined ? []
+    : await gitCommonDir(options.gitRunner, options.root).then(common => tasteNotes(common), () => []);
   return await runIndependentReview({
     invocation: {
       harness: base.harness,
@@ -1140,7 +1144,8 @@ async function askReviewers(options: ReviewCommandOptions, {base, hostTarget}: R
       packet,
       ...(scope === undefined ? {} : { scope }),
       ...(verification === undefined ? {} : { verification }),
-      ...(priorFindings.length === 0 ? {} : { priorFindings })
+      ...(priorFindings.length === 0 ? {} : { priorFindings }),
+      ...(taste.length === 0 ? {} : { taste })
     },
     authorized: options.authorized,
     execute: options.execute ?? (async () => ({
