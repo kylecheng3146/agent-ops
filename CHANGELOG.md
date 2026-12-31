@@ -4,6 +4,8 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-31
+
 - Gate: `task create` for a delivery root needs `--design-file`: the new files,
   new abstractions and long functions the change will add or lengthen, each
   with a reason, before any code is written (`DESIGN_MISSING`). `verify` stops
