@@ -4,6 +4,16 @@ All notable changes to the project are documented here.
 
 ## [Unreleased]
 
+## [1.9.1] - 2027-01-01
+
+- Taste: the criteria advisory and the round 2 review now read the ten newest
+  `would restructure` notes from `agent-ops taste review`, redacted, as
+  untrusted reminders. The advisory may recommend a criterion that keeps a
+  noted shape in one place; round 2 reports a repeat as a non-blocking minor
+  finding. Notes never change a verdict, a task contract or a checkpoint
+  binding, and they are left out when the store is unreadable or a prompt
+  would exceed its size limit.
+
 ## [1.9.0] - 2026-12-31
 
 - Gate: `task create` for a delivery root needs `--design-file`: the new files,
