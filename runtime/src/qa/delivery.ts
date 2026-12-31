@@ -12,7 +12,7 @@ import type { StoredTaskRecord } from "../task/store.js";
 import { collectChangeSurface, resolveGitCommit, type GitRunner } from "../verify/change-surface.js";
 import type { FileEvidenceStore } from "../verify/evidence.js";
 import type { VerificationProcessRunner } from "../verify/spawn.js";
-import { adjudicateQa } from "./adjudication.js";
+import { compareCorrection, diagnoseFailures } from "./adjudication.js";
 import { resumeQaAuthor, runQaAuthor, type QaAuthorResult } from "./author.js";
 import { FULL_QA_SCOPE, qaDeliveryTree, qaDeliveryVersion, type QaDeliveryScope } from "./gate.js";
 import { qaFailureMaterials } from "./finding-replay.js";
@@ -266,7 +266,8 @@ async function deliver(options: QaDeliveryOptions): Promise<QaDeliveryResult> {
   if (executed.correction || executed.blockers.some(b => b.startsWith("pending-adjudication:"))) {
     let decision;
     try {
-      decision = await adjudicateQa(options, plan!, executed.report, baselineCommit, executed.revision, control.adjudication, executed.correction);
+      const round = {options, plan: plan!, report: executed.report, baseline: baselineCommit, revision: executed.revision};
+      decision = executed.correction ? await compareCorrection(round, executed.correction) : await diagnoseFailures(round, control.adjudication);
     } catch (error) {
       // Only a pre-claim failure on our unchanged report can still offer repair guidance here.
       if (executed.state !== "awaiting-repair" || (await store.readControl(taskId))?.revision !== executed.revision) return await noted(error);

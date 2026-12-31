@@ -21,14 +21,21 @@ export interface ReviewSurfaceData {
   readonly lessons?: readonly unknown[];
 }
 
+/** A file a review attaches to the reviewers' snapshot. */
+export interface ContractArtifact {
+  readonly path: string;
+  readonly digest: string;
+  readonly content: string;
+}
+
 export interface ReviewPacket {
   readonly surface?: ReviewSurfaceData;
   /** Escape Loop: declared origins with link state, labels, replay facts and linked residual risks. */
   readonly escape?: readonly unknown[];
   /** Independent QA proof of enrolled delivery roots: untrusted data both reviewers inspect, never a review artifact. */
   readonly qa?: readonly unknown[];
-  readonly contractArtifacts?: readonly {readonly path: string; readonly digest: string; readonly content: string}[];
-  readonly contractManifest?: {readonly path: string; readonly digest: string; readonly content: string};
+  readonly contractArtifacts?: readonly ContractArtifact[];
+  readonly contractManifest?: ContractArtifact;
   readonly request: string;
   readonly criteria: readonly ReviewCriterion[];
   readonly artifactRefs: readonly string[];
@@ -98,6 +105,21 @@ function checkSensitive(value: string): void {
   }
 }
 
+const QA_MATERIALS = ".agent-ops/tasks/qa-material/";
+const CONTRACT_ARTIFACT_PATH = /^\.agent-ops\/tasks\/(?:qa-proof\/[a-z][a-z0-9-]{0,127}-[a-f0-9]{64}\.json|qa-material\/[a-f0-9]{64}|acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u;
+
+export const isQaMaterialPath = (path: string): boolean => path.startsWith(QA_MATERIALS);
+
+/** Whether one review may attach this many artifacts of this total size. */
+export const contractArtifactsFit = (artifacts: readonly ContractArtifact[]): boolean =>
+  artifacts.length <= 512 && artifacts.reduce((size, artifact) => size + Buffer.byteLength(artifact.content), 0) <= 16 * 1024 * 1024;
+
+/** An artifact is attached only under a known path, with the content its digest names and at most 4 MiB. */
+export const validContractArtifact = ({path, digest, content}: ContractArtifact): boolean =>
+  CONTRACT_ARTIFACT_PATH.test(path) && sha256(content) === digest && Buffer.byteLength(content) <= 4 * 1024 * 1024 &&
+  // A material file is named by its own digest, so a reviewer's shasum of the file matches its name.
+  (!isQaMaterialPath(path) || path === QA_MATERIALS + digest);
+
 export function buildReviewPacket(input: ReviewPacketInput): ReviewPacket {
   if (input.contractManifest !== undefined) {
     checkSensitive(input.contractManifest.content);
@@ -107,17 +129,14 @@ export function buildReviewPacket(input: ReviewPacketInput): ReviewPacket {
       throw new AgentOpsError("REVIEW_SCOPE_TOO_LARGE", "Contract manifest is invalid or exceeds 512 KiB.");
   }
   if (input.contractArtifacts !== undefined) {
-    if (input.contractArtifacts.length > 512 || input.contractArtifacts.reduce((size, artifact) => size + Buffer.byteLength(artifact.content), 0) > 16 * 1024 * 1024)
+    if (!contractArtifactsFit(input.contractArtifacts))
       throw new AgentOpsError("REVIEW_SCOPE_TOO_LARGE", "Contract artifacts exceed the bounded snapshot scope.");
     for (const artifact of input.contractArtifacts) {
       // Owner decision (2026-12-23): independent QA test files reach the reviewer verbatim even when they hold
       // credential-shaped fixtures, once their path and digest check out below; every other artifact and all
       // task text are still scanned.
-      if (!artifact.path.startsWith(".agent-ops/tasks/qa-material/")) checkSensitive(artifact.content);
-      if (!/^\.agent-ops\/tasks\/(?:qa-proof\/[a-z][a-z0-9-]{0,127}-[a-f0-9]{64}\.json|qa-material\/[a-f0-9]{64}|acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(artifact.path) ||
-          sha256(artifact.content) !== artifact.digest || Buffer.byteLength(artifact.content) > 4 * 1024 * 1024 ||
-          // A material file is named by its own digest, so a reviewer's shasum of the file matches its name.
-          (artifact.path.startsWith(".agent-ops/tasks/qa-material/") && artifact.path !== ".agent-ops/tasks/qa-material/" + artifact.digest))
+      if (!isQaMaterialPath(artifact.path)) checkSensitive(artifact.content);
+      if (!validContractArtifact(artifact))
         throw new AgentOpsError("REVIEW_SCOPE_TOO_LARGE", "Contract artifact is invalid or too large.");
     }
   }

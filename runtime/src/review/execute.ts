@@ -12,6 +12,7 @@ import {
 } from "../verify/spawn.js";
 import { nativeProviderLimit } from "../run/provider-wait.js";
 import { redactSecrets } from "../security/redact.js";
+import { contractArtifactsFit, validContractArtifact } from "./packet.js";
 import {
   answeredNothing, conversationIdOf, deniedToolsOf, extractFinalMessage, extractJsonObject,
   extractReviewObject
@@ -883,13 +884,10 @@ async function attemptTarget(
       await writePrivateFile(manifestPath, manifest.content, snapshotRoot);
     }
     if (request.contractArtifacts !== undefined) {
-      if (request.contractArtifacts.length > 512 || request.contractArtifacts.reduce((size, artifact) => size + Buffer.byteLength(artifact.content), 0) > 16 * 1024 * 1024)
+      if (!contractArtifactsFit(request.contractArtifacts))
         return skip("capability-unavailable", "contract artifacts exceed bounded scope");
       for (const artifact of request.contractArtifacts) {
-        if (!/^\.agent-ops\/tasks\/(?:qa-proof\/[a-z][a-z0-9-]{0,127}-[a-f0-9]{64}\.json|qa-material\/[a-f0-9]{64}|acceptance\/[a-f0-9]{64}\.json|evidence\/[a-z][a-z0-9-]*\/[a-z][a-z0-9-]*-[a-f0-9]{16}\.json)$/u.test(artifact.path) ||
-            sha256(artifact.content) !== artifact.digest || Buffer.byteLength(artifact.content) > 4 * 1024 * 1024 ||
-            // A material file is named by its own digest, so a reviewer's shasum of the file matches its name.
-            (artifact.path.startsWith(".agent-ops/tasks/qa-material/") && artifact.path !== ".agent-ops/tasks/qa-material/" + artifact.digest))
+        if (!validContractArtifact(artifact))
           return skip("capability-unavailable", "contract artifact is invalid");
         await writePrivateFile(join(snapshotRoot, ...artifact.path.split("/")), artifact.content, snapshotRoot);
       }

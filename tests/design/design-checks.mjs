@@ -376,6 +376,48 @@ const raw = {
     const report = await undeclaredDesign({root: f.root, git: f.runner, scope: {mode: 'worktree', changedFiles},
       task: {id: 'task-1', design: {...EMPTY, newFiles: [{path: 'src/**', why: 'w'}]}}});
     assert.deepEqual(report, []);
+  }),
+
+  // The named steps must be measured too: a file without functions would pass a length limit.
+  'design-step-size': async () => {
+    const {functionLengths} = await load('runtime/src/task/design.js');
+    const steps = {'packages/cli/src/commands/review.ts': ['runReviewCommand', 'checkChange', 'answerRefusal'],
+      'packages/cli/src/commands/review-contract.ts': ['buildReviewContract', 'writeReviewContract'],
+      'runtime/src/qa/adjudication.ts': ['diagnoseFailures', 'compareCorrection', 'askAdjudicator']};
+    for (const [path, names] of Object.entries(steps)) {
+      const source = await readFile(path, 'utf8').catch(() => assert.fail(`${path} does not exist`));
+      const lengths = functionLengths(source, path);
+      for (const name of names) assert.ok(lengths.has(name), `${path} has no function ${name}`);
+      assert.deepEqual([...lengths].filter(([, length]) => length > 110), [], `${path} has a function over 110 lines`);
+    }
+  },
+
+  // When several refusals apply, the first one in a fixed order is reported and no reviewer is started.
+  'design-review-order': async () => withRepo({'src/a.ts': 'export const a = 1;\n'}, async f => {
+    const {calculateConfigHash, FileEvidenceStore} = await load('runtime/src/verify/evidence.js');
+    const {runReviewCommand} = await load('packages/cli/src/commands/review.js');
+    const {parseArgs} = await load('packages/cli/src/args.js');
+    const {service} = await tasks(f);
+    const review = async (policyConfigHash, extra) => {
+      const {task} = await service.create({title: 'Order', criteria: CRITERIA, policyConfigHash, ...extra});
+      let asked = 0;
+      const envelope = await runReviewCommand({args: parseArgs(['review', '--task', task.id, '--yes']), authorized: true, tasks: service, taskId: task.id,
+        root: f.root, gitRunner: f.runner, config: CONFIG, policyConfigHash: calculateConfigHash(CONFIG), targets: ['codex'], env: {},
+        evidenceStore: new FileEvidenceStore(f.root, f.root), execute: async () => {asked += 1; return {status: 'NOT_RUN', reason: 'missing-cli'};}});
+      assert.equal(asked, 0, 'a refusal costs no reviewer');
+      return envelope;
+    };
+    const current = calculateConfigHash(CONFIG), other = 'e'.repeat(64), unaudited = {surface: surface(FIVE), requireSurface: true};
+    await f.write('src/a.ts', 'export const a = 2;\n');
+    assert.equal((await review(current)).data.result.reason, 'missing-verification-evidence');
+    assert.equal((await review(current, unaudited)).code, 'SCENARIO_MISSING', 'the audit is checked before verification');
+    const rebind = await review(other, unaudited);
+    assert.equal(rebind.data.result.reason, 'reviewer-policy-changed', 'the configuration is checked before the audit');
+    assert.match(rebind.data.text, /Rebind it, then verify again/u);
+    await f.write('AGENTS.md', '# Rules\n');
+    const policy = await review(other, unaudited);
+    assert.equal(policy.data.result.reason, 'reviewer-policy-changed');
+    assert.doesNotMatch(policy.data.text, /Rebind it/u, 'a changed reviewer policy file is reported before the configuration');
   })
 };
 

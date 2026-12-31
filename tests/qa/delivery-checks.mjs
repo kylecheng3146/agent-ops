@@ -873,6 +873,13 @@ export const deliveryChecks = {
     const first = await run();
     const saved = (await f.store.readControl(root.id)).adjudication;
     assert.ok(saved);
+    // Computed here, not by the product: a stored judgment is reused only while this exact formula stays.
+    const {canonicalJson} = await load('runtime/src/config/hash.js');
+    const control = await f.store.readControl(root.id), report = await f.store.get({...control.report, kind: 'report'});
+    const attempt = await f.store.get({...report.attempt, kind: 'attempt'});
+    assert.equal(saved.basis, hash(canonicalJson({version: report.version, plan: control.plan, baseline: f.baseline, pairs: saved.pairs, host: 'claude',
+      role: {role: 'independent-review', targets: ['claude']}, author: attempt.session.sessionId, materials: attempt.materialDigest,
+      implementationHost: saved.session.implementationHost})));
     const second = await run({spend: false});
     assert.equal(second.sessions, 0);
     assert.equal(f.planner.calls, 2);

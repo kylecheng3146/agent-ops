@@ -7,9 +7,12 @@ import type {
 } from "../../../../runtime/src/contracts.js";
 import {
   buildReviewPacket,
-  safeDeep,
+  isQaMaterialPath,
   type ReviewCriterion,
-  type ReviewEvidenceRequirement
+  type ReviewEvidenceRequirement,
+  type ReviewPacket,
+  type ReviewPacketInput,
+  type ReviewSurfaceData
 } from "../../../../runtime/src/review/packet.js";
 import {
   runIndependentReview,
@@ -40,11 +43,9 @@ import {
   type ReviewRoleConfig
 } from "../../../../runtime/src/review/roles.js";
 import type { TaskService } from "../../../../runtime/src/task/service.js";
-import {evidenceMatchesContract, executionContractHash, taskContractHash, treeContractHash, goalHash} from "../../../../runtime/src/task/contract.js";
+import {evidenceMatchesContract, taskContractHash, treeContractHash, goalHash} from "../../../../runtime/src/task/contract.js";
 import {acceptanceCoverage, coverageDigest, type CriterionCoverage} from "../../../../runtime/src/verify/acceptance-coverage.js";
 import {resolveGitCommit} from "../../../../runtime/src/verify/change-surface.js";
-import {sha256} from "../../../../runtime/src/fs/hash.js";
-import {readPrivateFile, withPrivateFileLock, writePrivateFile} from "../../../../runtime/src/security/permissions.js";
 import {redactSecrets} from "../../../../runtime/src/security/redact.js";
 import {safeTaskText} from "../../../../runtime/src/task/render.js";
 import { FileTaskStore, type StoredTaskRecord } from "../../../../runtime/src/task/store.js";
@@ -68,12 +69,12 @@ import { validateEvidence } from "../../../../runtime/src/schema/validate.js";
 import {logSurfaceResidualRisks, runSurfaceGate, type SurfaceCode, type SurfaceGateResult} from "../../../../runtime/src/surface/discovery.js";
 import {escapeReviewData} from "../../../../runtime/src/escape/link.js";
 import {logGateCatch} from "../../../../runtime/src/logging/local-log.js";
-import {isCovers, surfaceDelta, type TaskSurface} from "../../../../runtime/src/surface/schema.js";
-import type {ReviewSurfaceData} from "../../../../runtime/src/review/packet.js";
-import {checkQaDeliveryEvidence, qaCommonDirectory, qaDeliveryTree, qaDeliveryVersion, qaReviewArtifact, qaReviewData} from "../../../../runtime/src/qa/gate.js";
+import {isCovers, surfaceDelta} from "../../../../runtime/src/surface/schema.js";
+import {checkQaDeliveryEvidence, qaCommonDirectory, qaDeliveryTree, qaDeliveryVersion, qaReviewData} from "../../../../runtime/src/qa/gate.js";
 import {FileQaStore} from "../../../../runtime/src/qa/store.js";
 import type { ParsedArgs } from "../args.js";
 import { okEnvelope, type CliEnvelope } from "../output.js";
+import { buildReviewContract, writeReviewContract } from "./review-contract.js";
 
 export interface ReviewCommandOptions {
   readonly args: ParsedArgs;
@@ -119,15 +120,15 @@ function harness(value: Harness | undefined): ReviewTargetId | undefined {
 interface TaskContext {
   readonly records: readonly StoredTaskRecord[];
   readonly historyRecords?: readonly StoredTaskRecord[];
-  binding?: ReviewContractBinding;
-  coverage?: readonly CriterionCoverage[];
+  readonly binding?: ReviewContractBinding;
+  readonly coverage?: readonly CriterionCoverage[];
   readonly taskId: string;
   readonly title: string;
   readonly active: boolean;
   readonly policyConfigHash: string | null;
   readonly evidence: Readonly<Record<string, readonly string[]>>;
   readonly failureFingerprint: { readonly value: string } | null;
-  criteria: readonly ReviewCriterion[];
+  readonly criteria: readonly ReviewCriterion[];
   readonly allCriteriaReviewed: boolean;
   readonly treeTasks?: readonly StoredTaskRecord[];
   readonly criterionOwners?: ReadonlyMap<string, { readonly taskId: string; readonly criterionId: string }>;
@@ -923,364 +924,219 @@ function repeatedCriterionText(repeated: readonly RepeatedCriterion[]): string {
     "Before fixing again, write down the premise both fixes shared and test it directly.", ""].join("\n");
 }
 
-export async function runReviewCommand(
-  options: ReviewCommandOptions
-): Promise<CliEnvelope<ReviewCommandData>> {
+/** The result fields every outcome of this run shares, known before any reviewer is asked. */
+type ReviewBase = Pick<ReviewRunResult, "harness" | "plannedTargets" | "model" | "effort" | "prompt" | "hostTarget">;
+type ReviewRefusal = CliEnvelope<ReviewCommandData>;
+
+const refuse = (base: ReviewBase, reason: ReviewRunResult["reason"], details: Partial<ReviewRunResult> = {}): ReviewRefusal =>
+  notRunEnvelope({...base, status: "NOT_RUN", reason, ...details});
+
+/** A refusal that also tells the user which command unblocks it. */
+function refuseWithHelp(result: ReviewRunResult, help: string): ReviewRefusal {
+  const {data, ...refusal} = notRunEnvelope(result);
+  return {...refusal, data: {...data!, text: data!.text + help}};
+}
+
+interface ReviewSelection {
+  readonly role: ReviewRoleConfig | undefined;
+  readonly configured: readonly ReviewTargetId[];
+  readonly hostTarget: ReviewTargetId | undefined;
+  readonly base: ReviewBase;
+  /** Why no allowed pair of reviewers exists. */
+  readonly refusal: ReviewRunResult["reason"];
+}
+
+function selectReviewers(options: ReviewCommandOptions): ReviewSelection {
   const role = resolveReviewRole(
     options.role ?? "independent-review",
     options.roles ?? options.config?.reviewRoles ?? []
   );
-  const selectedHarness = harness(options.args.harness);
+  const selected = harness(options.args.harness);
   const configuredTargets = role?.targets ?? [];
-  if (
-    selectedHarness !== undefined &&
-    !configuredTargets.includes(selectedHarness)
-  ) {
+  if (selected !== undefined && !configuredTargets.includes(selected)) {
     throw new AgentOpsError(
       "REVIEW_TARGET_NOT_CONFIGURED",
-      `${selectedHarness} is not enabled for independent-review. Configure it with init --review-target ${selectedHarness}.`
+      `${selected} is not enabled for independent-review. Configure it with init --review-target ${selected}.`
     );
   }
-  const configuredSelection = selectedHarness === undefined
-    ? options.targets ?? configuredTargets
-    : [selectedHarness];
-  const targetPlan = planReviewTargets(
-    configuredSelection,
-    detectHostTarget(options.env ?? process.env),
-    role?.independence
-  );
+  const configured = selected === undefined ? options.targets ?? configuredTargets : [selected];
   const hostTarget = detectHostTarget(options.env ?? process.env);
-  const plannedTargets = targetPlan.reason === undefined || role?.independence !== undefined
-    ? targetPlan.targets
-    : configuredSelection;
-  const target = plannedTargets[0] ?? selectedHarness ?? "codex";
-  const resultBase = {
-    harness: target,
+  const plan = planReviewTargets(configured, hostTarget, role?.independence);
+  const plannedTargets = plan.reason === undefined || role?.independence !== undefined ? plan.targets : configured;
+  return {role, configured, hostTarget, refusal: plan.reason, base: {
+    harness: plannedTargets[0] ?? selected ?? "codex",
     plannedTargets,
     model: role?.model ?? options.model ?? "configured",
     effort: role?.effort ?? options.effort ?? "configured",
     prompt: "",
     ...(hostTarget === undefined ? {} : { hostTarget })
-  } as const;
-  if (targetPlan.reason !== undefined) {
-    return notRunEnvelope({
-      ...resultBase,
-      status: "NOT_RUN",
-      reason: targetPlan.reason
-    });
+  }};
+}
+
+const ownRecord = (context: TaskContext): StoredTaskRecord => context.records.find(r => r.task.id === context.taskId)!;
+
+/**
+ * Before any scope, surface or reviewer cost: a contract that keeps failing
+ * needs a new approach, not another round of one-by-one fixes.
+ */
+async function roundCapRefusal(root: string, context: TaskContext, base: ReviewBase): Promise<ReviewRefusal | undefined> {
+  const own = ownRecord(context), rounds = await reviewRounds(root, own);
+  return rounds.capped ? refuseWithHelp({...base, status: "NOT_RUN", reason: "round-cap", taskId: context.taskId}, roundCapText(own.task, rounds)) : undefined;
+}
+
+const currentScope = (options: ReviewCommandOptions, root: string, runner: GitRunner): Promise<ReviewScope> => resolveReviewScope({
+  root, runner,
+  ...(options.noChangePaths === undefined ? {} : {noChangePaths: options.noChangePaths}),
+  ...(options.args.base === undefined ? {} : { base: options.args.base })
+});
+
+/** The task was verified under one configuration; another one needs a rebind and a new verification. */
+function policyRefusal(options: ReviewCommandOptions, context: TaskContext, base: ReviewBase, scope: ReviewScope): ReviewRefusal | undefined {
+  if (options.policyConfigHash === undefined || context.policyConfigHash === options.policyConfigHash) return undefined;
+  if (context.policyConfigHash === null) return refuse(base, "reviewer-policy-baseline-missing", {scope});
+  return refuseWithHelp({...base, status: "NOT_RUN", reason: "reviewer-policy-changed", scope},
+    `The configuration changed after task ${context.taskId} was created. Rebind it, then verify again:\n` +
+    `  agent-ops task revise --task ${context.taskId} --expected-contract ${taskContractHash(ownRecord(context).task)} --reason "Rebind to the current configuration"\n`);
+}
+
+/** What the free checks found out about the change. Empty when there is no checkout to look at. */
+interface CheckedChange {
+  readonly scope?: ReviewScope;
+  readonly sourceFingerprint?: string;
+  readonly surface?: ReviewSurfaceData;
+  readonly verification?: ReviewVerificationSummary;
+}
+
+/** Every check that costs no reviewer, in a fixed order: scope, reviewer policy, surface audit, verification. */
+async function checkChange(options: ReviewCommandOptions, context: TaskContext | undefined, base: ReviewBase): Promise<CheckedChange | {readonly refused: ReviewRefusal}> {
+  const {root, gitRunner} = options;
+  if (root === undefined || gitRunner === undefined) return {};
+  let scope: ReviewScope;
+  try {
+    scope = await currentScope(options, root, gitRunner);
+  } catch (error) {
+    const reason = scopeReason(error);
+    if (reason === undefined) throw error;
+    return {refused: refuse(base, reason)};
   }
-  const context = options.args.tree === true
-    ? await treeContext(options)
-    : await taskContext(options);
-  options = {...options, noChangePaths: options.noChangePaths ?? context?.records.find(r => r.task.id === context.taskId)?.noChangePaths};
-  // Before any scope, surface or reviewer cost: a contract that keeps failing
-  // needs a new approach, not another round of one-by-one fixes.
-  if (context !== undefined && options.root !== undefined) {
-    const own = context.records.find(r => r.task.id === context.taskId)!;
-    const rounds = await reviewRounds(options.root, own);
-    if (rounds.capped) {
-      const result: ReviewRunResult = {...resultBase, status: "NOT_RUN", reason: "round-cap", taskId: context.taskId};
-      const message = "Independent review was not run.";
-      return {code: "REVIEW_NOT_RUN", status: "error", errors: [{code: "REVIEW_NOT_RUN", message}], data: {message, result,
-        text: renderReviewResult(result) + roundCapText(own.task, rounds)}};
-    }
+  if (scope.changedFiles.some(isReviewerPolicyPath)) return {refused: refuse(base, "reviewer-policy-changed", {scope})};
+  const sourceFingerprint = await calculateSourceFingerprint(root, scope, gitRunner);
+  if (context === undefined) return {scope, sourceFingerprint};
+  const policy = policyRefusal(options, context, base, scope);
+  if (policy !== undefined) return {refused: policy};
+  const {taskId} = context;
+  const surface = options.tasks === undefined ? undefined : await reviewSurface(options, context, scope);
+  if (surface?.gate.status === "NOT_RUN") {
+    const {code, message, details} = surface.gate;
+    await logCatch(options, code, taskId);
+    return {refused: surfaceNotRunEnvelope({...base, status: "NOT_RUN", reason: SURFACE_REASONS[code], taskId, scope, surface: {code, message, details}})};
   }
-  const evidenceRequirements: ReviewEvidenceRequirement[] = (
-    options.args.evidence ?? []
-  ).map((value) => {
-    const separator = value.indexOf("=");
-    return {
-      criterionId: separator < 0 ? value : value.slice(0, separator),
-      requirement: separator < 0 ? value : value.slice(separator + 1)
-    };
+  const preflight = await preflightReview(options, context, sourceFingerprint);
+  if (!preflight.ok) return {refused: refuse(base, preflight.reason, {taskId, scope})};
+  return {scope, sourceFingerprint, verification: preflight.summary, ...(surface?.packet === undefined ? {} : {surface: surface.packet})};
+}
+
+/**
+ * Last of all the checks, never before them. A recorded PASS proves the
+ * source was reviewed; it says nothing about the policy in force now or
+ * about verification that has failed since, and both of those are
+ * decided above.
+ */
+async function reusedPass(options: ReviewCommandOptions, context: TaskContext | undefined, {sourceFingerprint, verification}: CheckedChange):
+  Promise<CliEnvelope<ReviewCommandData> | undefined> {
+  if (options.args.rerun || context?.treeTasks !== undefined || context?.records.some(r =>
+    r.task.goal !== undefined || r.task.criteria.some(c => c.acceptance !== undefined) || (r.task.contractRevision ?? 0) > 0)) return undefined;
+  const reused = await reusableReview(options, sourceFingerprint!, context);
+  return reused === null ? undefined : okEnvelope("REVIEW_RESULT", {
+    message: "Independent review passed (reused recorded evidence).",
+    result: reused,
+    text: renderReviewResult({...reused, ...(verification === undefined ? {} : { verification })})
   });
-  let scope: ReviewScope | undefined;
-  let sourceFingerprint: string | undefined;
-  let verification: ReviewVerificationSummary | undefined;
-  let surfacePacket: ReviewSurfaceData | undefined;
-  if (options.root !== undefined && options.gitRunner !== undefined) {
-    try {
-      scope = await resolveReviewScope({
-        root: options.root,
-        runner: options.gitRunner,
-        ...(options.noChangePaths === undefined ? {} : {noChangePaths: options.noChangePaths}),
-        ...(options.args.base === undefined ? {} : { base: options.args.base })
-      });
-    } catch (error) {
-      const reason = scopeReason(error);
-      if (reason !== undefined) {
-        return notRunEnvelope({
-          ...resultBase,
-          status: "NOT_RUN",
-          reason
-        });
-      }
-      throw error;
-    }
-    if (scope.changedFiles.some(isReviewerPolicyPath)) {
-      return notRunEnvelope({
-        ...resultBase,
-        status: "NOT_RUN",
-        reason: "reviewer-policy-changed",
-        scope
-      });
-    }
-    sourceFingerprint = await calculateSourceFingerprint(
-      options.root,
-      scope,
-      options.gitRunner
-    );
-    let pendingInvalidation = options.authorized;
-    if (context !== undefined && options.policyConfigHash !== undefined) {
-      if (context.policyConfigHash === null) {
-        return notRunEnvelope({
-          ...resultBase,
-          status: "NOT_RUN", reason: "reviewer-policy-baseline-missing",
-          scope
-        });
-      }
-      if (context.policyConfigHash !== options.policyConfigHash) {
-        const result: ReviewRunResult = {...resultBase, status: "NOT_RUN", reason: "reviewer-policy-changed", scope};
-        const own = context.records.find(r => r.task.id === context.taskId)!.task;
-        const message = "Independent review was not run.";
-        return {code: "REVIEW_NOT_RUN", status: "error", errors: [{code: "REVIEW_NOT_RUN", message}], data: {message, result,
-          text: renderReviewResult(result) +
-            `The configuration changed after task ${context.taskId} was created. Rebind it, then verify again:\n` +
-            `  agent-ops task revise --task ${context.taskId} --expected-contract ${taskContractHash(own)} --reason "Rebind to the current configuration"\n`}};
-      }
-    }
-    if (context !== undefined && options.tasks !== undefined) {
-      const surface = await reviewSurface(options, context, scope);
-      if (surface.gate.status === "NOT_RUN") {
-        await logCatch(options, surface.gate.code, context.taskId);
-        return surfaceNotRunEnvelope({
-          ...resultBase,
-          status: "NOT_RUN",
-          reason: SURFACE_REASONS[surface.gate.code],
-          taskId: context.taskId,
-          scope,
-          surface: {code: surface.gate.code, message: surface.gate.message, details: surface.gate.details}
-        });
-      }
-      surfacePacket = surface.packet;
-    }
-    if (context !== undefined) {
-      const preflight = await preflightReview(
-        options,
-        context,
-        sourceFingerprint
-      );
-      if (!preflight.ok) {
-        return notRunEnvelope({
-          ...resultBase,
-          status: "NOT_RUN", reason: preflight.reason,
-          taskId: context.taskId,
-          scope
-        });
-      }
-      verification = preflight.summary;
-    }
-    if (pendingInvalidation) {
-      // Last of all the checks, never before them. A recorded PASS proves the
-      // source was reviewed; it says nothing about the policy in force now or
-      // about verification that has failed since, and both of those are
-      // decided above.
-      const reused = options.args.rerun || context?.treeTasks !== undefined || context?.records.some(r =>
-        r.task.goal !== undefined || r.task.criteria.some(c => c.acceptance !== undefined) || (r.task.contractRevision ?? 0) > 0)
-        ? null
-        : await reusableReview(options, sourceFingerprint, context);
-      if (reused !== null) {
-        return okEnvelope("REVIEW_RESULT", {
-          message: "Independent review passed (reused recorded evidence).",
-          result: reused,
-          text: renderReviewResult({
-            ...reused,
-            ...(verification === undefined ? {} : { verification })
-          })
-        });
-      }
-      for (const taskId of context?.treeTasks?.map(({ task }) => task.id) ?? [context?.taskId]) {
-        await invalidateReviewAttestation(options.root, sourceFingerprint, taskId);
-      }
-      pendingInvalidation = false;
-    }
-  }
-  if (context !== undefined && sourceFingerprint !== undefined && options.config !== undefined &&
-      options.evidenceStore !== undefined && options.gitRunner !== undefined) {
-    const rows: CriterionCoverage[] = [];
-    for (const record of context.records) {
-      const coverage = await acceptanceCoverage(record, options.config, sourceFingerprint, options.evidenceStore);
-      rows.push(...coverage.map(row => ({...row, criterionId: context.treeTasks === undefined
-        ? row.criterionId : record.task.id + ":" + row.criterionId})));
-    }
-    context.coverage = rows;
-    context.binding = {
-      taskContractHash: taskContractHash(context.records.find(r => r.task.id === context.taskId)!.task),
-      taskContracts: Object.fromEntries(context.records.map(r => [r.task.id, taskContractHash(r.task)])),
-      ...(context.treeTasks === undefined ? {} : {treeContractHash: treeContractHash(context.records.map(r => r.task))}),
-      goalHash: goalHash(context.records.find(r => r.task.id === context.taskId)!.task),
-      candidateCommit: await resolveGitCommit(options.gitRunner, "HEAD"), coverageDigest: coverageDigest(rows)
-    };
-  }
-  const escapes = context === undefined ? [] : await reviewEscapes(options, context, scope);
-  const criteria: ReviewCriterion[] = [
-    ...(context?.criteria ?? GENERIC_CRITERIA),
-    ...(surfacePacket === undefined || context?.criteria.some(c => c.id === SURFACE_COVERAGE.id) === true ? [] : [SURFACE_COVERAGE]),
-    ...(!context?.records.some(r => r.task.origin?.kind === "escape-of") || context.criteria.some(c => c.id === ESCAPE_LABEL.id) ? [] : [ESCAPE_LABEL]),
-    ...(!context?.records.some(r => r.task.qa !== undefined) || context.criteria.some(c => c.id === QA_PROOF.id) ? [] : [QA_PROOF])
+}
+
+/** Ties the review to the exact task contracts, candidate commit and evidence coverage; unchanged when one of them is unknown. */
+async function bindContext(options: ReviewCommandOptions, context: TaskContext, sourceFingerprint: string | undefined): Promise<TaskContext> {
+  if (sourceFingerprint === undefined || options.config === undefined || options.evidenceStore === undefined || options.gitRunner === undefined) return context;
+  const coverage: CriterionCoverage[] = [];
+  for (const record of context.records)
+    for (const row of await acceptanceCoverage(record, options.config, sourceFingerprint, options.evidenceStore))
+      coverage.push({...row, criterionId: context.treeTasks === undefined ? row.criterionId : record.task.id + ":" + row.criterionId});
+  const own = ownRecord(context).task;
+  return {...context, coverage, binding: {
+    taskContractHash: taskContractHash(own),
+    taskContracts: Object.fromEntries(context.records.map(r => [r.task.id, taskContractHash(r.task)])),
+    ...(context.treeTasks === undefined ? {} : {treeContractHash: treeContractHash(context.records.map(r => r.task))}),
+    goalHash: goalHash(own),
+    candidateCommit: await resolveGitCommit(options.gitRunner, "HEAD"), coverageDigest: coverageDigest(coverage)
+  }};
+}
+
+/** The task's own criteria plus one for each kind of data a finding must be able to name. */
+function reviewCriteria(context: TaskContext | undefined, surface: ReviewSurfaceData | undefined): readonly ReviewCriterion[] {
+  const own = context?.criteria ?? GENERIC_CRITERIA, tasks = context?.records.map(r => r.task) ?? [];
+  const extra = [
+    ...(surface === undefined ? [] : [SURFACE_COVERAGE]),
+    ...(tasks.some(t => t.origin?.kind === "escape-of") ? [ESCAPE_LABEL] : []),
+    ...(tasks.some(t => t.qa !== undefined) ? [QA_PROOF] : [])
   ];
-  const qaData = context === undefined || options.root === undefined || options.config === undefined || sourceFingerprint === undefined ||
+  return [...own, ...extra.filter(criterion => !own.some(c => c.id === criterion.id))];
+}
+
+function evidenceRequirement(value: string): ReviewEvidenceRequirement {
+  const separator = value.indexOf("=");
+  return {
+    criterionId: separator < 0 ? value : value.slice(0, separator),
+    requirement: separator < 0 ? value : value.slice(separator + 1)
+  };
+}
+
+/** Everything the reviewers are told, except the contract manifest. */
+async function packetFacts(options: ReviewCommandOptions, context: TaskContext | undefined, {scope, sourceFingerprint, surface}: CheckedChange): Promise<ReviewPacketInput> {
+  const escape = context === undefined ? [] : await reviewEscapes(options, context, scope);
+  const qa = context === undefined || options.root === undefined || options.config === undefined || sourceFingerprint === undefined ||
     options.gitRunner === undefined || !context.records.some(r => r.task.qa !== undefined) ? [] : await reviewQaData(options.root, context.records,
     options.config, await resolveGitCommit(options.gitRunner, "HEAD"), sourceFingerprint);
-  // Tree attestations bind the exact criterion list the reviewer answered.
-  if (context !== undefined) context.criteria = criteria;
-  if (context?.treeTasks !== undefined && criteria.length > 128) {
-    return notRunEnvelope({ ...resultBase, status: "NOT_RUN", reason: "scope-too-large" });
-  }
-  const packetInput = {
-    ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
-    ...(escapes.length === 0 ? {} : {escape: escapes}),
-    ...(qaData.length === 0 ? {} : {qa: qaData}),
+  return {
+    ...(surface === undefined ? {} : {surface}),
+    ...(escape.length === 0 ? {} : {escape}),
+    ...(qa.length === 0 ? {} : {qa}),
     request: context?.title ?? GENERIC_REQUEST,
-    criteria,
+    criteria: reviewCriteria(context, surface),
     artifactRefs: scope?.changedFiles ?? [],
-    evidenceRequirements
+    evidenceRequirements: (options.args.evidence ?? []).map(evidenceRequirement)
   };
-  let packet;
-  try {
-    let contractManifest;
-    const contractArtifacts: Array<{path: string; digest: string; content: string}> = [];
-    if (context?.binding !== undefined && options.root !== undefined) {
-      const historicalRefs = new Set([
-        ...[...context.records, ...(context.historyRecords ?? [])].flatMap(r => (r.revisions ?? []).flatMap(revision => Object.values(revision.previousEvidence).flat())),
-        ...(context.historyRecords ?? []).flatMap(r => Object.values(r.evidence).flat())
-      ]);
-      const refs = new Set([...context.records.flatMap(r => Object.values(r.evidence).flat()), ...historicalRefs].filter(ref => !ref.startsWith("review:")));
-      for (const path of refs) {
-        const loaded = await options.evidenceStore?.load(path);
-        if (loaded == null) continue;
-        if (!historicalRefs.has(path) && (loaded as VerificationEvidence).sourceFingerprint !== sourceFingerprint) continue;
-        const content = await readPrivateFile(options.root + "/" + path, options.root);
-        if (content !== null) contractArtifacts.push({path, digest: sha256(content), content});
-        const executionPath = (loaded as VerificationEvidence).acceptance?.executionArtifact;
-        if (executionPath !== undefined && !contractArtifacts.some(artifact => artifact.path === executionPath)) {
-          const execution = await readPrivateFile(options.root + "/" + executionPath, options.root);
-          if (execution !== null) contractArtifacts.push({path: executionPath, digest: sha256(execution), content: execution});
-        }
-      }
-      const qaProofs: Array<{taskId: string; path: string; digest: string;
-        materials: Array<{path: string; role: string; digest: string; file: string; attempt: string}>}> = [];
-      const enrolled = context.records.filter(r => r.task.qa !== undefined);
-      const allQaRecords = enrolled.length === 0 ? [] : (await new FileTaskStore(join(options.root, ".agent-ops/tasks/state.json"), options.root).read()).tasks;
-      for (const record of enrolled) {
-        const {materials, ...artifact} = await qaReviewArtifact(new FileQaStore(await qaCommonDirectory(options.root), options.root), record,
-          qaDeliveryVersion({tasks: qaDeliveryTree(allQaRecords, record.task.id).map(r => r.task), config: options.config!,
-            candidateCommit: context.binding.candidateCommit!, sourceFingerprint: sourceFingerprint!}), options.root);
-        contractArtifacts.push(artifact);
-        for (const {path, digest, content} of materials)
-          if (!contractArtifacts.some(a => a.path === path)) contractArtifacts.push({path, digest, content});
-        qaProofs.push({taskId: record.task.id, path: artifact.path, digest: artifact.digest,
-          materials: materials.map(m => ({path: m.materialPath, role: m.role, digest: m.digest, file: m.path, attempt: m.attempt}))});
-      }
-      // Revisions repeat whole audits: keep each distinct one once, so repeats cannot outgrow the bound.
-      const revisionSurfaces: Record<string, TaskSurface> = {};
-      const tasks = context.records.map(r => ({task: r.task, revisions: (r.revisions ?? []).map(revision => {
-        const {surface, ...previousTask} = revision.previousTask;
-        if (surface === undefined) return revision;
-        const surfaceDigest = sha256(JSON.stringify(surface));
-        revisionSurfaces[surfaceDigest] = surface;
-        return {...revision, previousTask: {...previousTask, surfaceDigest}};
-      })}));
-      // Distinct audits still share most rows: keep each row once and let an audit list its row numbers.
-      const revisionSurfaceRows: unknown[] = [], rowIndex = new Map<string, number>();
-      const pooled = Object.fromEntries(Object.entries(revisionSurfaces).map(([digest, surface]) => [digest, Object.fromEntries(
-        Object.entries(surface).map(([field, value]) => [field, !Array.isArray(value) ? value : value.map((row: unknown) => {
-          const key = JSON.stringify(row);
-          if (!rowIndex.has(key)) rowIndex.set(key, revisionSurfaceRows.push(row) - 1);
-          return rowIndex.get(key);
-        })]))]));
-      // Every revision also repeats its criteria and evidence paths; a history that outgrows the bound keeps each once.
-      const pooledRevisions = () => {
-        const revisionRows: unknown[] = [], rows = new Map<string, number>();
-        const at = (row: unknown) => {
-          const key = JSON.stringify(row);
-          if (!rows.has(key)) rows.set(key, revisionRows.push(row) - 1);
-          return rows.get(key)!;
-        };
-        return {tasks: tasks.map(({task, revisions}) => ({task, revisions: revisions.map(revision => ({...revision,
-          previousTask: {...revision.previousTask, criteria: revision.previousTask.criteria.map(at)},
-          previousEvidence: Object.fromEntries(Object.entries(revision.previousEvidence).map(([id, refs]) => [id, refs.map(at)]))}))})),
-          revisionRows, revisionRowSemantics: "In every revision, previousTask.criteria and each list in previousEvidence are indexes into revisionRows; " +
-            "previousHash is of the previous task with those rows and its complete audit in place."};
-      };
-      // Compact: indentation alone pushed a 494 KiB 0.10.2 manifest past the 512 KiB bound.
-      const seal = (qa: {readonly qa?: readonly unknown[]}, history: {readonly tasks: readonly unknown[]} = {tasks}): {path: string; digest: string; content: string} => {
-        const content = redactSecrets(JSON.stringify({binding: context.binding, coverage: context.coverage,
-        executionTaskContracts: Object.fromEntries(context.records.map(r => [r.task.id, executionContractHash(r.task)])),
-        ...(enrolled.length === 0 ? {} : {qaBaselines: Object.fromEntries(enrolled.map(r => [r.task.id, r.createdSourceCommit ?? null]))}),
-        contractHashSemantics: "Verifier evidence uses executionTaskContracts; full binding.taskContracts and QA versions also bind intent, goal and surface.",
-        ...(qaProofs.length === 0 ? {} : {qaProofs}),
-        executionPolicy: options.config,
-        ...(surfacePacket === undefined ? {} : {surface: surfacePacket}),
-        artifacts: contractArtifacts.map(({path, digest}) => ({path, digest})),
-        ...(Object.keys(revisionSurfaces).length === 0 ? {} : {revisionSurfaces: pooled, revisionSurfaceRows,
-          revisionSurfaceSemantics: "previousTask.surfaceDigest names the complete audit of that revision in revisionSurfaces; " +
-            "each array there lists indexes into revisionSurfaceRows, and the digest is of the audit with those rows in place."}),
-        ...history, superseded: context.historyRecords ?? [], ...qa}));
-        if (history.tasks === tasks && Buffer.byteLength(content) > 512 * 1024) return seal(qa, pooledRevisions());
-        const digest = sha256(content);
-        return {path: ".agent-ops/tasks/review-contracts/" + digest + ".json", digest, content};
-      };
-      contractManifest = seal({});
-      // QA data that does not fit beside the rest of the packet is stored whole in the manifest and referenced.
-      if (qaData.length > 0) try {
-        buildReviewPacket({...packetInput, contractManifest, contractArtifacts});
-      } catch (error) {
-        if (!(error instanceof AgentOpsError) || error.code !== "REVIEW_SCOPE_TOO_LARGE") throw error;
-        contractManifest = seal({qa: safeDeep(qaData) as unknown[]});
-      }
-      // Validated before any manifest is written or handed to a snapshot.
-      buildReviewPacket({request: context.title, criteria, artifactRefs: [], evidenceRequirements, contractManifest, contractArtifacts});
-      for (const artifact of contractArtifacts.filter(a => a.path.startsWith(".agent-ops/tasks/qa-proof/"))) {
-        const artifactRoot = options.root, artifactPath = join(artifactRoot, ...artifact.path.split("/"));
-        await withPrivateFileLock(artifactPath, artifactRoot, async () => {
-          const previous = await readPrivateFile(artifactPath, artifactRoot);
-          if (previous !== null && previous !== artifact.content)
-            throw new AgentOpsError("QA_STATE_INVALID", "An immutable QA review artifact was changed.");
-          if (previous === null) await writePrivateFile(artifactPath, artifact.content, artifactRoot);
-        });
-      }
-      await writePrivateFile(options.root + "/" + contractManifest.path, contractManifest.content, options.root);
-    }
-    packet = buildReviewPacket({...packetInput, ...(contractManifest === undefined ? {} : {contractManifest, contractArtifacts})});
-  } catch (error) {
-    if (error instanceof AgentOpsError) {
-      const reason = error.code === "REVIEW_SENSITIVE_INPUT"
-        ? "sensitive-review-input"
-        : error.code === "REVIEW_SCOPE_TOO_LARGE"
-          ? "scope-too-large"
-          : undefined;
-      if (reason !== undefined) {
-        return notRunEnvelope({
-          ...resultBase,
-          status: "NOT_RUN",
-          reason
-        });
-      }
-    }
-    throw error;
-  }
+}
+
+/** The final packet, with a stored contract manifest when the review is bound to a task. */
+async function sealPacket(options: ReviewCommandOptions, context: TaskContext | undefined, sourceFingerprint: string | undefined, facts: ReviewPacketInput): Promise<ReviewPacket> {
+  if (context?.binding === undefined || options.root === undefined) return buildReviewPacket(facts);
+  const {binding, coverage, records, historyRecords = []} = context;
+  // A binding exists only when all three of these were known.
+  const contract = await buildReviewContract({root: options.root, config: options.config!, evidenceStore: options.evidenceStore!,
+    sourceFingerprint: sourceFingerprint!, binding, coverage, records, historyRecords}, facts);
+  await writeReviewContract(options.root, contract);
+  return buildReviewPacket({...facts, ...contract});
+}
+
+function packetReason(error: unknown): ReviewRunResult["reason"] | undefined {
+  if (!(error instanceof AgentOpsError)) return undefined;
+  return error.code === "REVIEW_SENSITIVE_INPUT" ? "sensitive-review-input"
+    : error.code === "REVIEW_SCOPE_TOO_LARGE" ? "scope-too-large" : undefined;
+}
+
+async function askReviewers(options: ReviewCommandOptions, {base, hostTarget}: ReviewSelection, context: TaskContext | undefined,
+  {scope, sourceFingerprint, verification}: CheckedChange, packet: ReviewPacket): Promise<ReviewRunResult> {
   const priorFindings = options.root === undefined || context === undefined
     ? []
     : await findPriorFailingFindings(options.root, context.taskId);
-  const executeReview = async () => await runIndependentReview({
+  return await runIndependentReview({
     invocation: {
-      harness: target,
-      plannedTargets,
+      harness: base.harness,
+      plannedTargets: base.plannedTargets!,
       ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
       ...(hostTarget === undefined ? {} : { hostTarget }),
-      model: role?.model ?? options.model ?? "configured",
-      effort: role?.effort ?? options.effort ?? "configured",
+      model: base.model,
+      effort: base.effort,
       packet,
       ...(scope === undefined ? {} : { scope }),
       ...(verification === undefined ? {} : { verification }),
@@ -1292,146 +1148,146 @@ export async function runReviewCommand(
       reason: "missing-cli" as const
     }))
   });
-  const result = await executeReview();
-  if (result.status === "PASS" && (role?.independence !== undefined || result.quotaAttempts !== undefined)) {
-    const pair = reviewTargetsAfterQuota(configuredSelection, hostTarget, role?.independence, result.quotaAttempts ?? []);
-    if (pair.length !== 2 || pair.some((target, i) => target !== result.plannedTargets?.[i]) || result.hostTarget !== hostTarget)
-      return notRunEnvelope({...result, status: "NOT_RUN", reason: "independence-required"});
+}
+
+/** A PASS after a quota replacement still has to come from a pair the independence policy allows. */
+function independentPair({role, configured, hostTarget}: ReviewSelection, result: ReviewRunResult): boolean {
+  if (role?.independence === undefined && result.quotaAttempts === undefined) return true;
+  const pair = reviewTargetsAfterQuota(configured, hostTarget, role?.independence, result.quotaAttempts ?? []);
+  return pair.length === 2 && pair.every((target, i) => target === result.plannedTargets?.[i]) && result.hostTarget === hostTarget;
+}
+
+/** Why the answer cannot count: it skipped a changed file, or names a path outside the repository. */
+async function answerProblem(root: string, {report, adversarial}: ReviewRunResult, scope: ReviewScope, packet: ReviewPacket): Promise<ReviewRunResult["reason"] | undefined> {
+  const inspected = report!.changedFilesInspected;
+  if (inspected.length !== scope.changedFiles.length || inspected.some(path => !scope.changedFiles.includes(path))) return "incomplete-scope";
+  // Attached QA materials exist only in the reviewers' snapshot; the packet already checked their name and content.
+  const attached = new Set(packet.contractArtifacts?.map(a => a.path).filter(isQaMaterialPath));
+  // A finding may name a file that does not exist (a missing test, a wrong import): such a cited
+  // path may be absent, but it still may not be a symbolic link or leave the repository.
+  const cited = new Set([report, adversarial?.report].flatMap(r =>
+    r?.findings.flatMap(finding => finding.locations.map(location => location.path)) ?? []));
+  try {
+    await assertSafeSupportingPaths(root, [
+      ...report!.supportingFilesInspected,
+      ...(adversarial?.report.supportingFilesInspected ?? [])
+    ].filter(path => !attached.has(path)), cited);
+  } catch (error) {
+    if (scopeReason(error) === "unsafe-review-path") return "unsafe-review-path";
+    throw error;
   }
-  if (surfacePacket !== undefined && result.report !== undefined && options.config?.profiles.includes("advisory") === true)
+  return undefined;
+}
+
+/** Whether the source, the policy or a task contract differs from what the reviewers were given. */
+async function changedDuringReview(options: ReviewCommandOptions, root: string, context: TaskContext | undefined,
+  scope: ReviewScope, sourceFingerprint: string | undefined): Promise<boolean> {
+  const gitRunner = options.gitRunner as GitRunner, {tasks} = options;
+  const postflight = await currentScope(options, root, gitRunner);
+  const currentHash = options.currentPolicyConfigHash === undefined ? options.policyConfigHash : await options.currentPolicyConfigHash();
+  const fingerprint = await calculateSourceFingerprint(root, postflight, gitRunner);
+  if (reviewScopeSignature(scope) !== reviewScopeSignature(postflight) ||
+      (options.policyConfigHash !== undefined && currentHash !== options.policyConfigHash) ||
+      fingerprint !== sourceFingerprint) return true;
+  if (context === undefined || tasks === undefined) return false;
+  if (context.binding?.treeContractHash !== undefined && await tasks.treeContract(context.taskId) !== context.binding.treeContractHash) return true;
+  const hashes = await Promise.all(context.records.map(async r => taskContractHash((await tasks.status({taskId: r.task.id})).task)));
+  return hashes.some((hash, i) => hash !== taskContractHash(context.records[i]!.task));
+}
+
+/** A paid answer counts only for the source it was asked about; a check that cannot finish proves nothing. */
+async function answerRefusal(options: ReviewCommandOptions, context: TaskContext | undefined, {scope, sourceFingerprint}: CheckedChange,
+  packet: ReviewPacket, result: ReviewRunResult): Promise<ReviewRefusal | undefined> {
+  const {root} = options;
+  if (scope === undefined || result.report === undefined || root === undefined) return undefined;
+  try {
+    const reason = await answerProblem(root, result, scope, packet);
+    if (reason !== undefined) return notRunEnvelope({...result, status: "NOT_RUN", reason});
+    if (!await changedDuringReview(options, root, context, scope, sourceFingerprint)) return undefined;
+  } catch { /* Recorded as changed below. */ }
+  return notRunEnvelope(await persistReviewEvidence(options, sourceChangedResult(result), sourceFingerprint, context));
+}
+
+/**
+ * Evidence is only appended while the task is active: a completed record
+ * must stay exactly as it was verified.
+ */
+async function recordTaskEvidence({tasks}: ReviewCommandOptions, context: TaskContext | undefined, scope: ReviewScope | undefined,
+  {status, harness, results}: ReviewRunResult): Promise<void> {
+  if (context === undefined || tasks === undefined || status !== "PASS" || !context.active || results === undefined) return;
+  for (const record of context.treeTasks ?? [await tasks.status({ taskId: context.taskId })]) {
+    await tasks.recordEvidence(
+      record.task.id,
+      Object.fromEntries(record.task.criteria.map((criterion) => {
+        const id = context.treeTasks === undefined ? criterion.id : `${record.task.id}:${criterion.id}`;
+        const result = results.find((item) => item.criterionId === id);
+        return [criterion.id, (result?.evidence ?? []).map((reference) => `review:${harness}:${reference}`)];
+      })),
+      scope?.mode === "base" ? scope.resolvedBase : null,
+      scope?.mode === "base" && scope.noChange === true ? scope.changedFiles : undefined
+    );
+  }
+}
+
+/** The envelope of a finished PASS or FAIL. */
+async function verdict(options: ReviewCommandOptions, taskId: string | undefined, sourceFingerprint: string | undefined, result: ReviewRunResult):
+  Promise<CliEnvelope<ReviewCommandData>> {
+  if (result.status === "PASS") {
+    const message = "Independent review passed.";
+    return okEnvelope("REVIEW_RESULT", {message, result, text: renderReviewResult(result)});
+  }
+  const message = "Independent review failed.";
+  const repeated = options.root === undefined || taskId === undefined ? [] : await repeatedCriteria(options.root, taskId, sourceFingerprint, result);
+  await logCatch(options, "REVIEW_FAIL", taskId);
+  return {code: "REVIEW_FAILED", status: "error",
+    data: {message, result, text: renderReviewResult(result) + repeatedCriterionText(repeated)}, errors: [{ code: "REVIEW_FAILED", message }]};
+}
+
+export async function runReviewCommand(
+  options: ReviewCommandOptions
+): Promise<CliEnvelope<ReviewCommandData>> {
+  const selection = selectReviewers(options), {base} = selection;
+  if (selection.refusal !== undefined) return refuse(base, selection.refusal);
+
+  let context = options.args.tree === true ? await treeContext(options) : await taskContext(options);
+  options = {...options, noChangePaths: options.noChangePaths ?? (context && ownRecord(context).noChangePaths)};
+  if (context !== undefined && options.root !== undefined) {
+    const capped = await roundCapRefusal(options.root, context, base);
+    if (capped !== undefined) return capped;
+  }
+  const change = await checkChange(options, context, base);
+  if ("refused" in change) return change.refused;
+  const {scope, sourceFingerprint, surface} = change;
+  if (options.authorized && options.root !== undefined && sourceFingerprint !== undefined) {
+    const reused = await reusedPass(options, context, change);
+    if (reused !== undefined) return reused;
+    for (const taskId of context?.treeTasks?.map(({ task }) => task.id) ?? [context?.taskId])
+      await invalidateReviewAttestation(options.root, sourceFingerprint, taskId);
+  }
+
+  context = context && await bindContext(options, context, sourceFingerprint);
+  const facts = await packetFacts(options, context, change);
+  // Tree attestations bind the exact criterion list the reviewer answered.
+  context = context && {...context, criteria: facts.criteria};
+  if (context?.treeTasks !== undefined && facts.criteria.length > 128) return refuse(base, "scope-too-large");
+  let packet: ReviewPacket;
+  try {
+    packet = await sealPacket(options, context, sourceFingerprint, facts);
+  } catch (error) {
+    const reason = packetReason(error);
+    if (reason === undefined) throw error;
+    return refuse(base, reason);
+  }
+
+  const result = await askReviewers(options, selection, context, change, packet);
+  if (result.status === "PASS" && !independentPair(selection, result)) return notRunEnvelope({...result, status: "NOT_RUN", reason: "independence-required"});
+  if (surface !== undefined && result.report !== undefined && options.config?.profiles.includes("advisory") === true)
     await logSurfaceResidualRisks(result.report.residualRisks.length + (result.adversarial?.report.residualRisks.length ?? 0));
-  if (scope !== undefined && result.report !== undefined && options.root !== undefined) {
-    try {
-      if (
-        result.report.changedFilesInspected.length !== scope.changedFiles.length ||
-        result.report.changedFilesInspected.some(
-          (path) => !scope?.changedFiles.includes(path)
-        )
-      ) {
-        return notRunEnvelope({
-          ...result,
-          status: "NOT_RUN",
-          reason: "incomplete-scope"
-        });
-      }
-      try {
-        // Attached QA materials exist only in the reviewers' snapshot; the packet already checked their name and content.
-        const attached = new Set(packet.contractArtifacts?.map(a => a.path).filter(path => path.startsWith(".agent-ops/tasks/qa-material/")));
-        // A finding may name a file that does not exist (a missing test, a wrong import): such a cited
-        // path may be absent, but it still may not be a symbolic link or leave the repository.
-        const cited = new Set([result.report, result.adversarial?.report].flatMap(report =>
-          report?.findings.flatMap(finding => finding.locations.map(location => location.path)) ?? []));
-        await assertSafeSupportingPaths(options.root, [
-          ...result.report.supportingFilesInspected,
-          ...(result.adversarial?.report.supportingFilesInspected ?? [])
-        ].filter(path => !attached.has(path)), cited);
-      } catch (error) {
-        if (scopeReason(error) === "unsafe-review-path") {
-          return notRunEnvelope({
-            ...result,
-            status: "NOT_RUN",
-            reason: "unsafe-review-path"
-          });
-        }
-        throw error;
-      }
-      const postflight = await resolveReviewScope({
-        root: options.root,
-        runner: options.gitRunner as GitRunner,
-        ...(options.noChangePaths === undefined ? {} : {noChangePaths: options.noChangePaths}),
-        ...(options.args.base === undefined ? {} : { base: options.args.base })
-      });
-      const currentHash = options.currentPolicyConfigHash === undefined
-        ? options.policyConfigHash
-        : await options.currentPolicyConfigHash();
-      const postflightFingerprint = await calculateSourceFingerprint(
-          options.root,
-          postflight,
-          options.gitRunner as GitRunner
-        );
-      if (
-        reviewScopeSignature(scope) !== reviewScopeSignature(postflight) ||
-        (options.policyConfigHash !== undefined && currentHash !== options.policyConfigHash) ||
-        postflightFingerprint !== sourceFingerprint ||
-        (context?.binding?.treeContractHash !== undefined && options.tasks !== undefined &&
-          await options.tasks.treeContract(context.taskId) !== context.binding.treeContractHash) ||
-        (context !== undefined && options.tasks !== undefined &&
-          (await Promise.all(context.records.map(async r => taskContractHash((await options.tasks!.status({taskId: r.task.id})).task))))
-            .some((hash, i) => hash !== taskContractHash(context.records[i]!.task)))
-      ) {
-        const changed = await persistReviewEvidence(
-          options,
-          sourceChangedResult(result),
-          sourceFingerprint,
-          context
-        );
-        return notRunEnvelope(changed);
-      }
-    } catch {
-      const changed = await persistReviewEvidence(
-        options,
-        sourceChangedResult(result),
-        sourceFingerprint,
-        context
-      );
-      return notRunEnvelope(changed);
-    }
-  }
-  const persisted = await persistReviewEvidence(
-    options,
-    result,
-    sourceFingerprint,
-    context
-  );
-  if (persisted.status === "NOT_RUN") {
-    return notRunEnvelope(persisted);
-  }
-  const finalResult = persisted;
-  const repeated = finalResult.status !== "FAIL" || options.root === undefined || context === undefined ? []
-    : await repeatedCriteria(options.root, context.taskId, sourceFingerprint, finalResult);
-  // Evidence is only appended while the task is active: a completed record
-  // must stay exactly as it was verified.
-  if (
-    context !== undefined &&
-    options.tasks !== undefined &&
-    finalResult.status === "PASS" &&
-    context.active &&
-    finalResult.results !== undefined
-  ) {
-    for (const record of context.treeTasks ?? [await options.tasks.status({ taskId: context.taskId })]) {
-      await options.tasks.recordEvidence(
-        record.task.id,
-        Object.fromEntries(record.task.criteria.map((criterion) => {
-          const id = context.treeTasks === undefined
-            ? criterion.id : `${record.task.id}:${criterion.id}`;
-          const result = finalResult.results?.find((item) => item.criterionId === id);
-          return [criterion.id, (result?.evidence ?? []).map((reference) => `review:${finalResult.harness}:${reference}`)];
-        })),
-        scope?.mode === "base" ? scope.resolvedBase : null,
-        scope?.mode === "base" && scope.noChange === true ? scope.changedFiles : undefined
-      );
-    }
-  }
-  const message =
-    finalResult.status === "PASS"
-      ? "Independent review passed."
-      : finalResult.status === "FAIL"
-        ? "Independent review failed."
-        : "Independent review was not run.";
-  const data = {
-    message,
-    result: finalResult,
-    text: renderReviewResult(finalResult) + repeatedCriterionText(repeated)
-  };
-  if (finalResult.status === "PASS") {
-    return okEnvelope("REVIEW_RESULT", data);
-  }
-  if (finalResult.status === "FAIL") await logCatch(options, "REVIEW_FAIL", context?.taskId);
-  const code = finalResult.status === "FAIL" ? "REVIEW_FAILED" : "REVIEW_NOT_RUN";
-  return {
-    code,
-    status: "error",
-    data,
-    errors: [{ code, message }]
-  };
+  const refused = await answerRefusal(options, context, change, packet, result);
+  if (refused !== undefined) return refused;
+
+  const persisted = await persistReviewEvidence(options, result, sourceFingerprint, context);
+  if (persisted.status === "NOT_RUN") return notRunEnvelope(persisted);
+  await recordTaskEvidence(options, context, scope, persisted);
+  return await verdict(options, context?.taskId, sourceFingerprint, persisted);
 }
