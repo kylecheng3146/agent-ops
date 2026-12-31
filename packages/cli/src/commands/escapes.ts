@@ -81,7 +81,7 @@ export interface EscapesReport {
   readonly lessonRetirementCandidates: readonly { readonly id: string; readonly reason: string }[];
   readonly history: HistorySection;
   readonly historyNoiseCandidates: readonly { readonly id: string; readonly reason: string }[];
-  /** Blind human verdicts from taste review; only their restructure notes reach the advisory and round 2 review, as reminders. */
+  /** Blind human verdicts from taste review; only their restructure notes reach the criteria advisory and the round 2 review, as non-blocking reminders. */
   readonly taste: TasteReport;
   /** Only with --backfill: a heuristic estimate, never written and never read by a gate. */
   readonly escapeRate?: EscapeRate;
