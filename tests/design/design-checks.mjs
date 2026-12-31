@@ -384,12 +384,11 @@ const raw = {
     const steps = {'packages/cli/src/commands/review.ts': ['runReviewCommand', 'checkChange', 'answerRefusal'],
       'packages/cli/src/commands/review-contract.ts': ['buildReviewContract', 'writeReviewContract'],
       'runtime/src/qa/adjudication.ts': ['diagnoseFailures', 'compareCorrection', 'askAdjudicator']};
-    for (const [path, names] of Object.entries(steps)) {
-      const source = await readFile(path, 'utf8').catch(() => assert.fail(`${path} does not exist`));
-      const lengths = functionLengths(source, path);
-      for (const name of names) assert.ok(lengths.has(name), `${path} has no function ${name}`);
-      assert.deepEqual([...lengths].filter(([, length]) => length > 110), [], `${path} has a function over 110 lines`);
-    }
+    const measured = {};
+    for (const path of Object.keys(steps)) measured[path] = functionLengths(await readFile(path, 'utf8').catch(() => ''), path);
+    assert.deepEqual(Object.entries(measured).flatMap(([path, lengths]) => [...lengths].filter(([, length]) => length > 110)
+      .map(([name, length]) => `${path} ${name}: ${length} lines`)), [], 'no function is over 110 lines');
+    for (const [path, names] of Object.entries(steps)) for (const name of names) assert.ok(measured[path].has(name), `${path} has no function ${name}`);
   },
 
   // When several refusals apply, the first one in a fixed order is reported and no reviewer is started.
@@ -418,6 +417,17 @@ const raw = {
     const policy = await review(other, unaudited);
     assert.equal(policy.data.result.reason, 'reviewer-policy-changed');
     assert.doesNotMatch(policy.data.text, /Rebind it/u, 'a changed reviewer policy file is reported before the configuration');
+    // Without a task, or without a checkout to compare, the same call skips those checks and does ask.
+    const missing = async options => {
+      let asked = 0;
+      const {data} = await runReviewCommand({args: parseArgs(['review', '--task', 'task-1', '--yes']), authorized: true, config: CONFIG, targets: ['codex'], env: {},
+        root: f.root, gitRunner: f.runner, execute: async () => {asked += 1; return {status: 'NOT_RUN', reason: 'missing-cli'};}, ...options});
+      return [asked, data.result.reason, data.result.scope?.mode];
+    };
+    f.git('checkout', '-q', '.'); await rm(join(f.root, 'AGENTS.md')); await f.write('src/a.ts', 'export const a = 3;\n');
+    assert.deepEqual(await missing({}), [1, 'missing-cli', 'worktree']);
+    assert.deepEqual(await missing({root: undefined}), [1, 'missing-cli', undefined]);
+    assert.deepEqual(await missing({gitRunner: undefined}), [1, 'missing-cli', undefined]);
   })
 };
 
